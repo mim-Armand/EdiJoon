@@ -69,10 +69,8 @@ struct RecentProjectsPage: View {
     } else {
       ForEach(recents.entries) { entry in
         let kind = entry.isDraft ? "Draft · " : entry.isPortable ? "With media · " : ""
-        let icon =
-          entry.isDraft ? "clock.arrow.circlepath" : entry.isPortable ? "shippingbox" : "doc"
         HStack(spacing: 0) {
-          project(entry.title, detail: kind + entry.detail, icon: icon) {
+          project(entry.title, detail: kind + entry.detail, item: .recent(entry)) {
             openRecent(entry)
             dismiss()
           }
@@ -111,7 +109,7 @@ struct RecentProjectsPage: View {
           project(
             draft.url.deletingPathExtension().lastPathComponent,
             detail: draft.modified.formatted(date: .abbreviated, time: .shortened),
-            icon: "clock.arrow.circlepath"
+            item: .draft(draft)
           ) {
             openDraft(draft.url)
             dismiss()
@@ -125,15 +123,12 @@ struct RecentProjectsPage: View {
   }
 
   private func project(
-    _ title: String, detail: String, icon: String,
+    _ title: String, detail: String, item: ProjectItem,
     action: @escaping () -> Void
   ) -> some View {
     Button(action: action) {
       HStack(spacing: 12) {
-        Image(systemName: icon).font(.title3).foregroundStyle(design.focus)
-          .frame(width: 32, height: 36)
-          .background(design.focus.opacity(0.1), in: .rect(cornerRadius: 8))
-          .accessibilityHidden(true)
+        ProjectCover(item: item, recents: recents, small: true).frame(width: 64)
         VStack(alignment: .leading, spacing: 3) {
           Text(title).font(.body.weight(.semibold))
           Text(detail).font(.callout).foregroundStyle(.secondary)
@@ -160,7 +155,7 @@ struct RecentProjectsPage: View {
 
 /// The draft folder outlives the bounded Recent list. Enumerate it only when
 /// requested and use file metadata without opening projects or their media.
-private struct LocalDraft: Identifiable, Sendable {
+struct LocalDraft: Identifiable, Sendable, Equatable {
   let url: URL
   let modified: Date
   var id: URL { url }

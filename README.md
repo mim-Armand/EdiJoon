@@ -6,10 +6,18 @@ EdiJoon is an open-source video and audio editor prototype for Mac, iPad and iPh
 
 ![Tandem on iPhone with unfolded and folded tracks and selections](Design/TandemPortrait.png)
 
+## Welcome
+
+![Welcome screen on Mac with example projects and an audio draft](Design/Welcome.png)
+
+EdiJoon opens to **Welcome** on Mac, iPad and iPhone. Choose **New Project** for an empty timeline, **Open Project** for a linked file or portable project, or select a card under **Recent projects** or **Drafts**. Use **Welcome to EdiJoon** in the editor’s project menu to come back. The **…** menu includes **Open Sample Project**.
+
+Cards show the duration and a frame near the saved playhead, or a waveform for audio-only projects. If a preview is unavailable, you can still open the card to locate missing media. Opening a file from Finder or Files takes you straight to that project.
+
 ## Try your own media
 
-1. Choose **Import** on Mac or **+** on iPhone and iPad. Select one or more local movies or audio files in Files or Finder. On Mac, you can also drop files into the window.
-2. The first import replaces the silent example. Later imports append video with linked sound on V1/A1, and standalone audio on A2. The two layers mix together. Undo restores the prior timeline in one step.
+1. Choose **New Project → Import Media**. Select one or more movies or audio files in Files or Finder. On Mac, you can also drop files into the window.
+2. The first import sets the starting timeline. Use **Import** on Mac or **+** on iPhone and iPad to add more clips. Later imports append video with linked sound on V1/A1 and standalone audio on A2. The two layers mix together. Undo removes the latest addition.
 3. Press **Play** or **Space**. Drag a selection to audition part of the edit. Check the waveform and try **Effects** to change the volume of a range.
 
 Keep the source files available when using linked projects and local drafts. The app reads them in place and leaves originals untouched. Compatibility depends on the tracks and codecs AVFoundation can play and compose. Try H.264/AAC in MP4, MOV, or a PCM WAV file.
@@ -99,7 +107,7 @@ The clipboard button appears after **Cut** or **Copy**. Paste at the playhead, c
 
 ## Prototype scope
 
-*Passages* is the silent 23-second example with illustrated waveforms. Imported media uses decoded pictures and sound. The editor uses the first picture and audio tracks of each source. The sample and audio-only projects start at 30 fps. V1/A1 share one lane for placement, as do V2/A2. The example can be saved and reopened. Export requires imported media. There is no hosted AI. Relaunching restores the sample unless you pass files at launch.
+*Passages* is the silent 23-second example with illustrated waveforms. Imported media uses decoded pictures and sound. The editor uses the first picture and audio tracks of each source. The sample and audio-only projects start at 30 fps. V1/A1 share one lane for placement, as do V2/A2. The example can be saved and reopened. Export requires imported media. There is no hosted AI.
 
 See the [media architecture and performance plan](Docs/MediaArchitecture.md) for playback, background work, Metal and CPU fallback, and measurement details.
 

@@ -2,6 +2,7 @@ import SwiftUI
 
 struct MonitorActions {
   let project: (ProjectAction) -> Void
+  let screen: ProjectWorkspace.Screen
   let canExport: Bool
   let focus: MonitorFocus
   let toggleProgram: () -> Void
@@ -30,6 +31,9 @@ extension FocusedValues {
   var body: some Commands {
     #if os(macOS)
       CommandGroup(replacing: .newItem) {
+        Button("Welcome to EdiJoon") { monitor?.project(.welcome) }
+          .disabled(monitor == nil || monitor?.screen == .welcome)
+        Divider()
         Button("New Project") { monitor?.project(.new) }.keyboardShortcut("n")
           .disabled(monitor == nil)
         Button("Open Project…") { monitor?.project(.open) }.keyboardShortcut("o")
@@ -41,11 +45,13 @@ extension FocusedValues {
           if !recents.entries.isEmpty { Divider() }
           Button("Recent Projects and Drafts…") { monitor?.project(.recents) }
         }.disabled(monitor == nil)
+        Button("Open Sample Project") { monitor?.project(.sample) }.disabled(monitor == nil)
         Divider()
         Button("Save Project") { monitor?.project(.save) }.keyboardShortcut("s")
-          .disabled(monitor == nil)
+          .disabled(monitor?.screen != .timeline)
         Button("Save Project As…") { monitor?.project(.saveAs) }
-          .keyboardShortcut("s", modifiers: [.command, .shift]).disabled(monitor == nil)
+          .keyboardShortcut("s", modifiers: [.command, .shift]).disabled(
+            monitor?.screen != .timeline)
         Button("Save a Copy with Media…") { monitor?.project(.portable) }
           .disabled(monitor?.canExport != true)
         Divider()
@@ -58,7 +64,7 @@ extension FocusedValues {
       }
       // Route the standard editing shortcuts to the timeline only while its
       // window is focused. Text editors in sheets keep the system pasteboard.
-      if let monitor {
+      if let monitor, monitor.screen == .timeline {
         CommandGroup(replacing: .pasteboard) {
           Button("Cut selection") { monitor.edit?(.cut) }.keyboardShortcut("x").disabled(
             monitor.edit == nil)
@@ -74,8 +80,8 @@ extension FocusedValues {
     CommandMenu("Monitor") {
       Button(monitor?.focus.pane == nil ? "Enlarge program" : "Restore comparison") {
         monitor?.toggleProgram()
-      }.keyboardShortcut("f", modifiers: []).disabled(monitor == nil)
-      if let monitor {
+      }.keyboardShortcut("f", modifiers: []).disabled(monitor?.screen != .timeline)
+      if let monitor, monitor.screen == .timeline {
         Button(monitor.focus.fullWindow ? "Show timeline" : "Fill window") {
           monitor.toggleWindow()
         }.keyboardShortcut("f", modifiers: .shift)
@@ -89,11 +95,11 @@ extension FocusedValues {
       }
       Divider()
       Button("Toggle reference pin") { monitor?.togglePin() }
-        .keyboardShortcut("p", modifiers: []).disabled(monitor == nil)
+        .keyboardShortcut("p", modifiers: []).disabled(monitor?.screen != .timeline)
       Button("Toggle audio layers") {
         monitor?.toggleSound()
       }
-      .keyboardShortcut("w", modifiers: []).disabled(monitor == nil)
+      .keyboardShortcut("w", modifiers: []).disabled(monitor?.screen != .timeline)
     }
   }
 }

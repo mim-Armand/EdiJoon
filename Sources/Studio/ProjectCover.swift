@@ -1,0 +1,89 @@
+import SwiftUI
+
+enum ProjectItem: Equatable, Sendable {
+  case recent(RecentProjects.Entry)
+  case draft(LocalDraft)
+}
+
+/// Limit simultaneous file-provider and decoder work across windows. A tile
+/// that scrolled out of view skips its turn without resolving a bookmark.
+private actor ThumbnailQueue {
+  static let shared = ThumbnailQueue()
+  private var active = 0
+  private var waiting: [CheckedContinuation<Void, Never>] = []
+
+  func load(_ item: ProjectItem, in recents: RecentProjects) async throws -> ProjectThumbnail {
+    if active == 2 {
+      await withCheckedContinuation { waiting.append($0) }
+    } else {
+      active += 1
+    }
+    defer {
+      if waiting.isEmpty { active -= 1 } else { waiting.removeFirst().resume() }
+    }
+    try Task.checkCancellation()
+    let url: URL
+    switch item {
+    case .recent(let entry): url = try await recents.resolve(entry)
+    case .draft(let draft): url = draft.url
+    }
+    return try await ProjectThumbnail.load(url)
+  }
+}
+
+struct ProjectCover: View {
+  let item: ProjectItem
+  let recents: RecentProjects
+  var small = false
+  @State private var cover: ProjectThumbnail?
+  @State private var unavailable = false
+
+  var body: some View {
+    let shape = RoundedRectangle(cornerRadius: small ? 6 : 12, style: .continuous)
+    Color.clear.aspectRatio(16 / 9, contentMode: .fit)
+      .background(
+        LinearGradient(
+          colors: [Color(hex: 0x253442), Color(hex: 0x192128)],
+          startPoint: .topLeading, endPoint: .bottomTrailing)
+      )
+      .overlay {
+        if let image = cover?.image {
+          GeometryReader { geo in
+            Image(decorative: image, scale: 1).resizable().scaledToFill()
+              .frame(width: geo.size.width, height: geo.size.height)
+          }
+        } else if let art = cover?.sampleArt, let frame = cover?.sampleFrame {
+          MotionFrame(art: art, frame: frame)
+        } else if unavailable || cover != nil {
+          VStack(spacing: 6) {
+            Image(systemName: unavailable ? "doc.questionmark" : "photo")
+              .font(small ? .body : .title2)
+            if !small { Text(unavailable ? "Preview unavailable" : "No preview").font(.caption) }
+          }.foregroundStyle(.secondary)
+        } else {
+          ProgressView().controlSize(.small)
+        }
+      }
+      .overlay(alignment: .bottomTrailing) {
+        if !small, let cover {
+          Text(cover.duration).font(.system(size: 11, weight: .semibold).monospacedDigit())
+            .foregroundStyle(.white).padding(.horizontal, 6).padding(.vertical, 3)
+            .background(.black.opacity(0.69), in: .rect(cornerRadius: 5)).padding(8)
+        }
+      }
+      .clipShape(shape).overlay { shape.strokeBorder(.white.opacity(0.09)) }
+      .accessibilityElement(children: .ignore)
+      .accessibilityLabel(cover?.duration ?? (unavailable ? "Preview unavailable" : ""))
+      .task(id: item, priority: .utility) {
+        cover = nil
+        unavailable = false
+        do {
+          let preview = try await ThumbnailQueue.shared.load(item, in: recents)
+          try Task.checkCancellation()
+          cover = preview
+        } catch {
+          if !Task.isCancelled { unavailable = true }
+        }
+      }
+  }
+}

@@ -2,7 +2,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct TimelineRoom: View {
-  @StateObject var studio = Studio(motion: true, independent: true)
+  @StateObject private var studio: Studio
   @StateObject var skim = Skimmer()
   @StateObject private var importer = MediaImport()
   @StateObject private var projects = ProjectWorkspace()
@@ -14,9 +14,16 @@ struct TimelineRoom: View {
   @State private var droppingFiles = false
   @State private var handledLaunchFiles = false
   let d: TimelineDesign = .tandem
-  var desktop = false
-  var capture = false
-  var reviewing = false
+  let desktop: Bool
+  let capture: Bool
+  let reviewing: Bool
+
+  init(desktop: Bool = false, capture: Bool = false, reviewing: Bool = false) {
+    self.desktop = desktop
+    self.capture = capture
+    self.reviewing = reviewing
+    _studio = StateObject(wrappedValue: Studio(motion: true, independent: true, empty: !capture))
+  }
   @State private var help = false
   @State private var placement: RangePlacement?
   @State private var layered = true
@@ -124,7 +131,6 @@ struct TimelineRoom: View {
       }
       .frame(width: geo.size.width, height: geo.size.height)
       .animation(reduced ? nil : .smooth(duration: 0.22), value: focus)
-      .focusedSceneValue(\.pairedMonitor, monitorCommands)
       .onChange(of: focus.fullWindow) {
         if focus.fullWindow {
           placement = nil
@@ -137,22 +143,13 @@ struct TimelineRoom: View {
       }
       .onAppear {
         skim.reduced = reduced
-        skim.setUp(studio, design: d, width: railW, reviewing: reviewing)
-        if !capture && !handledLaunchFiles {
-          handledLaunchFiles = true
-          let args = CommandLine.arguments.dropFirst()
-          if args.first == "--import" {
-            let files = args.dropFirst().prefix { $0.hasPrefix("/") }.map {
-              URL(fileURLWithPath: $0)
-            }
-            if !files.isEmpty { loadFiles(files) }
-          }
+        if capture {
+          skim.setUp(studio, design: d, width: railW, reviewing: reviewing)
         }
       }
       .onChange(of: geo.size) { skim.stop() }
       .onChange(of: reduced) { skim.reduced = reduced }
-      .disabled(projects.busy)
-      .overlay(alignment: .bottom) { progress }
+
     }
   }
 
@@ -193,8 +190,37 @@ struct TimelineRoom: View {
     }
   }
 
+  @ViewBuilder private var currentScreen: some View {
+    switch projects.screen(for: studio) {
+    case .welcome:
+      WelcomeScreen(
+        recents: projects.recents, draftFolder: projects.draftFolder,
+        action: projectAction,
+        openDraft: { projects.request(.open($0), studio: studio, skim: skim) }
+      )
+      .disabled(importer.busy)
+    case .empty:
+      EmptyProjectScreen(action: projectAction, importFiles: chooseFiles)
+        .disabled(importer.busy)
+    case .timeline: workspace
+    }
+  }
+
+  private func handleLaunch() {
+    guard !capture, !handledLaunchFiles else { return }
+    handledLaunchFiles = true
+    let args = CommandLine.arguments.dropFirst()
+    guard args.first == "--import" else { return }
+    let files = args.dropFirst().prefix { $0.hasPrefix("/") }.map { URL(fileURLWithPath: $0) }
+    if !files.isEmpty { loadFiles(files) }
+  }
+
   var body: some View {
-    workspace.environment(\.colorScheme, .dark)
+    currentScreen.environment(\.colorScheme, .dark)
+      .disabled(projects.busy)
+      .overlay(alignment: .bottom) { progress }
+      .focusedSceneValue(\.pairedMonitor, monitorCommands)
+      .onAppear(perform: handleLaunch)
       .transaction {
         if reduced || capture {
           $0.disablesAnimations = true
@@ -210,6 +236,8 @@ struct TimelineRoom: View {
         }
       }
       .onChange(of: studio.projectID) {
+        skim.stop()
+        skim.clearRange()
         skim.viewport = TimeViewport()
         skim.moveTool = false
         focus = MonitorFocus()
@@ -339,6 +367,8 @@ struct TimelineRoom: View {
     guard !projects.busy, !importer.busy else { return }
     idle()
     switch action {
+    case .welcome: projects.request(.welcome, studio: studio, skim: skim)
+    case .sample: projects.request(.sample, studio: studio, skim: skim)
     case .new: projects.request(.new, studio: studio, skim: skim)
     case .open:
       projects.picker = .project
@@ -372,7 +402,8 @@ struct TimelineRoom: View {
       return nil
     }
     return MonitorActions(
-      project: projectAction, canExport: studio.imported, focus: focus,
+      project: projectAction, screen: projects.screen(for: studio), canExport: studio.imported,
+      focus: focus,
       toggleProgram: toggleProgram,
       togglePane: { focus.toggle($0) }, toggleWindow: { focus.toggleWindow() },
       toggleSound: toggleSound, togglePin: togglePin,
@@ -468,6 +499,7 @@ struct TimelineRoom: View {
         Text((projects.name ?? "Untitled") + " · " + projects.status(studio, skim))
         if let format = studio.format { Text(format.label) }
         Divider()
+        Button("Welcome to EdiJoon", systemImage: "house") { projectAction(.welcome) }
         Button("New Project", systemImage: "doc") { projectAction(.new) }
         Button("Open Project…", systemImage: "folder") { projectAction(.open) }
         Button("Open Recent…", systemImage: "clock.arrow.circlepath") { projectAction(.recents) }
