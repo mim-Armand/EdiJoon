@@ -34,7 +34,10 @@ actor JoonImages {
 
   #if os(macOS)
     func dock(_ choice: JoonMascot) -> CGImage? {
-      choice.icon(pixels: 1024, mac: true) { load($0, pixels: 1254) }
+      guard !Task.isCancelled else { return nil }
+      return choice.icon(pixels: 1024, mac: true) {
+        Task.isCancelled ? nil : load($0, pixels: JoonMascot.iconSourcePixels)
+      }
     }
   #endif
 }
@@ -119,11 +122,37 @@ struct JoonButton: View {
   }
 }
 
+/// The system icon belongs to the app. Multiple Settings sheets must never
+/// submit overlapping requests, including while iOS shows its confirmation.
+@MainActor final class JoonIconChange: ObservableObject {
+  static let shared = JoonIconChange()
+  @Published private(set) var pending = false
+
+  func select(
+    _ choice: JoonMascot, defaults: UserDefaults = .standard,
+    apply: @MainActor () async throws -> Void
+  ) async throws {
+    guard !pending else { return }
+    pending = true
+    defer { pending = false }
+    try await apply()
+    defaults.set(choice.rawValue, forKey: JoonMascot.key)
+  }
+
+  // If the app quit during the system prompt, recover the installed choice.
+  func reconcile(iconName: String?, defaults: UserDefaults = .standard) {
+    guard !pending, let current = JoonMascot.allCases.first(where: { $0.iconName == iconName }),
+      defaults.string(forKey: JoonMascot.key) != current.rawValue
+    else { return }
+    defaults.set(current.rawValue, forKey: JoonMascot.key)
+  }
+}
+
 struct JoonSettings: View {
   @AppStorage(JoonMascot.key) private var selected = JoonMascot.all
-  @State private var switching = false
+  @ObservedObject private var change = JoonIconChange.shared
   @State private var error: String?
-  private let d = TimelineDesign.tandem
+  let d: TimelineDesign
 
   private var heading: String {
     #if os(macOS)
@@ -134,76 +163,77 @@ struct JoonSettings: View {
   }
 
   var body: some View {
-    HStack {
-      Label(heading, systemImage: "person.crop.square").font(.headline).foregroundStyle(d.focus)
-      Spacer()
-      if switching { ProgressView().controlSize(.small) }
-      Text(selected.title).font(.callout.weight(.medium)).foregroundStyle(.secondary)
-    }
-    VStack(alignment: .leading, spacing: 10) {
-      HStack(spacing: 6) {
-        ForEach(JoonMascot.allCases, id: \.self) { mascot in
-          let active = mascot == selected
-          Button {
-            choose(mascot)
-          } label: {
-            JoonImage(choice: mascot, icon: true)
-              .clipShape(.rect(cornerRadius: 12, style: .continuous))
-              .padding(4)
-              .overlay {
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                  .strokeBorder(active ? d.focus : .clear, lineWidth: 2)
-              }
-              .overlay(alignment: .bottomTrailing) {
-                if active {
-                  Image(systemName: "checkmark.circle.fill")
-                    .font(.system(size: 17, weight: .bold))
-                    .symbolRenderingMode(.palette).foregroundStyle(d.surface, d.focus)
-                    .background(d.focus, in: .circle)
+    VStack(alignment: .leading, spacing: 14) {
+      HStack {
+        Label(heading, systemImage: "person.crop.square").font(.headline).foregroundStyle(d.focus)
+        Spacer()
+        if change.pending { ProgressView().controlSize(.small) }
+        Text(selected.title).font(.callout.weight(.medium)).foregroundStyle(.secondary)
+      }
+      VStack(alignment: .leading, spacing: 10) {
+        HStack(spacing: 6) {
+          ForEach(JoonMascot.allCases, id: \.self) { mascot in
+            let active = mascot == selected
+            Button {
+              choose(mascot)
+            } label: {
+              JoonImage(choice: mascot, icon: true)
+                .clipShape(.rect(cornerRadius: 12, style: .continuous))
+                .padding(4)
+                .overlay {
+                  RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .strokeBorder(active ? d.focus : .clear, lineWidth: 2)
                 }
-              }
-              .frame(maxWidth: 76, minHeight: 44)
-              .contentShape(.rect)
+                .overlay(alignment: .bottomTrailing) {
+                  if active {
+                    Image(systemName: "checkmark.circle.fill")
+                      .font(.system(size: 17, weight: .bold))
+                      .symbolRenderingMode(.palette).foregroundStyle(d.surface, d.focus)
+                      .background(d.focus, in: .circle)
+                  }
+                }
+                .frame(maxWidth: 76, minHeight: 44)
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(mascot.title)
+            .accessibilityAddTraits(active ? .isSelected : [])
+            .help(mascot.title)
           }
-          .buttonStyle(.plain)
-          .accessibilityLabel(mascot.title)
-          .accessibilityAddTraits(active ? .isSelected : [])
-          .help(mascot.title)
+        }
+        .disabled(change.pending)
+        .frame(maxWidth: .infinity)
+        Text("With All four, Joon picks a portrait at random each time you open EdiJoon.")
+          .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        if let error {
+          Text(error).font(.callout).foregroundStyle(.orange)
+            .fixedSize(horizontal: false, vertical: true)
         }
       }
-      .disabled(switching)
-      .frame(maxWidth: .infinity)
-      Text("Choose All four to give Joon a random portrait at each launch.")
-        .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-      if let error {
-        Text(error).font(.callout).foregroundStyle(.orange)
-          .fixedSize(horizontal: false, vertical: true)
-      }
+      .padding(12).background(d.ink.opacity(0.055), in: .rect(cornerRadius: 16))
     }
-    .padding(12).background(d.ink.opacity(0.055), in: .rect(cornerRadius: 16))
   }
 
   private func choose(_ mascot: JoonMascot) {
-    guard !switching else { return }
+    guard !change.pending else { return }
     error = nil
     #if os(iOS)
-      let app = UIApplication.shared
-      if app.supportsAlternateIcons, app.alternateIconName != mascot.iconName {
-        switching = true
-        Task { @MainActor in
-          defer { switching = false }
-          do {
-            try await app.setAlternateIconName(mascot.iconName)
-            selected = mascot
-          } catch {
-            self.error = "Couldn’t change the app icon. \(error.localizedDescription)"
+      Task { @MainActor in
+        do {
+          try await change.select(mascot) {
+            let app = UIApplication.shared
+            if app.supportsAlternateIcons, app.alternateIconName != mascot.iconName {
+              try await app.setAlternateIconName(mascot.iconName)
+            }
           }
+        } catch {
+          self.error = "Couldn’t change the app icon. \(error.localizedDescription)"
         }
-        return
       }
     #else
+      guard selected != mascot else { return }
+      selected = mascot
       JoonDock.apply(mascot)
     #endif
-    selected = mascot
   }
 }

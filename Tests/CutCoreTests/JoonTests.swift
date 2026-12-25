@@ -54,6 +54,10 @@ import Testing
   }
   #expect(icon?.width == 128)
   #expect(requested == JoonMascot.portraits)
+  let missing = JoonMascot.all.icon(pixels: 128, mac: true) { mascot in
+    mascot == .poet ? nil : originals[mascot]
+  }
+  #expect(missing == nil)
 }
 
 @Test func iconCatalogContainsOpaqueHomeScreenIconsAndCompleteMacSizes() throws {
@@ -96,3 +100,44 @@ import Testing
     }
   }
 }
+
+@Test @MainActor func simultaneousIconRequestsKeepOneSystemChoiceAcrossWindows() async throws {
+  let name = "EdiJoon.IconTests.\(UUID().uuidString)"
+  let defaults = try #require(UserDefaults(suiteName: name))
+  defer { defaults.removePersistentDomain(forName: name) }
+  let controller = JoonIconChange()
+  controller.reconcile(iconName: nil, defaults: defaults)
+  try await controller.select(.chai, defaults: defaults) {
+    #expect(controller.pending)
+    await Task.yield()
+    controller.reconcile(iconName: "JoonPoet", defaults: defaults)
+    try await controller.select(.colorist, defaults: defaults) {
+      Issue.record("A second window tried to change the icon during confirmation.")
+    }
+    #expect(defaults.string(forKey: JoonMascot.key) == "all")
+  }
+  #expect(!controller.pending)
+  #expect(defaults.string(forKey: JoonMascot.key) == "chai")
+
+  do {
+    try await controller.select(.tehran76, defaults: defaults) { throw CancellationError() }
+    Issue.record("A failed system change was accepted.")
+  } catch is CancellationError {}
+  #expect(!controller.pending)
+  #expect(defaults.string(forKey: JoonMascot.key) == "chai")
+  controller.reconcile(iconName: "JoonColorist", defaults: defaults)
+  #expect(defaults.string(forKey: JoonMascot.key) == "colorist")
+  controller.reconcile(iconName: nil, defaults: defaults)
+  #expect(defaults.string(forKey: JoonMascot.key) == "all")
+}
+
+#if os(macOS)
+  @Test func cancelledDockRenderSkipsItsDecode() async {
+    let job = Task {
+      withUnsafeCurrentTask { $0?.cancel() }
+      return await JoonImages().dock(.chai)
+    }
+    let result = await job.value
+    #expect(result == nil)
+  }
+#endif

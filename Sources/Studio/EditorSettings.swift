@@ -21,7 +21,7 @@ struct EditorSettings: View {
       .padding(.horizontal, 22).padding(.top, 22).padding(.bottom, 18)
       ScrollView {
         VStack(alignment: .leading, spacing: 14) {
-          JoonSettings()
+          JoonSettings(d: design)
           Label("Projects", systemImage: "folder")
             .font(.headline).foregroundStyle(design.focus)
           VStack(alignment: .leading, spacing: 8) {

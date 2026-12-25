@@ -7,6 +7,7 @@ enum JoonMascot: String, CaseIterable, Sendable {
   case all, chai, tehran76, poet, colorist
 
   static let key = "EdiJoon.joon"
+  static let iconSourcePixels = 1254
   static let portraits: [Self] = [.chai, .tehran76, .poet, .colorist]
   static let launchPortrait = portraits.randomElement() ?? .chai
 
@@ -76,10 +77,7 @@ enum JoonMascot: String, CaseIterable, Sendable {
       context.setShadow(
         offset: CGSize(width: 0, height: -0.016 * CGFloat(pixels)),
         blur: 0.027 * CGFloat(pixels), color: CGColor(gray: 0, alpha: 0.31))
-      context.setFillColor(CGColor(gray: 0, alpha: 1))
-      context.addPath(mask)
-      context.fillPath()
-      context.restoreGState()
+      context.beginTransparencyLayer(auxiliaryInfo: nil)
       context.addPath(mask)
       context.clip()
       context.translateBy(x: inset, y: inset)
@@ -93,25 +91,33 @@ enum JoonMascot: String, CaseIterable, Sendable {
     }
     let group = self == .all
     let side: CGFloat = group ? 0.5 : 1
-    for (i, mascot) in (group ? Self.portraits : [self]).enumerated() {
-      guard let source = image(mascot) else { return nil }
-      context.saveGState()
-      context.translateBy(x: CGFloat(i % 2) * side, y: group && i < 2 ? side : 0)
-      context.scaleBy(x: side, y: side)
-      context.clip(to: unit)
-      let tile = mascot.tile
-      guard
-        let gradient = CGGradient(
-          colorsSpace: space,
-          colors: [rgb(tile.top), rgb(tile.bottom)] as CFArray, locations: nil)
-      else { return nil }
-      context.drawLinearGradient(
-        gradient, start: CGPoint(x: 0, y: 1), end: CGPoint(x: 0.4, y: 0),
-        options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
-      context.draw(
-        source,
-        in: CGRect(x: tile.x, y: 1 - tile.scale - tile.y, width: tile.scale, height: tile.scale))
-      context.restoreGState()
+    do {
+      defer {
+        if mac {
+          context.endTransparencyLayer()
+          context.restoreGState()
+        }
+      }
+      for (i, mascot) in (group ? Self.portraits : [self]).enumerated() {
+        guard let source = image(mascot) else { return nil }
+        context.saveGState()
+        defer { context.restoreGState() }
+        context.translateBy(x: CGFloat(i % 2) * side, y: group && i < 2 ? side : 0)
+        context.scaleBy(x: side, y: side)
+        context.clip(to: unit)
+        let tile = mascot.tile
+        guard
+          let gradient = CGGradient(
+            colorsSpace: space,
+            colors: [rgb(tile.top), rgb(tile.bottom)] as CFArray, locations: nil)
+        else { return nil }
+        context.drawLinearGradient(
+          gradient, start: CGPoint(x: 0, y: 1), end: CGPoint(x: 0.4, y: 0),
+          options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+        context.draw(
+          source,
+          in: CGRect(x: tile.x, y: 1 - tile.scale - tile.y, width: tile.scale, height: tile.scale))
+      }
     }
     return context.makeImage()
   }

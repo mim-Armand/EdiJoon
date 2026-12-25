@@ -20,7 +20,7 @@ import UniformTypeIdentifiers
     var originals = [JoonMascot: CGImage]()
     for mascot in JoonMascot.portraits {
       let url = source.appendingPathComponent(mascot.file + ".png")
-      guard let image = mascot.image(at: url, pixels: 1536) else {
+      guard let image = mascot.image(at: url, pixels: JoonMascot.iconSourcePixels) else {
         throw CocoaError(.fileReadCorruptFile)
       }
       originals[mascot] = image

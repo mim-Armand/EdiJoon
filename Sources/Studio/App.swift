@@ -199,6 +199,8 @@ extension FocusedValues {
 struct StudioScene: App {
   #if os(macOS)
     @NSApplicationDelegateAdaptor(ProjectApplication.self) private var appDelegate
+  #else
+    @Environment(\.scenePhase) private var phase
   #endif
   var body: some Scene {
     #if os(macOS)
@@ -209,7 +211,14 @@ struct StudioScene: App {
         MonitorCommands()
       }
     #else
-      WindowGroup { TimelineRoom(desktop: false) }.commands { MonitorCommands() }
+      WindowGroup { TimelineRoom(desktop: false) }
+        .commands { MonitorCommands() }
+        .onChange(of: phase, initial: true) { _, state in
+          let app = UIApplication.shared
+          if state == .active, app.supportsAlternateIcons {
+            JoonIconChange.shared.reconcile(iconName: app.alternateIconName)
+          }
+        }
     #endif
   }
 }
