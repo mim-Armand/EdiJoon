@@ -15,15 +15,11 @@ args=(--scratch-path "$job/swiftpm" --cache-path "$job/cache")
 mode="${1:-build}"
 case "$mode" in
     test) swift test "${args[@]}";;
-    build|render|timelines|fusions)
+    build|render)
         swift build "${args[@]}"
         bin="$(swift build "${args[@]}" --show-bin-path)"
-        if [[ $mode == timelines || $mode == fusions ]]; then
-            shift
-            "$bin/EdiJoon" "--$mode" "$PWD/Design/$mode" "$@"
-        elif [[ $mode == render ]]; then
-            shift
-            "$bin/EdiJoon" --render "$PWD/Design/shots" "$@"
+        if [[ $mode == render ]]; then
+            "$bin/EdiJoon" --render "$PWD/Design/Tandem"
         else
             echo "$bin/EdiJoon"
         fi;;
@@ -39,5 +35,5 @@ case "$mode" in
             codesign --force --sign - "$PWD/EdiJoon.app"
             codesign --verify --deep --strict "$PWD/EdiJoon.app"
         fi;;
-    *) echo 'Use build, fusions, timelines, render, bundle, ios or test.'; exit 1;;
+    *) echo 'Use build, render, bundle, ios or test.'; exit 1;;
 esac

@@ -3,46 +3,36 @@ import SwiftUI
 struct TimelineRoom: View {
   @StateObject var studio = Studio(motion: true, independent: true)
   @StateObject var skim = Skimmer()
-  @State var design: TimelineDesign = .tandem
+  let d: TimelineDesign = .tandem
   var desktop = false
   var capture = false
   var reviewing = false
   @State private var help = false
-  @State private var archive = false
-  @State private var layerOverride: Bool?
-  @State private var soundOverride: Bool?
+  @State private var placement: RangePlacement?
+  @State private var layered = true
   @State private var audioExpanded = true
   @State private var showCuts = false
   @State private var focus = MonitorFocus()
   var solo: Bool { focus.pane != nil }
   @State private var pin: ReelFrame?
-  var layered: Bool { d.isPaired ? layerOverride ?? d.startsLayered : d.startsLayered }
-  var sound: Bool { d == .tandem || (soundOverride ?? d.startsWithSound) }
-
   @Environment(\.accessibilityReduceMotion) private var reduced
-  var d: TimelineDesign { design }
   var body: some View {
     GeometryReader { geo in
       let compact = geo.size.width < 700
       let short = geo.size.height < 535
-      let inset: CGFloat =
-        compact ? (d == .tandem ? 12 : layered ? 21 : 14) : (d.immersive ? 22 : 32)
+      let inset: CGFloat = compact ? 12 : 32
       let w = max(1, geo.size.width - 2 * inset)
-      let gutter: CGFloat = d == .tandem ? (compact ? 36 : 46) : 0
+      let gutter: CGFloat = compact ? 36 : 46
       let railW = max(1, w - gutter)
       let bottom: CGFloat = compact ? 10 : 16
-      let enlarged = solo && d == .tandem
+      let enlarged = solo
       let head: CGFloat = short ? 40 : compact ? 54 : enlarged ? 50 : 60
       let bar: CGFloat = compact ? 96 : 58
-      let nav: CGFloat =
-        d.isPaired
-        ? (short ? 29 : enlarged ? 38 : compact ? 49 : (d == .balance || d == .switcher ? 68 : 56))
-        : (d == .navigator ? 64 : 26)
+      let nav: CGFloat = short ? 29 : enlarged ? 38 : compact ? 49 : 56
       let trackH = trackHeight(height: geo.size.height, short: short, compact: compact)
       let layout = RailLayout(
         design: d, width: railW, height: trackH,
-        layerOverride: d.isPaired ? layerOverride : nil,
-        soundOverride: d.isPaired ? sound : nil, independent: studio.independent,
+        layerOverride: layered, independent: studio.independent,
         audioExpanded: audioExpanded, audioFocus: skim.audioFocus)
       let map = skim.map(studio, d, width: railW)
       let parked = ReelFrame(studio.playheadFrame, in: studio.clips)
@@ -61,66 +51,38 @@ struct TimelineRoom: View {
         : max(56, geo.size.height - head - bottom - controls - nav - trackH - 8)
       ZStack(alignment: .top) {
         d.surface.ignoresSafeArea()
-        if d.immersive && !solo {
-          MotionFrame(art: parked.art, frame: parked.frame).frame(
-            width: geo.size.width, height: geo.size.height
-          )
-          .overlay(
-            LinearGradient(
-              stops: [
-                .init(color: .black.opacity(0.65), location: 0),
-                .init(color: .clear, location: 0.26), .init(color: .clear, location: 0.53),
-                .init(color: .black.opacity(0.85), location: 0.83),
-                .init(color: .black, location: 1),
-              ], startPoint: .top, endPoint: .bottom))
-        }
         VStack(spacing: 0) {
           if !focus.fullWindow { header(compact, w).frame(height: head) }
-          if !focus.fullWindow && d.isPaired && d.barPlacement == .abovePicture {
-            navigator(height: nav, width: w, preview: view)
-          }
-          Group {
-            if d.isPaired {
-              PairedMonitor(
-                d: d, shots: shots,
-                clips: studio.clips, showCuts: showCuts, focus: $focus,
-                seek: { frame in
-                  idle()
-                  skim.clearRange()
-                  studio.seek(Double(frame.time) / Studio.fps, preferring: frame.index)
-                },
-                pickReference: { frame in
-                  idle()
-                  pin = pin == frame ? nil : frame
-                })
-            } else if d == .theatre {
-              Color.clear.contentShape(.rect).onTapGesture { toggle() }
-            } else {
-              TimelineMonitor(
-                studio: studio, design: d, preview: view, picture: parked, phone: compact
-              ) { frame in
-                idle()
-                skim.clearRange()
-                studio.seek(Double(frame) / Studio.fps)
-              }
+          PairedMonitor(
+            d: d, shots: shots,
+            showCuts: showCuts, focus: $focus, placing: placement != nil,
+            seek: { frame in
+              idle()
+              skim.clearRange()
+              studio.seek(Double(frame.time) / Studio.fps, preferring: frame.index)
             }
-          }.frame(width: focus.fullWindow || enlarged ? geo.size.width : w, height: mH).id(d)
-            .transition(reduced ? .identity : .opacity.combined(with: .scale(scale: 0.99)))
+          )
+          .frame(width: focus.fullWindow || enlarged ? geo.size.width : w, height: mH)
           if !focus.fullWindow {
             Color.clear.frame(height: 8)
-            if d.barPlacement == .aboveTracks { navigator(height: nav, width: w, preview: view) }
             HStack(spacing: 0) {
-              if d == .tandem {
-                TrackHeaders(layout: layout, width: gutter, video: toggleLayers, audio: toggleSound)
-              }
+              TrackHeaders(layout: layout, width: gutter, video: toggleLayers, audio: toggleSound)
               FrameRail(studio: studio, skim: skim, d: d, layout: layout, map: map, preview: view)
                 .frame(width: railW, height: trackH)
                 .overlay(alignment: .topLeading) {
-                  if let view, let x = skim.pointer {
+                  if let placement {
+                    PlacementSurface(
+                      studio: studio, placement: placement, layout: layout, map: map,
+                      cancel: { self.placement = nil },
+                      commit: { layer, start in place(placement, layer: layer, at: start) })
+                  } else if skim.hasRange {
+                    SelectionPalette(
+                      selection: skim.selection, layout: layout, map: map,
+                      studio: studio, apply: apply, move: beginMove, clear: deselect)
+                  } else if let view, let x = skim.pointer {
                     ReviewBubble(
                       d: d, f: view, x: x, width: railW, clips: studio.clips,
-                      skimLayer: skim.skimLayer,
-                      clearance: bubbleClearance(width: w, height: mH, nav: nav)
+                      skimLayer: skim.skimLayer
                     )
                     .frame(height: 0, alignment: .bottom)
                     .transition(
@@ -129,10 +91,12 @@ struct TimelineRoom: View {
                   }
                 }
                 .animation(reduced ? nil : .smooth(duration: 0.13), value: view != nil)
+                .animation(reduced ? nil : .smooth(duration: 0.14), value: skim.hasRange)
             }
             .animation(reduced ? nil : .smooth(duration: 0.16), value: skim.audioFocus)
             .zIndex(5)
-            if d.barPlacement == .belowTracks { navigator(height: nav, width: w, preview: view) }
+            PictureNavigator(studio: studio, skim: skim, d: d, preview: view, height: nav)
+              .frame(width: w, height: nav)
             toolRow(compact: compact, short: short, width: w).frame(width: w, height: controls)
             Spacer(minLength: 0)
           }
@@ -148,47 +112,37 @@ struct TimelineRoom: View {
       .frame(width: geo.size.width, height: geo.size.height)
       .animation(reduced ? nil : .smooth(duration: 0.22), value: focus)
       .focusedSceneValue(\.pairedMonitor, monitorCommands)
-      .onChange(of: focus.fullWindow) { if focus.fullWindow { skim.stop() } }
+      .onChange(of: focus.fullWindow) {
+        if focus.fullWindow {
+          placement = nil
+          skim.stop()
+        }
+      }
       .onAppear {
         skim.reduced = reduced
         skim.setUp(studio, design: d, width: railW, reviewing: reviewing)
       }
       .onChange(of: geo.size) { skim.stop() }
       .onChange(of: reduced) { skim.reduced = reduced }
-      .onChange(of: d) {
-        skim.setUp(studio, design: d, width: railW, reviewing: reviewing, selectSample: false)
-      }
       .overlay(alignment: .bottom) {
         if let message = studio.notice {
           Text(message).font(.callout).padding(12).background(.regularMaterial, in: .capsule)
             .shadow(radius: 6).padding(.bottom, 32).allowsHitTesting(false)
         }
       }
-    }.environment(\.colorScheme, d.light ? .light : .dark)
+    }.environment(\.colorScheme, .dark)
       .transaction {
         if reduced || capture {
           $0.disablesAnimations = true
           $0.animation = nil
         }
       }
-      .disabled(studio.sheet || help || archive)
+      .disabled(studio.sheet || help)
       .sheet(isPresented: $studio.sheet) { AgentReview(studio: studio) }
       .sheet(isPresented: $help) { guide }
-      .sheet(isPresented: $archive) {
-        VStack(spacing: 0) {
-          HStack {
-            Text("Earlier studies").font(.headline)
-            Spacer()
-            Button("Done") { archive = false }
-          }.padding(12)
-          Editor(design: .grade)
-        }
-        #if os(macOS)
-          .frame(width: 1080, height: 710)
-        #endif
-      }
       .onChange(of: studio.revision) {
         pin = nil
+        placement = nil
         skim.clearRange()
         skim.stop()
         skim.follow(studio)
@@ -210,74 +164,43 @@ struct TimelineRoom: View {
       }
   }
   var monitorCommands: MonitorActions? {
-    guard d.isPaired, !archive, !help, !studio.sheet else { return nil }
+    guard !help, !studio.sheet else { return nil }
     return MonitorActions(
-      focus: focus, tandem: d == .tandem, toggleProgram: toggleProgram,
+      focus: focus, toggleProgram: toggleProgram,
       togglePane: { focus.toggle($0) }, toggleWindow: { focus.toggleWindow() },
-      toggleSound: toggleSound, togglePin: togglePin)
+      toggleSound: toggleSound, togglePin: togglePin,
+      edit: skim.hasRange && placement == nil && !focus.fullWindow
+        ? { action in
+          if let range = skim.selection.value { apply(action, range) }
+        } : nil,
+      paste: studio.clipboard != nil && placement == nil && !focus.fullWindow
+        ? pasteAtPlayhead : nil)
   }
   func toggleProgram() {
     focus.toggle(focus.pane ?? .program)
   }
   func idle() {
+    placement = nil
     studio.playing = false
     skim.stop()
   }
-  func toggle() { skim.togglePlayback(studio) }
-  func choose(_ next: TimelineDesign) {
-    guard d != next else { return }
-    idle()
-    withAnimation(reduced ? nil : .smooth(duration: 0.22)) {
-      showCuts = false
-      focus = MonitorFocus()
-      design = next
-    }
-  }
-  func bubbleClearance(width: CGFloat, height: CGFloat, nav: CGFloat) -> CGFloat {
-    if d.barPlacement == .aboveTracks { return nav }
-    if d == .shelf && !showCuts && !solo {
-      return ShelfLayout(width: width, height: height).clearance
-    }
-    return 0
+  func toggle() {
+    placement = nil
+    skim.togglePlayback(studio)
   }
   func trackHeight(height: CGFloat, short: Bool, compact: Bool) -> CGFloat {
-    if !d.isPaired {
-      let desired: CGFloat = [203, 171, 143, 278, 184, 169, 112, 231, 158][d.id]
-      return short ? max(96, min(150, desired * 0.68)) : min(desired, height * 0.345)
-    }
-    if d == .tandem {
-      let video: CGFloat =
-        layered ? (solo ? 88 : compact ? 112 : 134) : (solo ? 54 : compact ? 79 : 92)
-      let audio: CGFloat = audioExpanded ? 65 : 40
-      return min(height * (short ? 0.36 : 0.334), video + audio + 27)
-    }
-    if short { return min(height * 0.30, layered ? 119 : 100) }
-    let video: CGFloat = layered ? (compact ? 126 : 143) : (d == .cinema ? 79 : compact ? 94 : 100)
-    let waveform: CGFloat = sound ? (d == .balance ? 54 : layered ? 31 : 39) : 0
-    return min(height * 0.316, video + waveform + 27)
-  }
-  @ViewBuilder func navigator(height: CGFloat, width: CGFloat, preview: ReelFrame?) -> some View {
-    if d.isPaired {
-      PictureNavigator(studio: studio, skim: skim, d: d, preview: preview, height: height)
-        .frame(width: width, height: height)
-    } else {
-      overview(width: width, large: d == .navigator).frame(height: height)
-    }
+    let video: CGFloat =
+      layered ? (solo ? 88 : compact ? 112 : 134) : (solo ? 54 : compact ? 79 : 92)
+    let audio: CGFloat = audioExpanded ? 65 : 40
+    return min(height * (short ? 0.36 : 0.334), video + audio + 27)
   }
   func toggleLayers() {
     idle()
-    withAnimation(reduced ? nil : .smooth(duration: 0.2)) { layerOverride = !layered }
+    withAnimation(reduced ? nil : .smooth(duration: 0.2)) { layered.toggle() }
   }
   func toggleSound() {
     idle()
-    withAnimation(reduced ? nil : .smooth(duration: 0.2)) {
-      if d == .tandem {
-        audioExpanded.toggle()
-      } else {
-        if sound && skim.selection.value?.kind == .audio { skim.clearRange() }
-        soundOverride = !sound
-      }
-    }
+    withAnimation(reduced ? nil : .smooth(duration: 0.2)) { audioExpanded.toggle() }
   }
   func togglePin() {
     idle()
@@ -311,17 +234,7 @@ struct TimelineRoom: View {
           showCuts.toggle()
         }
       }
-      if d != .tandem {
-        pairKey(
-          "square.3.layers.3d", "Show independent layers", "l", active: layered, small: compact
-        ) {
-          toggleLayers()
-        }
-      }
       if !compact {
-        if d != .tandem {
-          pairKey("waveform", "Show waveform", nil, active: sound, small: false) { toggleSound() }
-        }
         pairKey(
           pin == nil ? "pin" : "pin.fill", "Pin reference frame", nil, active: pin != nil,
           small: false
@@ -342,47 +255,17 @@ struct TimelineRoom: View {
         }.frame(width: 66, alignment: .leading)
       }
       Menu {
-        ForEach(d.group) { item in
-          Button {
-            choose(item)
-          } label: {
-            if item == d {
-              Label(item.number + "   " + item.name, systemImage: "checkmark")
-            } else {
-              Text(item.number + "   " + item.name)
-            }
+        if solo { Button("Restore comparison") { toggleProgram() } }
+        Menu("Maximize") {
+          ForEach(MonitorPane.allCases, id: \.self) { pane in
+            Button(pane.menuTitle) { focus.toggle(pane) }.disabled(pane == focus.pane)
           }
         }
+        Button("Fill window") { focus.toggleWindow() }
         Divider()
-        Menu(d.isPaired ? "Original 9 timelines" : "12 paired views") {
-          ForEach(d.isPaired ? TimelineDesign.original : TimelineDesign.paired) { item in
-            Button(item.number + "   " + item.name) { choose(item) }
-          }
-        }
-        if d.isPaired {
-          Divider()
-          if d == .tandem {
-            if solo { Button("Restore comparison") { toggleProgram() } }
-            Menu("Maximize") {
-              ForEach(MonitorPane.allCases, id: \.self) { pane in
-                Button(pane.menuTitle) { focus.toggle(pane) }
-                  .disabled(pane == focus.pane)
-              }
-            }
-            Button("Fill window") { focus.toggleWindow() }
-          } else {
-            Button(solo ? "Restore comparison" : "Enlarge program") { toggleProgram() }
-          }
-        }
-        if d.isPaired && compact {
-          if d == .tandem {
-            Button(layered ? "Collapse video layers" : "Expand video layers") { toggleLayers() }
-            Button(audioExpanded ? "Collapse audio layers" : "Expand audio layers") {
-              toggleSound()
-            }
-          } else {
-            Button(sound ? "Hide waveform" : "Show waveform") { toggleSound() }
-          }
+        Button(layered ? "Collapse video layers" : "Expand video layers") { toggleLayers() }
+        Button(audioExpanded ? "Collapse audio layers" : "Expand audio layers") { toggleSound() }
+        if compact {
           Button(pin == nil ? "Pin current frame" : "Unpin reference") { togglePin() }
           if w <= 404 {
             Button("Redo") {
@@ -391,37 +274,24 @@ struct TimelineRoom: View {
             }.disabled(!studio.canRedo)
           }
         }
-        Button("Earlier studies") {
-          idle()
-          archive = true
-        }
       } label: {
         HStack(spacing: 7) {
           if !compact || w > 324 {
             Image(systemName: "rectangle.split.3x1").foregroundStyle(d.focus)
           }
-          Text(d.number).font(.system(size: 12, weight: .medium, design: .monospaced)).opacity(0.65)
-          Text(d.name).font(.system(size: 14, weight: .semibold))
+          Text("EdiJoon").font(.system(size: 14, weight: .semibold))
           Image(systemName: "chevron.down").font(.system(size: 10, weight: .medium))
         }.padding(.horizontal, 10).frame(height: 32).background(
           d.ink.opacity(0.075), in: .rect(cornerRadius: 9))
       }.menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
-        .accessibilityLabel("Timeline design, " + d.name)
-      if !compact {
-        IconKey("chevron.left", "Previous timeline", size: 12, hit: 25) {
-          choose(d.adjacent(-1))
-        }.keyboardShortcut("[", modifiers: [.command, .shift])
-        IconKey("chevron.right", "Next timeline", size: 12, hit: 25) {
-          choose(d.adjacent(1))
-        }.keyboardShortcut("]", modifiers: [.command, .shift])
-      }
+        .accessibilityLabel("Viewer and timeline options")
       Spacer()
-      if d.isPaired && compact { pairControls(true) }
+      if compact { pairControls(true) }
       IconKey("arrow.uturn.backward", "Undo", hit: 34) {
         idle()
         studio.undo()
       }.disabled(!studio.canUndo).keyboardShortcut("z")
-      if !compact || w > (d.isPaired ? 404 : 350) {
+      if !compact || w > 404 {
         IconKey("arrow.uturn.forward", "Redo", hit: 34) {
           idle()
           studio.redo()
@@ -444,15 +314,7 @@ struct TimelineRoom: View {
       }
     }.padding(.horizontal, compact ? 10 : 18)
       .overlay {
-        if d.isPaired && !compact {
-          pairControls(false)
-        } else if w > 800 {
-          HStack(spacing: 10) {
-            Text("Passages").font(.system(size: 15, weight: .semibold))
-            Text("•").opacity(0.38)
-            Text("30 fps").font(.system(size: 12)).opacity(0.6)
-          }
-        }
+        if !compact { pairControls(false) }
       }
   }
   func toolRow(compact: Bool, short: Bool, width: CGFloat) -> some View {
@@ -501,21 +363,106 @@ struct TimelineRoom: View {
     idle()
     studio.stepFrame(by)
   }
-  @ViewBuilder var editControls: some View {
-    if skim.hasRange {
-      RangeTools(
-        selection: skim.selection, escape: !solo,
-        jump: { range, frame in
-          idle()
-          guard range.valid(in: studio) else { return }
-          studio.seek(Double(frame) / Studio.fps, preferring: range.index)
-        },
-        clear: {
-          idle()
-          skim.clearRange()
-        })
+  func deselect() {
+    idle()
+    skim.clearRange()
+  }
+  func apply(_ action: RangeEdit, _ range: ClipRange) {
+    guard !skim.selection.active, range == skim.selection.value, range.valid(in: studio) else {
+      return
+    }
+    idle()
+    if !studio.editRange(action, range) {
+      switch action {
+      case .cut, .delete:
+        if studio.clips.count == 1 && studio.clips[0].frames == range.frames.count {
+          studio.announce("Keep at least one frame in the project")
+          return
+        }
+      default: break
+      }
+      studio.announce("Can’t apply this edit to the selection")
+      return
+    }
+    switch action {
+    case .copy: studio.announce("Copied \(range.frames.count) frames")
+    case .cut: studio.announce("Cut \(range.frames.count) frames")
+    case .look(let look): studio.announce(look.title + " · \(range.frames.count) frames")
+    case .gain(let gain):
+      studio.announce("Volume \(Int((gain * 100).rounded()))% · \(range.frames.count) frames")
+    default: break
+    }
+  }
+  func beginMove(_ range: ClipRange) {
+    guard !skim.selection.active, let fragment = RangeFragment(range, in: studio) else { return }
+    idle()
+    placement = RangePlacement(fragment: fragment, origin: range, revision: studio.revision)
+  }
+  func place(_ item: RangePlacement, layer: Int, at start: Int) {
+    guard item.revision == studio.revision else {
+      placement = nil
+      return
+    }
+    if let origin = item.origin {
+      apply(.move(layer: layer, position: start), origin)
+    } else if studio.clipboard == item.fragment {
+      idle()
+      if !studio.paste(layer: layer, at: start) { studio.announce("No room to paste here") }
+    }
+  }
+  func beginPaste() {
+    guard let fragment = studio.clipboard else { return }
+    deselect()
+    placement = RangePlacement(fragment: fragment, origin: nil, revision: studio.revision)
+  }
+  func pasteAtPlayhead() {
+    guard placement == nil, !skim.selection.active, let f = studio.clipboard else { return }
+    let position =
+      studio.time >= studio.duration
+      ? Int((studio.duration * Studio.fps).rounded()) : studio.playheadFrame
+    if let layer = [f.layer, 1 - f.layer].first(where: { studio.fits(f, layer: $0, at: position) })
+    {
+      idle()
+      if !studio.paste(layer: layer, at: position) { studio.announce("Unable to paste") }
     } else {
-      clipControls
+      beginPaste()
+      studio.announce("Both layers occupied here. Choose another spot.")
+    }
+  }
+
+  @ViewBuilder var editControls: some View {
+    HStack(spacing: 0) {
+      if let fragment = studio.clipboard, placement == nil {
+        Menu {
+          Button("Paste at playhead") { pasteAtPlayhead() }
+          Button("Choose destination") { beginPaste() }
+          Button("Append to end") {
+            idle()
+            if !studio.paste(
+              layer: fragment.layer, at: Int((studio.duration * Studio.fps).rounded()))
+            {
+              studio.announce("Unable to append")
+            }
+          }
+        } label: {
+          Image(systemName: "doc.on.clipboard").foregroundStyle(d.focus)
+            .frame(width: 34, height: 36).contentShape(.rect)
+        }.menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+          .help("Paste \(fragment.frames) frames")
+          .accessibilityLabel("Paste \(fragment.frames) frames")
+      }
+      if skim.hasRange {
+        RangeTools(
+          selection: skim.selection, escape: !solo && placement == nil,
+          jump: { range, frame in
+            idle()
+            guard range.valid(in: studio) else { return }
+            studio.seek(Double(frame) / Studio.fps, preferring: range.index)
+          },
+          clear: deselect)
+      } else {
+        clipControls
+      }
     }
   }
   var clipControls: some View {
@@ -611,104 +558,50 @@ struct TimelineRoom: View {
         .keyboardShortcut("0")
     }
   }
-  func overview(width: CGFloat, large: Bool) -> some View {
-    let total = studio.duration
-    let region = width / skim.viewport.zoom
-    let x = width * skim.viewport.offset
-    return ZStack(alignment: .leading) {
-      if large {
-        PictureRibbon(
-          clips: studio.clips, program: studio.program,
-          total: Int((total * Studio.fps).rounded()), width: width, height: 34
-        )
-        .equatable().clipShape(.rect(cornerRadius: 5)).opacity(0.75)
-        Canvas { ctx, size in
-          var p = Path()
-          p.move(to: .init(x: x, y: 0))
-          p.addLine(to: .init(x: x + region, y: 0))
-          p.addLine(to: .init(x: size.width, y: size.height))
-          p.addLine(to: .init(x: 0, y: size.height))
-          p.closeSubpath()
-          ctx.fill(p, with: .color(d.focus.opacity(0.16)))
-          ctx.stroke(p, with: .color(d.focus.opacity(0.45)), lineWidth: 0.8)
-        }.frame(height: 14).offset(y: 24)
-      } else {
-        HStack(spacing: 0) {
-          ForEach(studio.program) { run in
-            let length = width * CGFloat(run.end - run.start) / (total * Studio.fps)
-            Rectangle().fill(d.ink.opacity(run.index == nil ? 0 : 0.14)).frame(
-              width: max(0, length - 1), height: 5
-            ).frame(width: length, alignment: .leading)
-          }
-        }
-      }
-      RoundedRectangle(cornerRadius: large ? 5 : 4)
-        .fill(d.focus.opacity(large ? 0.06 : 0.55))
-        .overlay(
-          RoundedRectangle(cornerRadius: large ? 5 : 4).strokeBorder(
-            d.focus.opacity(large ? 1 : 0.18), lineWidth: large ? 2 : 1)
-        )
-        .frame(width: region, height: large ? 36 : 7).offset(x: x)
-      Capsule().fill(d.head).frame(width: 2, height: large ? 36 : 11).offset(
-        x: width * studio.time / total)
-    }.frame(width: width, height: large ? 60 : 24).contentShape(.rect)
-      .gesture(
-        DragGesture(minimumDistance: 0).onChanged { v in
-          idle()
-          skim.center(v.location.x / width)
-        }
-      ).accessibilityElement().accessibilityLabel("Timeline overview")
-      .accessibilityAdjustableAction { direction in
-        idle()
-        skim.viewport.pan(direction == .increment ? -0.25 : 0.25)
-      }
-  }
   var guide: some View {
     ScrollView {
       VStack(alignment: .leading, spacing: 18) {
         HStack {
-          Text(d.name).font(.title.bold())
+          Text("Editing in EdiJoon").font(.title.bold())
           Spacer()
           IconKey("xmark", "Close") { help = false }
         }
-        Text(d.hint).font(.title3)
         Divider()
-        if d.isPaired {
-          if d == .tandem {
-            helpRow(
-              "arrow.up.left.and.arrow.down.right", "Maximize a view",
-              "Double-tap the playhead or reference picture, or press 1 or 2. Choose Fill window or press ⇧F to hide the timeline. Esc steps back. Tap OUT or IN to jump to the cut."
-            )
-            helpRow(
-              "waveform", "Audio and video rows",
-              "Use the arrows beside the tracks to expand or collapse video (L) and audio (W) separately. Hover over a waveform to give it more height. Each audio row follows its video layer."
-            )
-          } else {
-            helpRow(
-              "arrow.up.left.and.arrow.down.right", "Enlarge program",
-              "Choose Enlarge program from the design menu or press F to focus on the main picture. The timeline stays available. Use the corner button to restore both views."
-            )
-          }
-          helpRow(
-            "rectangle.split.3x1", "Compare frames",
-            "Tap the OUT / IN button to see the previous shot’s last frame and the next shot’s first frame. Tap either boundary to seek. Pin the current frame for reference while you move elsewhere. Skimming temporarily replaces the reference."
-          )
-          helpRow(
-            "rectangle.3.group", "Picture overview",
-            "Drag the highlighted range to pan. Drag its ends to zoom. Double-tap the picture strip to fit the whole edit."
-          )
-          helpRow(
-            "square.3.layers.3d", "Independent layers",
-            "Drag a shot’s grip left or right, or drop it on the other row. V2 plays above V1. During an overlap the reference shows V1. Tap a covered clip to edit it. A red outline means the row is occupied. Press L to collapse the layers without changing the edit."
-          )
-        }
+        helpRow(
+          "arrow.up.left.and.arrow.down.right", "Maximize a view",
+          "Double-tap the playhead or reference picture, or press 1 or 2. Choose Fill window or press ⇧F to hide the timeline. Esc steps back. Tap OUT or IN to jump to the cut."
+        )
+        helpRow(
+          "waveform", "Audio and video rows",
+          "Use the arrows beside the tracks to expand or collapse video (L) and audio (W) separately. Hover over a waveform to give it more height. Each audio row follows its video layer."
+        )
+        helpRow(
+          "rectangle.split.3x1", "Compare frames",
+          "Tap the OUT / IN button to see the previous shot’s last frame and the next shot’s first frame. Tap either boundary to seek. Pin the current frame for reference while you move elsewhere. Skimming temporarily replaces the reference."
+        )
+        helpRow(
+          "rectangle.3.group", "Picture overview",
+          "Drag the highlighted range to pan. Drag its ends to zoom. Double-tap the picture strip to fit the whole edit."
+        )
+        helpRow(
+          "square.3.layers.3d", "Independent layers",
+          "Drag a shot’s grip left or right, or drop it on the other row. V2 plays above V1. During an overlap the reference shows V1. Tap a covered clip to edit it. A red outline means the row is occupied. Press L to collapse the layers without changing the edit."
+        )
         helpRow(
           "viewfinder", "Preview",
           "Hover or hold a shot for a third of a second. Small movements inspect individual frames. Click or lift inside to set the playhead. Leave the strip to cancel."
         )
         helpRow(
           "selection.pin.in.out", "Select part of a clip",
-          "Drag on a picture or waveform in either direction. The gold outline stays inside that clip. Jump to the first or last frame, press Play to preview the range, or tap × to clear it."
+          "Drag across a picture or waveform. Drag either gold handle to refine the range. Press Play to preview it or tap Clear to deselect."
+        )
+        helpRow(
+          "scissors", "Edit the selection",
+          "Cut and Delete leave a gap. Copy keeps the original. Paste at the playhead, choose a destination, or append. Move lets you tap or drag to free space. Picture and sound move together."
+        )
+        helpRow(
+          "wand.and.stars", "Apply effects",
+          "Select the picture to change its color or select the waveform to change its gain. Effects apply to the selected frames only. Undo reverses the entire edit."
         )
         helpRow(
           "hand.draw", "Pan and zoom",

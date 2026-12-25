@@ -14,7 +14,7 @@ import Testing
   var map: TimelineMap { skim.map(studio, design, width: size.width) }
   var layout: RailLayout { RailLayout(design: design, width: size.width, height: size.height) }
 
-  init(_ design: TimelineDesign = .glide, width: CGFloat = 1080) {
+  init(_ design: TimelineDesign = .tandem, width: CGFloat = 1080) {
     self.design = design
     size = CGSize(width: width, height: 160)
     skim.reduced = true
@@ -47,7 +47,7 @@ import Testing
   }
 }
 
-@Test @MainActor func skimmingEveryDesignPreservesTheParkedFrame() {
+@Test @MainActor func skimmingPreservesTheParkedFrame() {
   for width: CGFloat in [390, 1080] {
     for design in TimelineDesign.allCases {
       let s = SkimSession(design, width: width)
@@ -86,7 +86,7 @@ import Testing
 }
 
 @Test @MainActor func revisionChangeInvalidatesBothPendingClickAndReorder() {
-  let s = SkimSession(.slate)
+  let s = SkimSession(.tandem)
   let first = CGPoint(x: 45, y: 50)
   let last = CGPoint(x: 1035, y: 50)
   let parked = s.studio.time
@@ -107,7 +107,7 @@ import Testing
 
 @Test @MainActor func longPressCommitsOnlyTheFrameReleasedInside() async throws {
   for releaseInside in [true, false] {
-    let s = SkimSession(.match, width: 390)
+    let s = SkimSession(.tandem, width: 390)
     let parked = s.studio.playheadFrame
     let start = CGPoint(x: 68, y: 12)
     let target = CGPoint(x: 87, y: 12)
@@ -124,8 +124,8 @@ import Testing
   }
 }
 
-@Test @MainActor func handleDropAcrossFourClipsIsOneUndoAcrossDesigns() throws {
-  let s = SkimSession(.stagger)
+@Test @MainActor func handleDropAcrossFourClipsIsOneUndoAfterReopening() throws {
+  let s = SkimSession(.tandem)
   let original = s.studio.clips
   let parked = s.studio.time
   let spans = s.map.spans(original)
@@ -141,7 +141,7 @@ import Testing
   #expect(s.studio.clips[b.index].id == a.id)
   #expect(s.studio.revision == 1)
   #expect(s.studio.time == parked)
-  s.show(.navigator)
+  s.show(.tandem)
   #expect(s.studio.time == parked)
   s.studio.undo()
   #expect(s.studio.clips == original)
@@ -150,7 +150,7 @@ import Testing
 }
 
 @Test @MainActor func pinchingAndPanningRespectBothProjectEdges() {
-  let s = SkimSession(.slate)
+  let s = SkimSession(.tandem)
   let parked = s.studio.time
   let anchor: CGFloat = 416
   let anchoredFrame = s.map.frame(at: anchor)
@@ -168,7 +168,7 @@ import Testing
 }
 
 @Test @MainActor func zoomKeepsThePreviewedFrameUnderThePointer() {
-  let s = SkimSession(.glide)
+  let s = SkimSession(.tandem)
   s.driver.hover(CGPoint(x: 90, y: 15))
   s.driver.hover(CGPoint(x: 500, y: 15))
   s.driver.hover(CGPoint(x: 503, y: 15))
@@ -180,8 +180,8 @@ import Testing
   #expect(s.map.frame(at: 532) == frame)
 }
 
-@Test @MainActor func changingDesignKeepsAnUneditedSeek() {
-  let s = SkimSession(.glide)
+@Test @MainActor func reopeningKeepsAnUneditedSeek() {
+  let s = SkimSession(.tandem)
   s.studio.seek(2.0)
   for design in TimelineDesign.allCases {
     s.skim.setUp(s.studio, design: design, width: 390, reviewing: false, selectSample: false)
@@ -192,12 +192,14 @@ import Testing
 }
 
 @Test @MainActor func keyframesFollowSourceTimeAcrossASplit() throws {
-  let s = SkimSession(.slate, width: 2760)
+  let s = SkimSession(.tandem, width: 2760)
   let first = s.studio.clips[0]
   s.skim.mark(first, at: 43)
   s.studio.seek(31 / Studio.fps)
   s.studio.split()
-  s.show(.slate)
+  s.show(.tandem)
+  // Fit the whole cut to leave exactly three slots for this fragment.
+  s.skim.viewport = TimeViewport()
   let spans = s.map.spans(s.studio.clips)
   let right = try #require(spans.first { $0.index == 1 })
   #expect(right.source == 31)
@@ -210,7 +212,7 @@ import Testing
 }
 
 @Test @MainActor func zoomedThumbnailsStayUnderTheirSourceFrames() throws {
-  let session = SkimSession(.glide)
+  let session = SkimSession(.tandem)
   session.skim.viewport = TimeViewport(zoom: 48)
   session.skim.center(165.5 / Double(session.map.frames))
   let span = try #require(session.map.spans(session.studio.clips).first)
@@ -229,7 +231,7 @@ import Testing
 }
 
 @Test @MainActor func waveformSurvivesSplitInSourceOrder() throws {
-  let session = SkimSession(.slate)
+  let session = SkimSession(.tandem)
   let original = try #require(session.map.spans(session.studio.clips).first)
   session.studio.seek(31 / Studio.fps)
   session.studio.split()
@@ -238,7 +240,7 @@ import Testing
 }
 
 @Test @MainActor func navigationStopsPlaybackAndAutoFollowTracksTheFrameCenter() {
-  let s = SkimSession(.glide)
+  let s = SkimSession(.tandem)
   s.studio.playing = true
   s.driver.wheel(40)
   #expect(!s.studio.playing)
@@ -253,7 +255,7 @@ import Testing
 }
 
 @Test @MainActor func marksBesideCutsLeaveBothEndpointFramesVisible() throws {
-  let s = SkimSession(.slate, width: 634.8)
+  let s = SkimSession(.tandem, width: 634.8)
   s.skim.viewport = TimeViewport()
   let span = try #require(s.map.spans(s.studio.clips).first { $0.index == 1 })
   for key in [1, 148] {

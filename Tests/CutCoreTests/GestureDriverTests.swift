@@ -220,3 +220,37 @@ private final class TimelineProbe {
     #expect(p.driver.idle)
   }
 }
+
+@Test @MainActor func rangeGripWinsOverMoveAndRespondsToASinglePointDrag() {
+  for mouse in [true, false] {
+    let p = TimelineProbe(tool: true, handle: true, selectable: true)
+    p.driver.input?.rangeHandle = { _, isMouse in isMouse ? .start : .end }
+    p.driver.down(p.first, time: 0, mouse: mouse, double: true)
+    let moved = CGPoint(x: p.first.x + 1, y: p.first.y)
+    p.driver.up(moved, time: 0.1)
+    #expect(
+      p.events == [
+        .press, .resizeStart(mouse ? .start : .end, p.first), .rangeDrag(moved), .rangeEnd(moved),
+      ])
+    #expect(p.driver.idle)
+  }
+}
+
+@Test @MainActor func pinchCancelsRangeHandleAndOptionCanStillPan() {
+  let p = TimelineProbe(selectable: true)
+  p.driver.input?.rangeHandle = { _, _ in .end }
+  p.driver.down(p.first, time: 0, mouse: false, double: false)
+  p.driver.drag(p.second, time: 0.05)
+  p.driver.zoom(1.3, anchor: 110)
+  p.driver.up(p.second, time: 0.1)
+  #expect(
+    p.events == [
+      .press, .resizeStart(.end, p.first), .rangeDrag(p.second), .rangeEnd(nil),
+      .coast(0), .leave, .zoom(1.3, 110),
+    ])
+  p.events.removeAll()
+  p.driver.down(p.first, time: 0.2, mouse: true, double: false, panOnly: true)
+  p.driver.up(p.second, time: 0.3)
+  #expect(p.events.contains(.pan(240)))
+  #expect(!p.events.contains(.resizeStart(.end, p.first)))
+}

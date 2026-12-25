@@ -77,7 +77,7 @@ struct PictureRibbon: View, Equatable {
           HStack(spacing: 0) {
             ForEach(0..<count, id: \.self) { i in
               let frame = first + frames * (2 * i + 1) / (count * 2)
-              Miniature(art: clip.art, frame: frame).equatable()
+              Miniature(art: clip.art, frame: frame).equatable().videoLook(clip.look)
                 .frame(width: length / CGFloat(count), height: height)
             }
           }

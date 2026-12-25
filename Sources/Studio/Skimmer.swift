@@ -1,97 +1,24 @@
 import SwiftUI
 
-enum TimelineDesign: Int, CaseIterable, Identifiable {
-  case glide, loupe, match, tide, slate, navigator, theatre, stagger, shuttle
-  case tandem, balance, inset, triptych, wipe, shelf, portrait, switcher, detail, cascade, scope,
-    cinema
-  var id: Int { rawValue }
-  static let original = Array(allCases.prefix(while: { $0 != .tandem }))
-  static let paired = Array(allCases.dropFirst(original.count))
-  var isPaired: Bool { id >= Self.tandem.rawValue }
-  var group: [TimelineDesign] { isPaired ? Self.paired : Self.original }
-  var position: Int { isPaired ? id - Self.tandem.rawValue : id }
-  var number: String { String(format: "%02d", position + 1) }
-  func adjacent(_ step: Int) -> Self {
-    let count = group.count
-    return group[(position + count + step % count) % count]
-  }
-  var timeProfile: Int { isPaired ? [0, 2, 6, 7, 3, 4, 5, 0, 8, 1, 6, 2][position] : id }
-  var startsLayered: Bool {
-    [.stagger, .tandem, .triptych, .wipe, .switcher, .cascade, .scope].contains(self)
-  }
-  var startsWithSound: Bool {
-    [.tandem, .balance, .inset, .shelf, .portrait, .detail, .scope].contains(self)
-  }
-  enum BarPlacement { case abovePicture, aboveTracks, belowTracks }
-  var barPlacement: BarPlacement {
-    switch self {
-    case .triptych, .shelf, .scope: .abovePicture
-    case .navigator, .balance, .wipe, .switcher, .detail: .aboveTracks
-    default: .belowTracks
-    }
-  }
-  var immersive: Bool { self == .cinema || self == .theatre }
-
-  var name: String { String(describing: self).capitalized }
-  var light: Bool { [.loupe, .slate, .shelf, .cascade].contains(self) }
-  var surface: Color {
-    Color(
-      hex: [
-        0x141517, 0xe8e5df, 0x161819, 0x0c1d25, 0xf9f7f1, 0x14171f, 0x080909, 0x17161c, 0x101113,
-        0x101217, 0x101417, 0x121822, 0x17151a, 0x101113, 0xeeeae2, 0x11181b, 0x15151b, 0x0e181b,
-        0xf3efe9, 0x090a0d, 0x090a0a,
-      ][id])
-  }
-  var ink: Color { light ? Color(hex: 0x20201e) : Color(hex: 0xf7f8fa) }
-  var focus: Color {
-    Color(
-      hex: [
-        0x56e3cc, 0x1355ce, 0xffb455, 0x85f0ee, 0xad4321, 0xaab8ff, 0xfff0ac, 0xe7b0fe, 0xdafa58,
-        0x60e5cd, 0xffba66, 0xacbaff, 0xdbb6ff, 0xdef987, 0x17645f, 0x8de4ee, 0xb5b8ff, 0x6fe6bf,
-        0x86402e, 0xfebf6d, 0xf6e3b9,
-      ][id])
-  }
-  var head: Color { light ? Color(hex: 0xc44321) : Color(hex: 0xff685f) }
-  var radius: CGFloat { [9, 3, 3, 6, 12, 5, 6, 8, 3, 7, 4, 9, 6, 5, 4, 10, 6, 4, 10, 3, 7][id] }
-  var first: Int { [1, 0, 3, 2, 4, 5, 3, 1, 5, 1, 3, 2, 4, 0, 3, 1, 2, 4, 1, 3, 5][id] }
-  var review: Int { [2, 1, 4, 1, 3, 4, 2, 3, 5, 2, 4, 1, 2, 1, 2, 2, 3, 3, 3, 2, 4][id] }
-  var scale: Double {
-    [
-      1.22, 1.12, 1.42, 1.32, 1.0, 2.5, 1.12, 1.0, 1.85, 1.33, 1.64, 1.5, 1.14, 1.75, 1.34, 1.24,
-      1.14, 2.18, 1.22, 1.3, 1.48,
-    ][id]
-  }
-  var hint: String {
-    [
-      "Follow the hairline while both ends of the filmstrip stay visible.",
-      "Check the frame in a round glass above a perforated strip.",
-      "Compare the parked shot with the frame under your finger.",
-      "Find a picture cut by its place on the waveform.",
-      "Check the first and last image on a numbered shot card.",
-      "Keep the entire edit above a magnified working range.",
-      "Review footage without taking the picture out of view.",
-      "Alternate shots between lanes to separate adjacent handles.",
-      "Check the two frames on either side of the hairline.",
-      "Keep a large program monitor beside the skim and both neighboring shots.",
-      "Compare two shots at the same size. Drag their seam to change the balance.",
-      "Drag the floating reference to a clear corner of the picture.",
-      "Inspect the neighboring OUT and IN frames around the current picture.",
-      "Move the comparison divider across the two frames.",
-      "Use the shelf below the picture to check either side of the shot.",
-      "Drag the vertical frame over the original. Tap the crop to check the original or the reference.",
-      "Choose a reference from the contact sheet. A skim temporarily takes its place.",
-      "Drag the focus box. On wide screens, tap the enlarged view to switch shots.",
-      "Tap the exposed edge of a neighboring card to seek to its boundary.",
-      "Compare two wide frames aligned vertically. Tap the lower frame to jump there.",
-      "Maximize the main picture and tuck the comparison into a corner.",
-    ][id]
-  }
+/// Tandem geometry, palette and first-launch framing.
+enum TimelineDesign: CaseIterable {
+  case tandem
+  var timeProfile: Int { 0 }
+  var surface: Color { Color(hex: 0x101217) }
+  var ink: Color { Color(hex: 0xf7f8fa) }
+  var focus: Color { Color(hex: 0x60e5cd) }
+  var head: Color { Color(hex: 0xff685f) }
+  var radius: CGFloat { 7 }
+  var first: Int { 1 }
+  var review: Int { 2 }
+  var scale: Double { 1.33 }
 }
 
 struct ReelFrame: Equatable {
   let art: Int
   let frame: Int
   let name: String
+  let look: VideoLook
   let index: Int
   let time: Int
   init(_ projectFrame: Int, in clips: [Clip], skimLayer: Int?) {
@@ -110,12 +37,14 @@ struct ReelFrame: Equatable {
       art = -1
       index = -1
       frame = 0
+      look = .original
       name = "Gap"
       return
     }
     let c = clips[i]
     art = c.art
     name = c.title
+    look = c.look
     index = i
     frame = Int((c.sourceStart * Studio.fps).rounded()) + point - c.position
   }
@@ -166,7 +95,7 @@ extension TimelineMap {
       let part = Clip(
         id: c.id, art: c.art, title: c.title, duration: Double(run.end - run.start) / Studio.fps,
         gain: c.gain, sourceStart: c.sourceStart + Double(run.start - c.position) / Studio.fps,
-        position: run.start, layer: c.layer)
+        position: run.start, layer: c.layer, look: c.look, sourceFrames: c.sourceFrames)
       return ShotSpan(clip: part, index: i, start: run.start, left: left, right: right)
     }
   }
@@ -211,6 +140,8 @@ struct TrackRow: Equatable {
   }
 }
 
+enum RangeEdge: Equatable { case start, end }
+
 /// The anchor and the inclusive pointer frame belong to a single clip. Store
 /// the result as a half-open project range, just like the edit engine.
 struct ClipRange: Equatable {
@@ -220,10 +151,27 @@ struct ClipRange: Equatable {
   let kind: TrackKind
   let layer: Int
   let limits: Range<Int>
-  let anchor: Int
+  private(set) var anchor: Int
   var tip: Int
   var frames: Range<Int> { min(anchor, tip)..<(max(anchor, tip) + 1) }
   var rowName: String { (kind == .audio ? "A" : "V") + String(layer + 1) }
+
+  func frame(_ edge: RangeEdge) -> Int {
+    edge == .start ? frames.lowerBound : frames.upperBound - 1
+  }
+
+  mutating func adjust(_ edge: RangeEdge, to frame: Int) {
+    // Re-anchor at the opposite endpoint, including for reverse drags.
+    // A handle stops at a one-frame selection instead of swapping sides.
+    let fixed = self.frame(edge == .start ? .end : .start)
+    let next =
+      edge == .start
+      ? min(fixed, max(limits.lowerBound, frame))
+      : max(fixed, min(limits.upperBound - 1, frame))
+    guard next != self.frame(edge) else { return }
+    anchor = fixed
+    tip = next
+  }
 
   init?(point: CGPoint, layout: RailLayout, map: TimelineMap, studio: Studio) {
     guard (0..<layout.width).contains(point.x), let row = layout.row(at: point.y) else {
@@ -259,17 +207,43 @@ struct ClipRange: Equatable {
 @MainActor final class RangeSelection: ObservableObject {
   @Published private(set) var value: ClipRange?
   private var previous: ClipRange?
-  private var mapping: TimelineMap?
+  @Published private var mapping: TimelineMap?
+  private var resize: (edge: RangeEdge, offset: CGFloat)?
   var active: Bool { mapping != nil }
+  var activeEdge: RangeEdge? { resize?.edge }
 
   func begin(_ range: ClipRange, map: TimelineMap) {
     previous = value
+    resize = nil
     mapping = map
     value = range
   }
 
+  func beginResize(_ edge: RangeEdge, at x: CGFloat, map: TimelineMap, studio: Studio) {
+    guard !active, let range = value, range.valid(in: studio) else { return }
+    previous = range
+    // Grips have larger touch targets than the gold frame boundaries. Keep
+    // the press offset from the selected frame center to avoid a first jump.
+    resize = (edge, map.x(Double(range.frame(edge)) + 0.5) - x)
+    mapping = map
+  }
+
+  func nudge(_ edge: RangeEdge, by frames: Int, studio: Studio) {
+    guard !active, var range = value, range.valid(in: studio) else { return }
+    studio.playing = false
+    range.adjust(edge, to: range.frame(edge) + frames)
+    if range != value { value = range }
+  }
+
   func update(_ x: CGFloat) {
     guard let mapping, var range = value else { return }
+    if let resize {
+      // An off-center grip must still reach the first and last visible frames.
+      let projected = x <= 0 || x >= mapping.width.nextDown ? x : x + resize.offset
+      range.adjust(resize.edge, to: mapping.frame(at: projected))
+      if range != value { value = range }
+      return
+    }
     let frame = min(range.limits.upperBound - 1, max(range.limits.lowerBound, mapping.frame(at: x)))
     guard frame != range.tip else { return }
     range.tip = frame
@@ -279,6 +253,7 @@ struct ClipRange: Equatable {
   func finish(_ point: CGPoint?, studio: Studio) {
     guard active else { return }
     defer {
+      resize = nil
       mapping = nil
       previous = nil
     }
@@ -291,7 +266,8 @@ struct ClipRange: Equatable {
   }
 
   func clear() {
-    mapping = nil
+    resize = nil
+    if active { mapping = nil }
     previous = nil
     if value != nil { value = nil }
   }
@@ -384,12 +360,12 @@ struct LayerDrop: Equatable {
     let anchor = studio.time / studio.duration
     let magnification =
       width < 650
-      ? (d.isPaired ? min(2.4, max(1.8, d.scale * 1.3)) : max(2.45, d.scale * 1.4)) : d.scale
+      ? min(2.4, max(1.8, d.scale * 1.3)) : d.scale
     viewport = TimeViewport()
     viewport.magnify(magnification, at: anchor)
     let i = studio.clips.firstIndex(where: { $0.art == d.review }) ?? max(0, studio.selected)
     let skim =
-      (studio.start(i) + studio.clips[i].duration * (d == .shuttle ? 0.80 : 0.55)) / studio.duration
+      (studio.start(i) + studio.clips[i].duration * 0.55) / studio.duration
     center(demo ? (anchor + skim) / 2 : anchor)
     if reviewing {
       let x = min(width - 5, max(5, (skim - viewport.offset) * viewport.zoom * width))
@@ -421,13 +397,16 @@ struct LayerDrop: Equatable {
     if focus != nil { focus = nil }
     if strength != 0 { strength = 0 }
     if drag != nil { drag = nil }
-    if audioFocus != nil { audioFocus = nil }
+    if !hasRange { focusAudio(nil) }
     if selection.active { clearRange() }
     staged = nil
   }
   func clearRange() {
     selection.clear()
-    if hasRange { hasRange = false }
+    if hasRange {
+      hasRange = false
+      focusAudio(nil)
+    }
   }
 
   func togglePlayback(_ studio: Studio) {
@@ -519,9 +498,13 @@ struct LayerDrop: Equatable {
       // Keep the frame under the press stable until the gesture resolves.
       inertia?.cancel()
       animation?.cancel()
+    case .beginInspection:
+      clearRange()
     case .hover(let pt):
-      guard drag == nil, !selection.active, bounds.contains(pt) else { return }
-      let audio = d == .tandem ? layout.audioRow(at: pt.y) : nil
+      // Crossing the rail to reach a range handle or its popover must not
+      // warp the time scale or move a waveform away from the pointer.
+      guard drag == nil, !hasRange, bounds.contains(pt) else { return }
+      let audio = layout.audioRow(at: pt.y)
       focusAudio(audio)
       guard !moveTool || audio != nil else {
         if pointer != nil { pointer = nil }
@@ -568,6 +551,7 @@ struct LayerDrop: Equatable {
       focus = initialFocus + delta * u * u * (3 - 2 * u)
       pointer = px
     case .leave:
+      guard !hasRange else { return }
       if pointer != nil { pointer = nil }
       if skimLayer != nil { skimLayer = nil }
       focusAudio(nil)
@@ -612,20 +596,24 @@ struct LayerDrop: Equatable {
       studio.playing = false
       pointer = nil
       skimLayer = nil
-      focusAudio(d == .tandem ? layout.audioRow(at: pt.y) : nil)
+      focusAudio(range.kind == .audio ? range.layer : nil)
       selection.begin(range, map: scale)
       if !hasRange { hasRange = true }
+    case .resizeStart(let edge, let pt):
+      guard hasRange, drag == nil else { return }
+      inertia?.cancel()
+      animation?.cancel()
+      staged = nil
+      studio.playing = false
+      selection.beginResize(edge, at: pt.x, map: scale, studio: studio)
     case .rangeDrag(let pt):
       selection.update(pt.x)
     case .rangeEnd(let location):
       selection.finish(location, studio: studio)
-      hasRange = selection.value != nil
-      if location == nil || (location?.y ?? 0) < layout.audioStart
-        || (location?.y ?? 0) >= layout.height
-      {
-        focusAudio(nil)
-      }
-      setStrength(0)
+      let range = selection.value
+      if hasRange != (range != nil) { hasRange = range != nil }
+      focusAudio(range?.kind == .audio ? range?.layer : nil)
+      if focus != nil || strength != 0 { setStrength(0) }
     case .reorderStart(let pt):
       guard bounds.contains(pt) else { return }
       let frame = scale.frame(at: pt.x)
