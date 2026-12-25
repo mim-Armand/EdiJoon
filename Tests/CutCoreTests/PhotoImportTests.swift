@@ -64,6 +64,9 @@ private func photoImportFolder() throws -> URL {
   local.commit()
   let id = try #require(PhotoImport.identifier(for: local.url, in: original))
   #expect(PhotoImport.identifier(for: local.url, in: restored) == nil)
+  let aliasRoot = folder.appendingPathComponent("Alias", isDirectory: true)
+  try files.createSymbolicLink(at: aliasRoot, withDestinationURL: original)
+  #expect(PhotoImport.identifier(for: local.url, in: aliasRoot) == id)
   try files.moveItem(at: original, to: restored)
   let name = local.url.lastPathComponent
   let relocated = try #require(PhotoImport.file(id, named: name, in: restored))

@@ -3,10 +3,10 @@ options:
   deploymentTarget:
     iOS: "18.0"
     macOS: "15.0"
-targets:
-  EdiJoon:
+targetTemplates:
+  Editor:
     type: application
-    platform: [iOS, macOS]
+    productName: EdiJoon
     sources:
       - Sources/Studio
       - Sources/CutCore
@@ -24,7 +24,6 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_FILE: Resources/ProjectTypes.plist
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
-        "INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription[sdk=iphone*]": "Save your exported movies to your Photos library."
         "INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone[sdk=iphone*]": "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
         "INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad[sdk=iphone*]": "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
@@ -38,3 +37,13 @@ targets:
         MARKETING_VERSION: "0.1"
         CURRENT_PROJECT_VERSION: 2
         ENABLE_HARDENED_RUNTIME: YES
+targets:
+  EdiJoon_iOS:
+    templates: [Editor]
+    platform: iOS
+    settings:
+      base:
+        INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription: "Save your exported movies to your Photos library."
+  EdiJoon_macOS:
+    templates: [Editor]
+    platform: macOS

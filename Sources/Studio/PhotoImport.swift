@@ -17,8 +17,10 @@ final class PhotoImport: Transferable {
   /// Only persist the UUID of an immediate child of our own library.
   static func identifier(for url: URL, in root: URL = library) -> UUID? {
     let directory = url.deletingLastPathComponent()
-    guard let id = UUID(uuidString: directory.lastPathComponent),
-      directory.deletingLastPathComponent().standardizedFileURL.path == root.standardizedFileURL.path
+    guard let id = UUID(uuidString: directory.lastPathComponent) else { return nil }
+    let parent = directory.deletingLastPathComponent()
+    guard parent.standardizedFileURL.path == root.standardizedFileURL.path
+      || parent.resolvingSymlinksInPath().path == root.resolvingSymlinksInPath().path
     else { return nil }
     return id
   }
