@@ -7,8 +7,7 @@ struct MediaPicture: View {
   var body: some View {
     if let media = frame.media {
       if media.hasVideo {
-        MediaStill(source: media, frame: frame.frame, quality: quality)
-          .videoLook(frame.look)
+        MediaStill(source: media, frame: frame.frame, quality: quality, look: frame.look)
       } else {
         AudioPicture(source: media, frame: frame.frame)
       }

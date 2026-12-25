@@ -10,13 +10,13 @@ The timeline stores editing decisions on a 30 fps grid. Playback uses the media 
 | File access and metadata | MediaSource and ImportBatch | At most three asynchronous probes. Results return in selection order. The main actor commits only if the originating revision still matches. |
 | Playback graph | MediaComposer actor | Builds one immutable AVComposition per edit from source intervals. A cancelled or superseded build cannot replace a newer player item. |
 | Audio and picture playback | AVPlayer and AVPlayerLayer | One clock and one composition. AVFoundation schedules decoding and audio output. Main-queue callbacks project time onto the edit grid at most once per changed frame. |
-| Color effects | MediaEffects | A serial worker handles requests from the custom AVFoundation compositor, reuses pixel buffers from the render context, and discards cancelled results. |
+| Color effects | MediaEffects | A serial worker processes effects using render-context buffers. Cancellation waits for all earlier requests to complete. |
 | Still frames | StillFrames actor | Deduplicates requests and batches up to eight times per source and quality. Up to three batches run, with one slot reserved for interactive work. The memory cache targets 80 MiB or 384 images. |
 | Waveforms | WaveformReader and CutCore | A serial utility executor confines synchronous PCM reads. C++ reduces interleaved samples to peaks. A multiresolution pyramid uses at most about 2 MiB per source. |
 
 ## Playback and edits
 
-Media stays local. A source owns the security-scoped grant and immutable identity. Trims, splits, range copies and undo retain source offsets. Callers can cancel import before commit. Unsupported files are named separately and the valid subset can still import.
+Media stays local. A source owns the security-scoped grant and immutable identity. The registry releases files no longer reachable from the active cut, undo and redo history, or clipboard. Trims, splits, range copies and undo retain source offsets. Callers can cancel import before commit. Unsupported files are named separately and the valid subset can still import.
 
 The composer flattens visible picture spans before decoding. V2 covers V1 only when it contains video. Explicit gaps and padded tails preserve project time. The first visible shot sets the preview aspect ratio, capped at 1920 × 1080 or the portrait equivalent. Each input is oriented and fitted into that canvas. An audio-only interval has a waveform monitor in the UI.
 
@@ -28,7 +28,7 @@ The player seeks to the selected start and uses an exclusive end time. The UI pa
 
 The ungraded video path uses the system compositor. Graded timelines and thumbnail downsampling use shared Core Image contexts. When available, Metal runs the filters. If the Metal device is missing or rendering fails, the same job retries with the software context. Set `EDIJOON_FORCE_CPU=1` to exercise EdiJoon’s software path. This switch leaves system codec, display and AVPlayer hardware decisions to AVFoundation. Unsupported codecs still need conversion.
 
-Paused viewers use source stills and lightweight SwiftUI color adjustments. The live compositor uses corresponding Core Image operations. These previews are for editing, with no color-managed HDR mastering or pixel-equivalence guarantee.
+Paused viewers and the live compositor share Core Image operations. Small filmstrip cells use lightweight SwiftUI approximations. These previews are for editing, with no color-managed HDR mastering or pixel-equivalence guarantee.
 
 ## Performance checks
 

@@ -118,6 +118,8 @@ void EJTimeSamples(ptrdiff_t frames, ptrdiff_t current, const ptrdiff_t *keys, p
     storage.reserve(count - 1);
     for (ptrdiff_t i = 1; i < filled; ++i) storage.push_back({output[i-1], output[i]});
     std::priority_queue<Gap> gaps(std::less<Gap>{}, std::move(storage));
+    // Keys are unique and bounded. Since count <= frames, an unfilled
+    // result always has at least one remaining gap with an interior frame.
     while (filled < count) {
         const auto gap = gaps.top();
         gaps.pop();

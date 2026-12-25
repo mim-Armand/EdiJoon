@@ -29,6 +29,8 @@ void EJCutDestroy(EJCut * _Nonnull cut);
 ptrdiff_t EJCutCount(const EJCut * _Nonnull cut);
 int64_t EJCutFrames(const EJCut * _Nonnull cut);
 uint64_t EJCutRevision(const EJCut * _Nonnull cut);
+// Mark nonnegative source IDs referenced by the current cut or its undo/redo history.
+void EJCutMarkSources(const EJCut * _Nonnull cut, uint8_t * _Nonnull marks, ptrdiff_t count);
 bool EJCutRead(const EJCut * _Nonnull cut, ptrdiff_t index, EJSegment * _Nonnull segment);
 // Project position is independent of EJSegment.start, which addresses source media.
 // Both accessors return -1 for invalid indices. A sequential cut uses layer 0.

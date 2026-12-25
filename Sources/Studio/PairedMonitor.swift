@@ -9,12 +9,12 @@ struct ShotComparison {
   let incoming: ReelFrame?
   let reference: ReelFrame
   let isPinned: Bool
+  private var comparesLowerLayer = false
   var candidate: ReelFrame { preview ?? reference }
   var label: String {
     if preview != nil { return "SKIM" }
     if isPinned { return "PINNED" }
-    return reference.time == picture.time && reference.index != picture.index
-      ? "V1 BELOW" : "REFERENCE"
+    return comparesLowerLayer ? "V1 BELOW" : "REFERENCE"
   }
 
   init(
@@ -44,6 +44,7 @@ struct ShotComparison {
     } else if let base = index.hit(point, in: clips, layer: 0), clips[base].hasVideo,
       base != picture.index
     {
+      comparesLowerLayer = true
       let step = playing && picture.media != nil ? 6 : 1
       reference = still(max(clips[base].position, point / step * step), base)
     } else if let other = next ?? previous {
@@ -102,6 +103,7 @@ struct PairedMonitor: View {
   let d: TimelineDesign
   let shots: ShotComparison
   var livePlayer: AVPlayer?
+  var canvas: CGSize?
   let showCuts: Bool
   @Binding var focus: MonitorFocus
   let placing: Bool
@@ -148,6 +150,10 @@ struct PairedMonitor: View {
     ZStack {
       if program, let livePlayer, f.media?.hasVideo != false {
         PlaybackSurface(player: livePlayer).background(.black).allowsHitTesting(false)
+      } else if program, let canvas, f.media?.hasVideo == true {
+        Color.black
+        MediaPicture(frame: f, quality: .viewer)
+          .aspectRatio(canvas, contentMode: .fit)
       } else {
         MediaPicture(frame: f, quality: program || focus.pane != nil ? .viewer : .preview)
       }

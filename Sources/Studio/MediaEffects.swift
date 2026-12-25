@@ -35,24 +35,34 @@ final class MediaEffects: NSObject, AVVideoCompositing, @unchecked Sendable {
 
   func renderContextChanged(_ newRenderContext: AVVideoCompositionRenderContext) {}
   func cancelAllPendingVideoCompositionRequests() {
-    lock.withLock { revision &+= 1 }
+    // AVFoundation requires every earlier request to have finished before
+    // cancellation returns. Enqueue the fence under the admission lock,
+    // then release it before waiting so workers can check their token.
+    let fence = DispatchSemaphore(value: 0)
+    lock.withLock {
+      revision &+= 1
+      queue.async { fence.signal() }
+    }
+    fence.wait()
   }
   func startRequest(_ request: AVAsynchronousVideoCompositionRequest) {
-    let token = lock.withLock { revision }
-    queue.async { [self] in
-      autoreleasepool {
-        guard lock.withLock({ revision == token }) else {
-          request.finishCancelledRequest()
-          return
-        }
-        do {
-          let output = try compose(request)
-          if lock.withLock({ revision == token }) {
-            request.finish(withComposedVideoFrame: output)
-          } else {
+    lock.withLock {
+      let token = revision
+      queue.async { [self] in
+        autoreleasepool {
+          guard lock.withLock({ revision == token }) else {
             request.finishCancelledRequest()
+            return
           }
-        } catch { request.finish(with: error) }
+          do {
+            let output = try compose(request)
+            if lock.withLock({ revision == token }) {
+              request.finish(withComposedVideoFrame: output)
+            } else {
+              request.finishCancelledRequest()
+            }
+          } catch { request.finish(with: error) }
+        }
       }
     }
   }

@@ -125,7 +125,10 @@ final class Studio: ObservableObject {
   private var explicitTarget: Int?
   private var dismissal: Task<Void, Never>?
   private var sources: [Int: MediaSource] = [:]
+  private var nextSourceID = Studio.reel.count
   private(set) var lookup: TimelineIndex
+  // A transaction either replaces the whole sample or appends real files.
+  // Clearing the clipboard across this boundary keeps both kinds disjoint.
   var imported: Bool { clips.first?.media != nil }
   private(set) var program: [ProgramSpan]
   @Published private(set) var clips: [Clip] {
@@ -133,6 +136,7 @@ final class Studio: ObservableObject {
       program = clips.programSpans
       lookup = TimelineIndex(clips)
       if (oldValue.first?.media != nil) != imported { clipboard = nil }
+      pruneSources()
     }
   }
   @Published var selected: Int = 1
@@ -188,7 +192,10 @@ final class Studio: ObservableObject {
   /// cuts, clipboard operations, undo and redo, even for repeated filenames.
   func importMedia(_ items: [MediaSource]) throws {
     guard !items.isEmpty else { return }
-    let base = Self.reel.count + sources.count
+    guard items.count <= 4096, nextSourceID <= Int(Int32.max) - items.count else {
+      throw ImportError.limit
+    }
+    let base = nextSourceID
     let entries = items.enumerated().map { i, source in
       EJImport(source: Int32(base + i), frames: source.frames, layer: source.hasVideo ? 0 : 1)
     }
@@ -199,10 +206,22 @@ final class Studio: ObservableObject {
         EJCutImport(timeline, revision, $0.baseAddress!, $0.count, replace, 86400 * Int64(Self.fps))
       })
     else { throw ImportError.limit }
+    nextSourceID += items.count
     for (i, source) in items.enumerated() { sources[base + i] = source }
     playing = false
     clips = Self.read(timeline, motion: motion, sources: sources)
     seek(start(first), preferring: first)
+  }
+
+  /// Dropping redo or aging a snapshot out of history can make a file
+  /// unreachable. Release its grant, decoded peaks and any queued work.
+  private func pruneSources() {
+    guard !sources.isEmpty else { return }
+    if imported && Set(clips.map(\.art)).count == sources.count { return }
+    var retained = [UInt8](repeating: 0, count: nextSourceID)
+    EJCutMarkSources(timeline, &retained, retained.count)
+    if let clipboard { retained[clipboard.art] = 1 }
+    for key in sources.keys where retained[key] == 0 { sources[key] = nil }
   }
 
   var revision: UInt64 { EJCutRevision(timeline) }
@@ -487,6 +506,7 @@ extension Studio {
     switch action {
     case .copy:
       clipboard = fragment
+      pruneSources()
       return true
     case .cut, .delete:
       guard EJCutDeleteRange(timeline, revision, id, offset, count) else { return false }

@@ -117,3 +117,105 @@ private func rangeIn(_ studio: Studio, _ frames: Range<Int>, kind: TrackKind) th
   #expect(reader.status == .completed)
   #expect(total == 60 && grays == Array(10..<20))
 }
+
+@Test func pruningRedoReleasesUnreachableSourcesAndKeepsLiveIDs() async throws {
+  let project = Studio(motion: true, independent: true)
+  let movie = try await MediaFixtures.movie()
+  try project.importMedia([movie])
+  var discarded: MediaSource? = try await MediaFixtures.audio()
+  let reference = { [weak discarded] in discarded }
+  try project.importMedia([try #require(discarded)])
+  let oldID = project.clip.art
+  discarded = nil
+  project.undo()
+  #expect(reference() != nil)
+  try project.importMedia([movie])
+  #expect(reference() == nil)
+  #expect(project.clip.art > oldID)
+  project.undo()
+  #expect(project.clips.first?.media == movie)
+}
+
+@Test @MainActor func emptyPictureRowIgnoresSoundtrackAndReferenceLabelStaysStable() async throws {
+  let studio = Studio(motion: true, independent: true)
+  let movie = try await MediaFixtures.movie()
+  let sound = try await MediaFixtures.audio()
+  try studio.importMedia([movie, sound])
+  let layout = RailLayout(design: .tandem, width: 600, height: 220, independent: true)
+  let skim = Skimmer()
+  let size = CGSize(width: layout.width, height: layout.height)
+  let pt = CGPoint(x: 100, y: layout.rect(.video, 1).midY)
+  skim.handle(.hover(pt), studio: studio, design: .tandem, size: size, layout: layout)
+  for frame in 9...11 {
+    let visible = ReelFrame(
+      frame, in: studio.clips, skimLayer: skim.skimLayer,
+      kind: skim.skimKind, lookup: studio.lookup)
+    #expect(visible.media == movie)
+  }
+  skim.stop()
+  let audio = CGPoint(x: 100, y: layout.rect(.audio, 1).midY)
+  for event: TimelineEvent in [
+    .rangeStart(audio), .rangeDrag(CGPoint(x: 180, y: audio.y)), .rangeEnd(audio),
+  ] {
+    skim.handle(event, studio: studio, design: .tandem, size: size, layout: layout)
+  }
+  try #require(skim.hasRange)
+  skim.togglePlayback(studio)
+  #expect(studio.playing)
+  skim.handle(.beginInspection, studio: studio, design: .tandem, size: size, layout: layout)
+  #expect(!studio.playing && !skim.hasRange)
+  var upper = studio.clips[0]
+  upper.layer = 1
+  for frame in 0..<12 {
+    let pair = ShotComparison(
+      clips: [studio.clips[0], upper], playhead: frame,
+      preview: nil, pin: nil, playing: true)
+    #expect(pair.label == "V1 BELOW")
+    #expect(pair.reference.time == frame / 6 * 6)
+  }
+}
+
+@Test @MainActor func rapidlyReplacingAPlayingGradedTimelineReleasesTheOldPlayerItem() async throws
+{
+  let player = MediaPlayback()
+  player.player.isMuted = true
+  defer { player.reset() }
+  let project = Studio(motion: true, independent: true)
+  try project.importMedia([try await MediaFixtures.movie()])
+  let range = try rangeIn(project, 0..<60, kind: .video)
+  try #require(project.editRange(.look(.warm), range))
+  await player.prepare(project) { nil }
+  #expect(player.canvas == CGSize(width: 320, height: 180))
+  for frame in [15, 20, 25] {
+    project.seek(Double(frame) / Studio.fps)
+    project.playing = true
+    player.play(project, selection: nil)
+    try await Task.sleep(for: .milliseconds(80))
+    project.playing = false
+    player.pause()
+  }
+  project.undo()
+  await player.prepare(project) { nil }
+  try await Task.sleep(for: .milliseconds(100))
+  #expect(player.problem == nil && !player.active && player.player.rate == 0)
+  #expect(player.player.currentItem?.customVideoCompositor == nil)
+}
+
+@Test @MainActor func standaloneWaveformCanBeDraggedWhileVideoStaysInPlace() async throws {
+  let studio = Studio(motion: true, independent: true)
+  let movie = try await MediaFixtures.movie()
+  let sound = try await MediaFixtures.audio()
+  try studio.importMedia([movie, sound])
+  let layout = RailLayout(design: .tandem, width: 600, height: 220, independent: true)
+  let skim = Skimmer()
+  let size = CGSize(width: layout.width, height: layout.height)
+  let start = CGPoint(x: 45, y: layout.rect(.audio, 1).midY)
+  let end = CGPoint(x: 195, y: start.y)
+  for event: TimelineEvent in [.reorderStart(start), .leave, .reorderDrag(end), .reorderEnd(end)] {
+    skim.handle(event, studio: studio, design: .tandem, size: size, layout: layout)
+  }
+  #expect(studio.clips.map(\.position) == [0, 15])
+  #expect(studio.clip.media == sound)
+  studio.undo()
+  #expect(studio.clips.map(\.position) == [0, 0])
+}

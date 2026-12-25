@@ -7,6 +7,7 @@ import SwiftUI
 @MainActor final class MediaPlayback: ObservableObject {
   let player = AVPlayer()
   @Published private(set) var active = false
+  @Published private(set) var canvas: CGSize?
   @Published private(set) var preparing = false
   @Published var problem: String?
   private let composer = MediaComposer()
@@ -39,6 +40,7 @@ import SwiftUI
     pause()
     player.replaceCurrentItem(with: nil)
     revision = nil
+    if canvas != nil { canvas = nil }
     preparing = false
   }
 
@@ -53,6 +55,7 @@ import SwiftUI
       let timeline = try await composer.build(studio.clips)
       guard generation == request, !Task.isCancelled, version == studio.revision else { return }
       let item = AVPlayerItem(asset: timeline.asset)
+      canvas = timeline.videoComposition?.renderSize
       item.videoComposition = timeline.videoComposition
       item.audioMix = timeline.audioMix
       player.replaceCurrentItem(with: item)

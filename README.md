@@ -45,6 +45,7 @@ The clipboard button appears after **Cut** or **Copy**. Paste at the playhead, c
 - **Inspect** a frame by hovering or holding a finger still. The lens magnifies nearby frames and the bubble shows the previous, current and next frames. Click or release inside the timeline to seek. Move away or lift outside to cancel.
 - **Pan** using the ruler, a gap, the picture overview or Option-drag. Pinch to zoom. Drag either end of the overview window to change its span. Double-tap the overview to fit the project.
 - **Move a whole shot** using its striped grip, a double-tap and drag, or the Move tool. V2 plays above V1. When both overlap, the reference viewer shows the lower clip unless a different frame is pinned or being previewed.
+- **Move standalone audio** with the Move tool or a double-tap and drag on the waveform. Each pair of video and audio rows shares placement space.
 - **Maximize** the playhead or reference by double-tapping or using its corner arrows. Tap OUT or IN to visit a nearby cut.
 
 | Mac shortcut | Action |

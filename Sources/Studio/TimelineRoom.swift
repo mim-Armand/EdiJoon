@@ -43,7 +43,9 @@ struct TimelineRoom: View {
       let map = skim.map(studio, d, width: railW)
       let view = skim.pointer.map { x in
         let frame = map.frame(at: x)
-        return ReelFrame(frame, in: studio.clips, skimLayer: skim.skimLayer)
+        return ReelFrame(
+          frame, in: studio.clips, skimLayer: skim.skimLayer, kind: skim.skimKind,
+          lookup: studio.lookup)
       }
       let shots = ShotComparison(
         clips: studio.clips, playhead: studio.playheadFrame, preview: view, pin: pin?.time,
@@ -61,6 +63,7 @@ struct TimelineRoom: View {
           if !focus.fullWindow { header(compact, w).frame(height: head) }
           PairedMonitor(
             d: d, shots: shots, livePlayer: playback.active ? playback.player : nil,
+            canvas: playback.canvas,
             showCuts: showCuts, focus: $focus, placing: placement != nil,
             seek: { frame in
               idle()
@@ -88,7 +91,7 @@ struct TimelineRoom: View {
                   } else if let view, let x = skim.pointer {
                     ReviewBubble(
                       d: d, f: view, x: x, width: railW, clips: studio.clips,
-                      skimLayer: skim.skimLayer
+                      skimLayer: skim.skimLayer, kind: skim.skimKind, lookup: studio.lookup
                     )
                     .frame(height: 0, alignment: .bottom)
                     .transition(
@@ -171,19 +174,21 @@ struct TimelineRoom: View {
         }
       }
       .disabled(studio.sheet || help)
-      .overlay {
-        if droppingFiles {
-          RoundedRectangle(cornerRadius: 12).strokeBorder(d.focus, lineWidth: 3)
+      #if os(macOS)
+        .overlay {
+          if droppingFiles {
+            RoundedRectangle(cornerRadius: 12).strokeBorder(d.focus, lineWidth: 3)
             .background(d.focus.opacity(0.08)).allowsHitTesting(false)
+          }
         }
-      }
-      .dropDestination(for: URL.self) { urls, _ in
-        guard !importer.busy, !urls.isEmpty, urls.allSatisfy(\.isFileURL) else { return false }
-        loadFiles(urls)
-        return true
-      } isTargeted: {
-        droppingFiles = $0
-      }
+        .dropDestination(for: URL.self) { urls, _ in
+          guard !importer.busy, !urls.isEmpty, urls.allSatisfy(\.isFileURL) else { return false }
+          loadFiles(urls)
+          return true
+        } isTargeted: {
+          droppingFiles = $0
+        }
+      #endif
       .fileImporter(
         isPresented: $importer.choosing, allowedContentTypes: [.movie, .audio],
         allowsMultipleSelection: true
@@ -607,7 +612,7 @@ struct TimelineRoom: View {
         idle()
         skim.moveTool.toggle()
         if skim.moveTool {
-          studio.announce(layered ? "Drag a shot in time or between layers" : "Drag a shot in time")
+          studio.announce("Drag a picture or standalone recording along its row or between layers")
         }
       }.foregroundStyle(skim.moveTool ? d.surface : d.ink)
         .background(skim.moveTool ? d.focus : .clear, in: .rect(cornerRadius: 8))
@@ -703,7 +708,7 @@ struct TimelineRoom: View {
         Divider()
         helpRow(
           "plus.square", "Import video or audio",
-          "Choose local media with + or ⌘I, or drop files into the editor. The first import replaces the sample reel. Video and its sound append to V1 and A1. Audio files append to A2. Undo reverses a batch. This session uses your original files in place and closes without saving."
+          "Choose local media with + or ⌘I, or drop files into the Mac editor. The first import replaces the sample reel. Video and its sound append to V1 and A1. Audio files append to A2. Undo reverses a batch. This session uses your original files in place and closes without saving."
         )
         helpRow(
           "arrow.up.left.and.arrow.down.right", "Maximize a view",
@@ -711,7 +716,7 @@ struct TimelineRoom: View {
         )
         helpRow(
           "waveform", "Audio and video rows",
-          "Use the arrows beside the tracks to expand or collapse video (L) and audio (W) separately. Hover over a waveform to give it more height. Each audio row follows its video layer."
+          "V1 and A1 share one lane, as do V2 and A2. A standalone recording occupies its lane until you move it. Double-tap and drag the waveform or use Move. Fold video (L) and audio (W) separately. Hover over a waveform for more room."
         )
         helpRow(
           "rectangle.split.3x1", "Compare frames",

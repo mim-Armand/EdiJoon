@@ -148,6 +148,7 @@ actor MediaComposer {
         try Task.checkCancellation()
       }
     }
+    try Task.checkCancellation()
     cache = sources
     let runs = clips.programSpans
     guard let last = clips.map(\.end).max(), last > 0 else {

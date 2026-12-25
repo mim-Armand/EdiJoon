@@ -43,3 +43,17 @@ import Testing
   #expect(fresh != nil)
   for job in stale { _ = await job.value }
 }
+
+@Test func pausedMonochromeViewerDoesNotReuseAnUngradedCacheEntry() async throws {
+  let movie = try await MediaFixtures.movie()
+  let decoder = StillFrames()
+  async let plain = decoder.image(source: movie, frame: 8, quality: .viewer)
+  async let graded = decoder.image(source: movie, frame: 8, quality: .viewer, look: .mono)
+  let (original, mono) = await (plain, graded)
+  let first = try #require(original)
+  let second = try #require(mono)
+  #expect(first !== second)
+  #expect(first.width == second.width && first.height == second.height)
+  let cached = await decoder.image(source: movie, frame: 8, quality: .viewer, look: .mono)
+  #expect(cached === second)
+}

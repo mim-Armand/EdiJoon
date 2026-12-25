@@ -536,18 +536,26 @@ private struct PlacementPreview: View {
     let color = drop.allowed ? layout.design.focus : Color(hex: 0xff685f)
     let left = map.x(Double(drop.position))
     let right = map.x(Double(drop.position + clip.frames))
-    let y = layout.top(1 - drop.layer)
+    let row = layout.rect(clip.hasVideo ? .video : .audio, drop.layer)
+    let y = row.minY
     let w = max(3, right - left)
-    let h = layout.imageH
+    let h = row.height
     let shape = RoundedRectangle(cornerRadius: layout.design.radius)
     let text = drop.allowed ? stamp(Double(drop.position) / Studio.fps) : "Occupied"
     let position = max(62, min(layout.width - 62, drag.point.x))
     ZStack(alignment: .topLeading) {
-      Miniature(
-        art: clip.art, frame: Int((clip.sourceStart * Studio.fps).rounded()) + drag.grabOffset,
-        media: clip.media
-      )
-      .videoLook(clip.look)
+      Group {
+        if clip.hasVideo {
+          Miniature(
+            art: clip.art, frame: Int((clip.sourceStart * Studio.fps).rounded()) + drag.grabOffset,
+            media: clip.media
+          ).videoLook(clip.look)
+        } else {
+          Color(hex: 0x173533).overlay {
+            Image(systemName: "waveform").foregroundStyle(color)
+          }
+        }
+      }
       .frame(width: w, height: h).clipShape(shape)
       .overlay(shape.fill(color.opacity(drop.allowed ? 0.16 : 0.45)))
       .overlay(shape.strokeBorder(color, lineWidth: 2.5))
@@ -555,7 +563,7 @@ private struct PlacementPreview: View {
       Rectangle().fill(color).frame(width: 1.5, height: layout.height - 4).offset(x: left, y: 2)
       HStack(spacing: 5) {
         Image(systemName: drop.allowed ? "arrow.left.and.right" : "nosign")
-        Text("V\(drop.layer + 1)  \(text)")
+        Text("\(clip.hasVideo ? "V" : "A")\(drop.layer + 1)  \(text)")
       }
       .font(.system(size: 11, weight: .semibold, design: .monospaced))
       .foregroundStyle(color).padding(.horizontal, 9).frame(height: 21)
@@ -714,7 +722,11 @@ struct FrameRail: View {
       Ticks(map: map, d: d, head: head).frame(width: w, height: layout.ruler)
       if layout.layered {
         ForEach(0..<2, id: \.self) { lane in
-          let highlighted = skim.drag?.drop?.layer == 1 - lane
+          let highlighted =
+            skim.drag.map {
+              $0.drop?.layer == 1 - lane && studio.clips.indices.contains($0.origin)
+                && studio.clips[$0.origin].hasVideo
+            } ?? false
           RoundedRectangle(cornerRadius: 6).fill(
             highlighted ? d.focus.opacity(0.15) : d.ink.opacity(0.05)
           )
@@ -723,12 +735,20 @@ struct FrameRail: View {
 
       }
       ForEach(spans, id: \.renderID) { s in
-        FilmClip(
-          d: d, span: s, layout: layout, map: map, keys: skim.keys[s.clip.art] ?? [],
-          frame: s.width < layout.minimum * 2 ? studio.playheadFrame : s.start,
-          active: s.index == studio.selected && !skim.hasRange
-        ).equatable()
-          .opacity(s.id == skim.drag?.id ? 0.28 : 1)
+        if s.width < 4 {
+          Rectangle().fill(d.ink.opacity(0.2))
+            .frame(width: s.width, height: layout.imageH).offset(x: s.left, y: layout.top(s))
+        } else {
+          let last = s.start + s.clip.frames - 1
+          let atEnd =
+            s.width < layout.minimum * 2 && studio.playheadFrame - s.start > (s.clip.frames - 1) / 2
+          FilmClip(
+            d: d, span: s, layout: layout, map: map, keys: skim.keys[s.clip.art] ?? [],
+            frame: atEnd ? last : s.start,
+            active: s.index == studio.selected && !skim.hasRange
+          ).equatable()
+            .opacity(s.id == skim.drag?.id ? 0.28 : 1)
+        }
       }
       if layout.drawsAudio {
         let audio = tracks.audio
@@ -783,9 +803,10 @@ struct FrameRail: View {
             return row.target(at: map.frame(at: point.x), in: studio.clips) != nil
           },
           canMove: { point in
-            guard let row = layout.row(at: point.y), row.kind == .video else { return false }
-            return studio.clips.shot(at: map.frame(at: point.x), layer: row.layer, kind: .video)
-              != nil
+            guard let row = layout.row(at: point.y),
+              let i = row.target(at: map.frame(at: point.x), in: studio.clips)
+            else { return false }
+            return row.kind == .video || !studio.clips[i].hasVideo
           }
         ) {
           event in

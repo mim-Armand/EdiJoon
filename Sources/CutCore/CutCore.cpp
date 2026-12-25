@@ -167,6 +167,14 @@ EJCut *EJCutCreateLayered(const EJSegment *clips, ptrdiff_t count) {
 
 void EJCutDestroy(EJCut *cut) { delete cut; }
 ptrdiff_t EJCutCount(const EJCut *cut) { return cut->clips().size(); }
+
+void EJCutMarkSources(const EJCut *cut, uint8_t *marks, ptrdiff_t count) {
+    for (const auto &snapshot : cut->history) {
+        for (const auto &clip : snapshot) {
+            if (clip.source >= 0 && clip.source < count) marks[clip.source] = 1;
+        }
+    }
+}
 int64_t EJCutFrames(const EJCut *cut) {
     int64_t end = 0;
     for (const auto &clip : cut->clips()) end = std::max(end, clip.position + clip.frames);

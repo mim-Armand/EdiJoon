@@ -33,10 +33,10 @@ struct StillRenderer: Sendable {
     self.forceCPU = forceCPU
   }
 
-  func render(_ image: CGImage, quality: StillQuality) -> CGImage {
+  func render(_ image: CGImage, quality: StillQuality, look: VideoLook = .original) -> CGImage {
     let longest = max(image.width, image.height)
-    guard longest > quality.longestSide else { return image }
-    let factor = CGFloat(quality.longestSide) / CGFloat(longest)
+    guard longest > quality.longestSide || look != .original else { return image }
+    let factor = min(1, CGFloat(quality.longestSide) / CGFloat(longest))
     let width = max(1, (CGFloat(image.width) * factor).rounded())
     let height = max(1, (CGFloat(image.height) * factor).rounded())
     let transform = CGAffineTransform(
@@ -45,7 +45,7 @@ struct StillRenderer: Sendable {
     let bounds = CGRect(x: 0, y: 0, width: width, height: height)
     func draw(_ context: CIContext) -> CGImage? {
       context.createCGImage(
-        scaled, from: bounds, format: .RGBA8,
+        look.applying(to: scaled), from: bounds, format: .RGBA8,
         colorSpace: CGColorSpace(name: CGColorSpace.sRGB), deferred: false)
     }
     if !forceCPU, let device = Self.metal, let output = draw(device) { return output }
@@ -53,13 +53,16 @@ struct StillRenderer: Sendable {
   }
 }
 
-/// Key by original media time so a trim, move, split or change of look reuses
+/// Key by original media time so a trim, move or split reuses
 /// existing pixels. A re-import at the same URL gets a fresh source UUID.
 private struct StillKey: Hashable, Sendable {
   let source: UUID
   let frame: Int
   let quality: StillQuality
-  var cacheKey: NSString { "\(source.uuidString):\(frame):\(quality.rawValue)" as NSString }
+  let look: VideoLook
+  var cacheKey: NSString {
+    "\(source.uuidString):\(frame):\(quality.rawValue):\(look.rawValue)" as NSString
+  }
   var time: CMTime { CMTime(value: Int64(frame), timescale: CMTimeScale(Studio.fps)) }
 }
 
@@ -86,10 +89,12 @@ actor StillFrames {
     cache.totalCostLimit = 80 * 1024 * 1024
   }
 
-  func image(source: MediaSource, frame: Int, quality: StillQuality) async -> CGImage? {
+  func image(source: MediaSource, frame: Int, quality: StillQuality, look: VideoLook = .original)
+    async -> CGImage?
+  {
     guard !Task.isCancelled, source.hasVideo, frame >= 0, frame < source.frames
     else { return nil }
-    let key = StillKey(source: source.id, frame: frame, quality: quality)
+    let key = StillKey(source: source.id, frame: frame, quality: quality, look: look)
     if let cached = cache.object(forKey: key.cacheKey) { return cached }
     // Leave room for interactive work. Back off in the calling view's existing,
     // cancellable task instead of dropping visible frames or queuing more work.
@@ -148,8 +153,10 @@ actor StillFrames {
     {
       if first.quality == .thumbnail && running.count >= 2 { return }
       let batch = UUID()
-      let keys = pending.lazy.filter { $0.source == first.source && $0.quality == first.quality }
-        .prefix(8).sorted { $0.frame < $1.frame }
+      let keys = pending.lazy.filter {
+        $0.source == first.source && $0.quality == first.quality && $0.look == first.look
+      }
+      .prefix(8).sorted { $0.frame < $1.frame }
       for key in keys { requests[key]?.batch = batch }
       pending.removeAll { requests[$0]?.batch == batch }
       running[batch] = Task.detached(priority: first.quality.priority) { [renderer] in
@@ -168,7 +175,7 @@ actor StillFrames {
             guard let key = keys.first(where: { $0.time == result.requestedTime }),
               let decoded = try? result.image
             else { continue }
-            let image = renderer.render(decoded, quality: first.quality)
+            let image = renderer.render(decoded, quality: first.quality, look: first.look)
             await self.deliver(key, batch: batch, image: image)
           }
         } onCancel: {
@@ -197,10 +204,11 @@ struct MediaStill: View {
   let frame: Int
   let quality: StillQuality
   var fill = false
+  var look: VideoLook = .original
   @State private var loaded: (key: StillKey, image: CGImage)?
 
   var body: some View {
-    let key = StillKey(source: source.id, frame: frame, quality: quality)
+    let key = StillKey(source: source.id, frame: frame, quality: quality, look: look)
     GeometryReader { geo in
       ZStack {
         Color.black
@@ -215,7 +223,8 @@ struct MediaStill: View {
     }
     .task(id: key, priority: quality.priority) {
       guard source.hasVideo, loaded?.key != key,
-        let image = await StillFrames.shared.image(source: source, frame: frame, quality: quality),
+        let image = await StillFrames.shared.image(
+          source: source, frame: frame, quality: quality, look: look),
         !Task.isCancelled
       else { return }
       loaded = (key, image)
