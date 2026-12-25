@@ -52,7 +52,11 @@ struct TimelineRoom: View {
               Color.clear.contentShape(.rect).onTapGesture { toggle() }
             } else {
               TimelineMonitor(
-                studio: studio, design: d, preview: view, picture: parked, phone: compact)
+                studio: studio, design: d, preview: view, picture: parked, phone: compact
+              ) { frame in
+                idle()
+                studio.seek(Double(frame) / Studio.fps)
+              }
             }
           }.frame(width: w, height: mH).id(d)
             .transition(reduced ? .identity : .opacity.combined(with: .scale(scale: 0.99)))
@@ -117,16 +121,11 @@ struct TimelineRoom: View {
           .frame(width: 1080, height: 710)
         #endif
       }
-      .onChange(of: studio.revision) { skim.stop() }
-      .onChange(of: studio.playheadFrame) {
-        let fraction = studio.frameTime / studio.duration
-        if skim.pointer == nil
-          && (fraction < skim.viewport.offset
-            || fraction > skim.viewport.offset + 1 / skim.viewport.zoom)
-        {
-          skim.center(fraction)
-        }
+      .onChange(of: studio.revision) {
+        skim.stop()
+        skim.follow(studio)
       }
+      .onChange(of: studio.playheadFrame) { skim.follow(studio) }
       .task(id: studio.playing) {
         guard studio.playing else { return }
         if studio.time >= studio.duration { studio.seek(0) }
@@ -331,24 +330,28 @@ struct TimelineRoom: View {
         "More clip tools")
     }
   }
+  func zoom(_ scale: Double) {
+    studio.playing = false
+    skim.zoom(scale)
+  }
   func zoomTools(compact: Bool) -> some View {
     HStack(spacing: 0) {
-      IconKey("minus", "Zoom out", size: 12, hit: 34) { skim.zoom(1 / 1.6) }.disabled(
+      IconKey("minus", "Zoom out", size: 12, hit: 34) { zoom(1 / 1.6) }.disabled(
         skim.viewport.zoom < 1.001
       ).keyboardShortcut("-")
       if !compact {
         Slider(
           value: Binding(
-            get: { log2(skim.viewport.zoom) }, set: { skim.zoom(pow(2, $0) / skim.viewport.zoom) }),
+            get: { log2(skim.viewport.zoom) }, set: { zoom(pow(2, $0) / skim.viewport.zoom) }),
           in: 0...log2(48)
         )
         .tint(d.focus).frame(width: 88).accessibilityLabel("Timeline zoom")
       }
-      IconKey("plus", "Zoom in", size: 12, hit: 34) { skim.zoom(1.6) }.disabled(
+      IconKey("plus", "Zoom in", size: 12, hit: 34) { zoom(1.6) }.disabled(
         skim.viewport.zoom >= 48
       ).keyboardShortcut("=")
       Button {
-        skim.zoom(1 / skim.viewport.zoom)
+        zoom(1 / skim.viewport.zoom)
       } label: {
         Text(String(format: "%.1f×", skim.viewport.zoom)).font(
           .system(size: 12, weight: .medium, design: .monospaced)
@@ -402,11 +405,12 @@ struct TimelineRoom: View {
     }.frame(width: width, height: large ? 60 : 24).contentShape(.rect)
       .gesture(
         DragGesture(minimumDistance: 0).onChanged { v in
-          skim.stop()
+          idle()
           skim.center(v.location.x / width)
         }
       ).accessibilityElement().accessibilityLabel("Timeline overview")
       .accessibilityAdjustableAction { direction in
+        idle()
         skim.viewport.pan(direction == .increment ? -0.25 : 0.25)
       }
   }

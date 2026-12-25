@@ -7,7 +7,7 @@ struct TimelineMonitor: View {
   let picture: ReelFrame
   let phone: Bool
   var d: TimelineDesign { design }
-  var source: ReelFrame { preview ?? picture }
+  let seekFrame: (Int) -> Void
   var body: some View {
     GeometryReader { g in
       let h = g.size.height
@@ -41,33 +41,39 @@ struct TimelineMonitor: View {
             phone ? AnyLayout(VStackLayout(spacing: 4)) : AnyLayout(HStackLayout(spacing: 4))
           stack {
             matchView(picture, title: "PLAYHEAD", color: d.head)
-            matchView(
-              preview ?? nextShot, title: preview == nil ? "NEXT SHOT" : "SKIM", color: d.focus)
+            if let shot = preview ?? nextShot {
+              matchView(shot, title: preview == nil ? "NEXT SHOT" : "SKIM", color: d.focus)
+            } else {
+              edgePanel("End of sequence")
+            }
           }.clipShape(.rect(cornerRadius: 12))
         case .tide:
+          let stacked = phone || (w < 900 && h > 325)
           let stack =
-            phone ? AnyLayout(VStackLayout(spacing: 16)) : AnyLayout(HStackLayout(spacing: 44))
+            stacked ? AnyLayout(VStackLayout(spacing: 16)) : AnyLayout(HStackLayout(spacing: 44))
           stack {
-            if !phone {
+            if !stacked {
               monitor(picture).clipShape(.rect(cornerRadius: 15)).frame(
                 width: min(w * 0.58, h * 1.7), height: h)
             }
-            VStack(alignment: .leading, spacing: phone ? 6 : 18) {
-              if !phone {
+            VStack(alignment: .leading, spacing: stacked ? 6 : 18) {
+              if !stacked {
                 Label(picture.name, systemImage: "waveform").font(
                   .system(size: 17, weight: .medium))
               }
               Text(picture.label).font(
-                .system(size: phone ? 26 : 48, weight: .light, design: .monospaced)
+                .system(size: stacked ? 26 : 48, weight: .light, design: .monospaced)
               ).monospacedDigit()
-              HStack(spacing: 12) {
+              HStack(spacing: w < 900 ? 6 : 12) {
                 IconKey(
                   studio.clip.gain == 0 ? "speaker.slash.fill" : "speaker.wave.2.fill", "Mute clip",
                   action: studio.toggleMute)
-                Text("Clip gain").font(.system(size: 14))
+                if w >= 320 && (w >= 900 || stacked) { Text("Clip gain").font(.system(size: 14)) }
                 ForEach([0.5, 1.0, 1.5], id: \.self) { gain in
                   Button(gain.formatted(.percent)) { studio.volume(gain) }.buttonStyle(.plain)
-                    .font(.system(size: 12, weight: .semibold)).padding(.horizontal, 10).frame(
+                    .font(.system(size: 12, weight: .semibold)).lineLimit(1).fixedSize().padding(
+                      .horizontal, w < 900 ? 7 : 10
+                    ).frame(
                       height: 30
                     )
                     .foregroundStyle(studio.clip.gain == gain ? d.surface : d.ink)
@@ -76,9 +82,9 @@ struct TimelineMonitor: View {
                 }
               }
             }.foregroundStyle(d.focus)
-            if phone && h > 140 {
+            if stacked && h > 140 {
               monitor(picture).clipShape(.rect(cornerRadius: 15)).frame(
-                width: w, height: h - 100)
+                width: w, height: min(w * 0.67, h - 100))
             }
           }
         case .slate:
@@ -118,26 +124,31 @@ struct TimelineMonitor: View {
           HStack(spacing: 12) {
             ForEach(0..<count, id: \.self) { i in
               let delta = phone ? 0 : i - 1
-              let index = (studio.selected + delta + studio.clips.count) % studio.clips.count
+              let index = studio.selected + delta
               let active = delta == 0
-              let shot =
-                active
-                ? picture
-                : ReelFrame(
-                  Int((studio.start(index) * 30).rounded())
-                    + (delta < 0 ? studio.clips[index].frames - 1 : 0), in: studio.clips)
               let bw = phone ? w : w * (active ? 0.51 : 0.224)
-              Button {
-                studio.select(index)
-              } label: {
-                monitor(shot).frame(width: bw, height: min(bw * 0.6, h))
-                  .overlay(alignment: .topLeading) {
-                    tag(
-                      active ? "NOW" : delta < 0 ? "OUT" : "IN", shot.name,
-                      color: active ? d.focus : .white)
-                  }
-                  .clipShape(.rect(cornerRadius: 12)).opacity(active ? 1 : 0.6)
-              }.buttonStyle(.plain)
+              if studio.clips.indices.contains(index) {
+                let shot =
+                  active
+                  ? picture
+                  : ReelFrame(
+                    Int((studio.start(index) * 30).rounded())
+                      + (delta < 0 ? studio.clips[index].frames - 1 : 0), in: studio.clips)
+                Button {
+                  seekFrame(shot.time)
+                } label: {
+                  monitor(shot).frame(width: bw, height: min(bw * 0.6, h))
+                    .overlay(alignment: .topLeading) {
+                      tag(
+                        active ? "NOW" : delta < 0 ? "OUT" : "IN", shot.name,
+                        color: active ? d.focus : .white)
+                    }
+                    .clipShape(.rect(cornerRadius: 12)).opacity(active ? 1 : 0.6)
+                }.buttonStyle(.plain)
+              } else {
+                edgePanel(delta < 0 ? "Start of sequence" : "End of sequence")
+                  .frame(width: bw, height: min(bw * 0.6, h))
+              }
             }
           }
         case .shuttle:
@@ -148,7 +159,7 @@ struct TimelineMonitor: View {
                 let fr = ReelFrame(picture.time + delta, in: studio.clips)
                 let cardWidth = (w - (phone ? 16 : 32)) * (active ? 0.38 : 0.155)
                 Button {
-                  studio.seek(Double(fr.time) / 30)
+                  seekFrame(fr.time)
                 } label: {
                   VStack(spacing: 10) {
                     monitor(fr).frame(
@@ -169,6 +180,9 @@ struct TimelineMonitor: View {
                       .lineLimit(1).minimumScaleFactor(0.65).frame(width: cardWidth)
                   }.opacity(active ? 1 : 0.66)
                 }.buttonStyle(.plain)
+                  .opacity(fr.time == picture.time + delta ? 1 : 0)
+                  .disabled(fr.time != picture.time + delta)
+                  .accessibilityHidden(fr.time != picture.time + delta)
               }
             }
           }
@@ -176,8 +190,13 @@ struct TimelineMonitor: View {
       }.frame(width: w, height: h).clipped()
     }
   }
-  var nextShot: ReelFrame {
-    let i = min(studio.selected + 1, studio.clips.count - 1)
+  func edgePanel(_ text: String) -> some View {
+    RoundedRectangle(cornerRadius: 10).fill(d.ink.opacity(0.04))
+      .overlay(Text(text).font(.callout).foregroundStyle(.secondary))
+  }
+  var nextShot: ReelFrame? {
+    let i = studio.selected + 1
+    guard studio.clips.indices.contains(i) else { return nil }
     return ReelFrame(Int((studio.start(i) * 30).rounded()), in: studio.clips)
   }
   func matchView(_ f: ReelFrame, title: String, color: Color) -> some View {
@@ -249,6 +268,8 @@ struct ReviewBubble: View {
                       ).shadow(radius: 1).padding(5)
                     }
                   }
+                  .opacity(frame.time == f.time + offset ? 1 : 0)
+                  .accessibilityHidden(frame.time != f.time + offset)
                   .frame(
                     width: sides == 0
                       ? boxWidth

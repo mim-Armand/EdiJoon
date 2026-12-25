@@ -46,7 +46,7 @@
               rep.size = size
               host.cacheDisplay(in: host.bounds, to: rep)
               let url = directory.appendingPathComponent(
-                design.number + (skim ? "-review" : "") + ".png")
+                (timelines ? timeline.number : design.number) + (skim ? "-review" : "") + ".png")
               try! rep.representation(using: .png, properties: [:])!.write(to: url)
               print("Rendered", sub, url.lastPathComponent)
               window.close()

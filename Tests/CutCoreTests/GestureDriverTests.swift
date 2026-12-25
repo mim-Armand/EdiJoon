@@ -140,3 +140,15 @@ private final class TimelineProbe {
   #expect(q.events.last == .reorderEnd(nil))
   #expect(q.commits.isEmpty)
 }
+
+@Test @MainActor func secondTouchAfterQuarterSecondStillStartsMoveWithoutSeeking() async throws {
+  let p = TimelineProbe()
+  p.driver.down(p.first, time: 0, mouse: false, double: false)
+  p.driver.up(p.first, time: 0.05)
+  try await Task.sleep(for: .milliseconds(272))
+  p.driver.down(p.first, time: 0.322, mouse: false, double: true)
+  p.driver.drag(p.second, time: 0.38)
+  p.driver.up(p.second, time: 0.42)
+  #expect(p.events.last == .reorderEnd(p.second))
+  #expect(p.commits.isEmpty)
+}

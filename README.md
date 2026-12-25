@@ -6,6 +6,8 @@ Nine interactive timeline designs for a native video and audio editor on Mac, iP
 
 ## Compare the designs
 
+Watch the [nine-second Glide demo](Design/Glide.mp4) to see the local magnification, a canceled preview and a click that sets the playhead. This silent clip uses scripted gestures in the native prototype with an illustrated pointer.
+
 Open [Design/index.html](Design/index.html) locally. Choose **Grid** to see all nine or **Compare** to put two side by side. Toggle **Rest / Skim** to see how the timeline expands around the hairline. Use **1**, **2** or **3** to switch between Mac, iPad and iPhone. The 54 screenshots come from SwiftUI rendered at representative sizes on a Mac. On-device typography and system UI can differ.
 
 | Design | Interaction to try | Mac | iPad | iPhone |

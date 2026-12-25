@@ -18,7 +18,7 @@ struct TimeLens: Equatable {
     return EJTimeMap(x, width, focus, strength, profile, true)
   }
 
-  /// Relative frame numbers in chronological order. Keys are ordered by importance.
+  /// Relative frame numbers in chronological order. Keys are consumed in the supplied order.
   static func samples(
     frames: Int, width: CGFloat, minimum: CGFloat, current: Int, keys: [Int] = []
   ) -> [Int] {

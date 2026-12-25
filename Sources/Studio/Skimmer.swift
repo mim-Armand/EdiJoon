@@ -168,6 +168,13 @@ struct ClipDrag: Equatable {
       strength = 1
     }
   }
+  func follow(_ studio: Studio) {
+    guard pointer == nil, drag == nil else { return }
+    let centerFrame = (Double(studio.playheadFrame) + 0.5) / (studio.duration * Studio.fps)
+    if centerFrame < viewport.offset || centerFrame >= viewport.offset + 1 / viewport.zoom {
+      center(centerFrame)
+    }
+  }
   func center(_ fraction: Double) {
     viewport.offset = min(1 - 1 / viewport.zoom, max(0, fraction - 0.5 / viewport.zoom))
   }
@@ -278,11 +285,13 @@ struct ClipDrag: Equatable {
       studio.playing = false
       studio.seek(Double(frame) / Studio.fps)
     case .pan(let dx):
+      if studio.playing { studio.playing = false }
       stop()
       viewport.pan(dx / w)
     case .coast(let speed):
       coast(speed, width: w)
     case .zoom(let factor, let x):
+      if studio.playing { studio.playing = false }
       let underPointer = viewport.offset + scale.lens.unwarp(x) / (w * viewport.zoom)
       zoom(factor, at: x / w)
       viewport.offset = min(1 - 1 / viewport.zoom, max(0, underPointer - x / (w * viewport.zoom)))

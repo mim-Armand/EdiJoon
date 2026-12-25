@@ -41,6 +41,7 @@ final class TimelineGestureDriver {
   private var singleTap: Task<Void, Never>?
   private var tapPoint: CGPoint?
   private var newerHover = false
+  private var doubleTapDelay: Duration = .milliseconds(350)
 
   private func inside(_ point: CGPoint) -> Bool {
     CGRect(origin: .zero, size: size).contains(point)
@@ -70,6 +71,9 @@ final class TimelineGestureDriver {
     velocity = 0
     moved = false
     threshold = mouse ? 3 : 7
+    #if os(macOS)
+      doubleTapDelay = mouse ? .seconds(NSEvent.doubleClickInterval) : .milliseconds(350)
+    #endif
     handle = input.isHandle(p)
     grabbed = input.moveTool || double || repeated || (mouse && handle)
     if input.moveTool {
@@ -141,8 +145,8 @@ final class TimelineGestureDriver {
       tapPoint = p
       newerHover = false
       send(.stage(p))
-      singleTap = Task { [weak self] in
-        do { try await Task.sleep(for: .milliseconds(230)) } catch { return }
+      singleTap = Task { [weak self, doubleTapDelay] in
+        do { try await Task.sleep(for: doubleTapDelay) } catch { return }
         guard let self, self.tapPoint == p else { return }
         self.tapPoint = nil
         self.send(.commit(p))

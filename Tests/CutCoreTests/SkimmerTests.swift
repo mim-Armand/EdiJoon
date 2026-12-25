@@ -208,3 +208,57 @@ import Testing
   s.skim.mark(right.clip, at: 43)
   #expect(s.skim.keys[first.art]?.contains(43) != true)
 }
+
+@Test @MainActor func zoomedThumbnailsStayUnderTheirSourceFrames() throws {
+  let session = SkimSession(.glide)
+  session.skim.viewport = TimeViewport(zoom: 48)
+  session.skim.center(165.5 / Double(session.map.frames))
+  let span = try #require(session.map.spans(session.studio.clips).first)
+  #expect(span.index == 1)
+  for marks: Set<Int> in [[], [60, 61, 100]] {
+    let samples = span.thumbnails(
+      session.map, minimum: 107, playhead: 165, keys: marks, height: 120)
+    #expect(!samples.isEmpty)
+    if !marks.isEmpty { #expect(samples.contains { $0.frame == 60 }) }
+    for t in samples {
+      let center = session.map.x(Double(span.start + t.frame) + 0.5)
+      #expect(abs(t.frame - 60) < 10)
+      #expect(abs(t.rect.midX + 1.5 + span.left - center) <= t.rect.width / 2 + 0.001)
+    }
+  }
+}
+
+@Test @MainActor func waveformSurvivesSplitInSourceOrder() throws {
+  let session = SkimSession(.slate)
+  let original = try #require(session.map.spans(session.studio.clips).first)
+  session.studio.seek(31 / Studio.fps)
+  session.studio.split()
+  let shots = session.map.spans(session.studio.clips)
+  #expect(Array(shots[0].audioBins) + Array(shots[1].audioBins) == Array(original.audioBins))
+}
+
+@Test @MainActor func navigationStopsPlaybackAndAutoFollowTracksTheFrameCenter() {
+  let s = SkimSession(.glide)
+  s.studio.playing = true
+  s.driver.wheel(40)
+  #expect(!s.studio.playing)
+  s.studio.playing = true
+  s.driver.zoom(48, anchor: 0)
+  #expect(!s.studio.playing)
+  s.skim.viewport = TimeViewport(zoom: 48)
+  s.studio.seek(14.0 / Studio.fps)
+  #expect(s.map.x(14.5) > s.size.width)
+  s.skim.follow(s.studio)
+  #expect(abs(s.map.x(14.5) - s.size.width / 2) < 1e-6)
+}
+
+@Test @MainActor func marksBesideCutsLeaveBothEndpointFramesVisible() throws {
+  let s = SkimSession(.slate, width: 634.8)
+  s.skim.viewport = TimeViewport()
+  let span = try #require(s.map.spans(s.studio.clips).first { $0.index == 1 })
+  for key in [1, 148] {
+    let thumbs = span.thumbnails(s.map, minimum: 43, playhead: 180, keys: [key], height: 60)
+    #expect(thumbs.map(\.frame) == [0, key, 149])
+    #expect(thumbs.allSatisfy { $0.rect.width >= 20 })
+  }
+}

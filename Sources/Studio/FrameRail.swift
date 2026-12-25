@@ -55,8 +55,8 @@ struct Thumb: Identifiable {
 }
 
 extension ShotSpan {
-  // Equal-size cells in the unmagnified strip. Under the lens, map cell
-  // boundaries in time and subdivide unusually wide intervals near the pointer.
+  // Use source times, not sample ranks. A marked frame can be anywhere in a
+  // clip, and a highly zoomed viewport may show only a few of its frames.
   func thumbnails(
     _ map: TimelineMap, minimum: CGFloat, playhead: Int, keys: Set<Int>, height: CGFloat
   ) -> [Thumb] {
@@ -64,31 +64,39 @@ extension ShotSpan {
     let sample = TimeLens.samples(
       frames: clip.frames, width: width, minimum: minimum, current: playhead - start, keys: points)
     guard !sample.isEmpty else { return [] }
-    let n = sample.count
     var out: [Thumb] = []
-    let stretch = map.lens.strength
     let usable = max(1, width - 3)
+    func position(_ frame: Int) -> CGFloat {
+      map.x(Double(start + frame) + 0.5) - left - 1.5
+    }
+    // Subdivide especially wide gaps inside an active lens. Use the same
+    // temporal coordinates as the ticks, hairline and priority diamonds.
+    var displayed: [Int] = []
+    for v in sample {
+      if let previous = displayed.last, map.lens.strength > 0 {
+        let gap = position(v) - position(previous)
+        let count = min(v - previous, max(1, Int(gap / minimum)))
+        for j in 1..<count {
+          displayed.append(previous + (v - previous) * j / count)
+        }
+      }
+      displayed.append(v)
+    }
+    // A priority key one frame from a cut can push the endpoint entirely
+    // into the inter-clip gutter. Give the endpoints first claim on space.
+    let reserve = points.isEmpty ? 0 : min(minimum * 0.5, usable / CGFloat(displayed.count + 1))
     var a: CGFloat = 0
-    for (i, v) in sample.enumerated() {
-      var b = usable * CGFloat(i + 1) / CGFloat(n)
-      if i + 1 < n && stretch > 0 {
-        let at = map.x(Double(start) + Double(clip.frames) * Double(i + 1) / Double(n)) - left
-        let floorWidth = min(minimum * 0.76, usable / CGFloat(n))
-        b = max(a + floorWidth, min(usable - CGFloat(n - i - 1) * floorWidth, at))
+    for (i, v) in displayed.enumerated() {
+      let b: CGFloat
+      if i + 1 == displayed.count {
+        b = usable
+      } else {
+        let next = displayed[i + 1]
+        b = min(usable - reserve, max(reserve, a, (position(v) + position(next)) / 2))
       }
       defer { a = b }
-      guard a + left < map.width && b + left > 0 else { continue }
-      let splits = min(
-        max(1, Int((b - a) / minimum)), max(1, (i + 1 < n ? sample[i + 1] : clip.frames) - v))
-      for j in 0..<splits {
-        let x1 = a + (b - a) * CGFloat(j) / CGFloat(splits)
-        let x2 = a + (b - a) * CGFloat(j + 1) / CGFloat(splits)
-        let next = i + 1 < n ? sample[i + 1] : clip.frames
-        let f = v + (next - v) * j / splits
-        out.append(
-          Thumb(
-            frame: source + f, rect: CGRect(x: x1, y: 0, width: max(0.5, x2 - x1), height: height)))
-      }
+      guard b > a, a + left + 1.5 < map.width, b + left + 1.5 > 0 else { continue }
+      out.append(Thumb(frame: source + v, rect: CGRect(x: a, y: 0, width: b - a, height: height)))
     }
     return out
   }
@@ -239,6 +247,14 @@ private struct Ticks: View {
   }
 }
 
+extension ShotSpan {
+  // Keep the same envelope through splits and trims of the six 5 s sources.
+  private static let envelopes = Studio.reel.indices.map { Studio.wave(600, seed: 11 + $0) }
+  var audioBins: ArraySlice<Double> {
+    Self.envelopes[clip.art][source * 4..<(source + clip.frames) * 4]
+  }
+}
+
 private struct SoundLane: View {
   let map: TimelineMap
   let d: TimelineDesign
@@ -252,7 +268,7 @@ private struct SoundLane: View {
         let lane = CGRect(x: l + 1, y: 0, width: max(1, r - l - 2), height: size.height)
         let color = d == .tide && s.index % 2 == 1 ? Color(hex: 0x8ca8ff) : d.focus
         ctx.fill(Path(roundedRect: lane, cornerRadius: 5), with: .color(color.opacity(0.105)))
-        let bins = Studio.wave(s.clip.frames * 4, seed: 11 + s.clip.art)
+        let bins = s.audioBins
         var path = Path()
         var last: CGFloat = -4
         for (i, v) in bins.enumerated() {
@@ -330,6 +346,8 @@ struct FrameRail: View {
         .accessibilityElement().accessibilityLabel("Video timeline, " + studio.clip.title)
         .accessibilityValue(stamp(studio.frameTime))
         .accessibilityAdjustableAction {
+          studio.playing = false
+          skim.stop()
           studio.seek(studio.frameTime + ($0 == .increment ? 1 : -1) / 30)
         }
         .accessibilityAction(named: "Move earlier") { studio.move(-1) }
