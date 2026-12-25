@@ -36,7 +36,8 @@ int64_t EJCutPosition(const EJCut * _Nonnull cut, ptrdiff_t index);
 int32_t EJCutLayer(const EJCut * _Nonnull cut, ptrdiff_t index);
 
 // Commands target a stable segment ID at the specified revision. Trim uses
-// absolute source frames. Split is relative to the current segment's start.
+// absolute source frames and keeps the project position of a layered segment.
+// Split is relative to the current segment's start.
 bool EJCutTrim(EJCut * _Nonnull cut, uint64_t rev, uint64_t id, int64_t start, int64_t frames);
 bool EJCutSplit(EJCut * _Nonnull cut, uint64_t rev, uint64_t id, int64_t offset);
 bool EJCutRemove(EJCut * _Nonnull cut, uint64_t rev, uint64_t id);

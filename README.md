@@ -4,6 +4,10 @@
 
 ## Edit in Tandem
 
+[Watch the 12-second demo](Design/TandemLayers.mp4) of moving shots, comparing layers and filling the window. The recording uses scripted gestures in the native prototype.
+
+![Deep blue on V2 above First light on V1 at six seconds](Design/TandemLayers.png)
+
 Double-click or double-tap a viewer, or use its corner arrows, to give it the entire viewing area. The timeline stays available. Use **Fill window** for the whole workspace with playback controls. On tall screens the crop button switches between fitting the entire frame and filling the view. It only changes the preview.
 
 | Shortcut | Result |
@@ -19,9 +23,9 @@ Drag the striped grip on **Deep blue** left until it sits above **First light** 
 
 Drag vertically to change layers and horizontally to change timing. The outline shows the destination and snaps to nearby free edges. A red drop preview means the destination is occupied. Releasing there or outside the video tracks cancels the move. The clip menu also offers a layer change and one-frame nudges. Each move takes one undo. Moving, trimming and removing leave other shots in place. Uncovered gaps play black.
 
-![Twelve native editing layouts during a skim](Design/PairedOverview.png)
-
 ## Explore the paired views
+
+![Twelve native editing layouts during a skim](Design/PairedOverview.png)
 
 Watch the [Tandem demo](Design/Tandem.mp4). The pointer zooms in, previews several shots, leaves the timeline and then clicks to select a frame. This silent recording uses scripted gestures in the native prototype.
 

@@ -26,8 +26,8 @@ struct ShotComparison {
     let point = picture.time
     let previous = runs.last { $0.end <= point && $0.index != nil }
     let next = runs.first { $0.start > point && $0.index != nil }
-    outgoing = previous.map { ReelFrame($0.end - 1, in: clips) }
-    incoming = next.map { ReelFrame($0.start, in: clips) }
+    outgoing = previous.map { ReelFrame($0.end - 1, in: clips, preferring: $0.index) }
+    incoming = next.map { ReelFrame($0.start, in: clips, preferring: $0.index) }
     if let pin {
       reference = ReelFrame(pin, in: clips, preferring: pinIndex)
     } else if let base = clips.shot(at: point, layer: 0), base != picture.index {
@@ -175,7 +175,7 @@ struct PairedMonitor: View {
       .overlay(alignment: .topLeading) {
         if w > 65 && h > 42 {
           let inset: CGFloat = w > 180 && h > 100 ? 12 : 5
-          let reserved: CGFloat = d != .tandem ? 0 : focus.pane != nil ? 88 : w < 185 ? 29 : 43
+          let reserved: CGFloat = d != .tandem ? 0 : focus.pane != nil ? 128 : w < 185 ? 29 : 43
           tag(title, frame: f, color: color, compact: w - reserved < 181)
             .frame(maxWidth: max(1, w - reserved - 2 * inset), alignment: .leading)
             .padding(inset)
@@ -286,7 +286,7 @@ struct PairedMonitor: View {
           .keyboardShortcut(focus.fullWindow ? .cancelAction : nil)
         }
         IconKey("arrow.down.right.and.arrow.up.left", "Restore comparison", hit: 40) {
-          if focus.fullWindow { focus = MonitorFocus() } else { focus.escape() }
+          focus = MonitorFocus()
         }.keyboardShortcut(focus.fullWindow ? nil : .cancelAction)
       }
       .foregroundStyle(.white).background(.black.opacity(0.66), in: .capsule)
@@ -316,7 +316,7 @@ struct PairedMonitor: View {
   @ViewBuilder func tandem(_ w: CGFloat, _ h: CGFloat, _ narrow: Bool) -> some View {
     if narrow || h > w * 0.7 {
       let margin: CGFloat = 7
-      let above = min(w * 0.62, h * 0.65)
+      let above = min(w * 9 / 16, h * 0.65)
       let below = min(h - above - margin, w * 0.27)
       VStack(spacing: margin) {
         program(w, above)

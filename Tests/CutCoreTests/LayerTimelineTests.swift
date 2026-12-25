@@ -187,3 +187,51 @@ import Testing
   #expect(shots.reference.frame == 75)
   #expect(shots.picture.index == 2)
 }
+
+@Test @MainActor func rulerPreviewsCrossAnOverlayButRowPreviewsFollowTheirSource() throws {
+  let s = LayerWorkspace()
+  try #require(s.studio.place(id: 3, layer: 1, at: 135))
+  let clips = s.studio.clips
+  for frame in [134 + 1, 225 - 1] {
+    #expect(ReelFrame(frame, in: clips, skimLayer: nil).index == 2)
+    #expect(ReelFrame(frame, in: clips, skimLayer: 0).index == 1)
+  }
+  s.studio.seek(6, preferring: 1)
+  s.studio.split()
+  let underneath = ReelFrame(180, in: s.studio.clips, skimLayer: 0)
+  #expect(underneath.art == 1 && underneath.frame == 75)
+  #expect(ReelFrame(180, in: s.studio.clips, skimLayer: nil).art == 2)
+}
+
+@Test @MainActor func frameSteppingPreservesAnExplicitLowerEditButFollowsTheRuler() throws {
+  let s = LayerWorkspace()
+  try #require(s.studio.place(id: 3, layer: 1, at: 135))
+  let ruler = CGPoint(x: s.map.x(134.5), y: 6)
+  s.send(.stage(ruler))
+  s.send(.commit(ruler))
+  s.studio.stepFrame(1)
+  #expect(s.studio.selected == 2)
+  s.studio.seek(6, preferring: 1)
+  s.studio.stepFrame(1)
+  #expect(s.studio.selected == 1)
+  s.studio.split()
+  #expect(s.studio.clips[1].frames == 76)
+  #expect(s.studio.clips[3].frames == 90)
+  s.studio.stepFrame(-1)
+  #expect(s.studio.clip.art == 2)
+}
+
+@Test @MainActor func finalFrameAndEmptySpaceHaveDifferentSelectionStates() throws {
+  for layered in [false, true] {
+    let studio = Studio(motion: true, independent: layered)
+    studio.seek(studio.duration)
+    #expect(studio.selectedClip == studio.clips.last)
+    #expect(studio.playheadFrame == 689)
+    if layered {
+      try #require(studio.place(id: 1, layer: 1, at: 10))
+      studio.seek(0)
+      #expect(studio.selectedClip == nil)
+      #expect(studio.clip.title == "Gap")
+    }
+  }
+}

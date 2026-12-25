@@ -97,3 +97,14 @@ private func layers(_ cut: OpaquePointer) -> [Int32] {
   #expect(layers(cut) == [0, 0, 0])
   #expect(EJCutFrames(cut) == 75)
 }
+
+@Test func layeredCutsCannotLoseTheirLastShot() throws {
+  let cut = try makeTimeline()
+  defer { EJCutDestroy(cut) }
+  #expect(EJCutRemove(cut, 0, 1))
+  #expect(EJCutRemove(cut, 1, 2))
+  #expect(!EJCutRemove(cut, 2, 3))
+  #expect(EJCutCount(cut) == 1)
+  #expect(EJCutPosition(cut, 0) == 60)
+  #expect(EJCutRevision(cut) == 2)
+}

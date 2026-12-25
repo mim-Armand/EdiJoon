@@ -437,15 +437,21 @@ struct FrameRail: View {
         .accessibilityAdjustableAction {
           studio.playing = false
           skim.stop()
-          studio.seek(studio.frameTime + ($0 == .increment ? 1 : -1) / 30)
+          studio.stepFrame($0 == .increment ? 1 : -1)
         }
-        .accessibilityAction(named: "Move earlier") { studio.move(-1) }
-        .accessibilityAction(named: "Move later") { studio.move(1) }
-        .accessibilityAction(named: "Move to other layer") {
-          guard studio.hasSelection else { return }
-          let clip = studio.clip
-          if !studio.place(id: clip.id, layer: 1 - clip.layer, at: clip.position) {
-            studio.announce("The other layer is occupied")
+        .accessibilityActions {
+          if let clip = studio.selectedClip {
+            Button(studio.independent ? "Nudge one frame earlier" : "Move earlier") {
+              studio.move(-1)
+            }
+            Button(studio.independent ? "Nudge one frame later" : "Move later") { studio.move(1) }
+            if studio.independent {
+              Button("Move to V\(2 - clip.layer)") {
+                if !studio.place(id: clip.id, layer: 1 - clip.layer, at: clip.position) {
+                  studio.announce("The other layer is occupied")
+                }
+              }
+            }
           }
         }
       }

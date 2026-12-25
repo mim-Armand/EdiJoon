@@ -94,6 +94,11 @@ struct ReelFrame: Equatable {
   let name: String
   let index: Int
   let time: Int
+  init(_ projectFrame: Int, in clips: [Clip], skimLayer: Int?) {
+    let hit = skimLayer.flatMap { clips.shot(at: projectFrame, layer: $0) }
+    self.init(projectFrame, in: clips, preferring: hit)
+  }
+
   init(_ projectFrame: Int, in clips: [Clip], preferring preferred: Int? = nil) {
     let end = clips.reduce(0) { max($0, $1.end) }
     let point = max(0, min(projectFrame, end - 1))
@@ -402,7 +407,7 @@ struct LayerDrop: Equatable {
     case .stage(let pt):
       let frame = scale.frame(at: pt.x)
       let layer = studio.independent ? layout.layer(at: pt.y) : nil
-      staged = (frame, studio.revision, studio.clips.shot(at: frame, layer: layer))
+      staged = (frame, studio.revision, layer.flatMap { studio.clips.shot(at: frame, layer: $0) })
     case .unstage:
       staged = nil
     case .commit(let pt):

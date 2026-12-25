@@ -43,8 +43,7 @@ struct TimelineRoom: View {
       let parked = ReelFrame(studio.playheadFrame, in: studio.clips)
       let view = skim.pointer.map { x in
         let frame = map.frame(at: x)
-        return ReelFrame(
-          frame, in: studio.clips, preferring: studio.clips.shot(at: frame, layer: skim.skimLayer))
+        return ReelFrame(frame, in: studio.clips, skimLayer: skim.skimLayer)
       }
       let shots = ShotComparison(
         clips: studio.clips, playhead: parked.time, preview: view, pin: pin?.time,
@@ -99,7 +98,7 @@ struct TimelineRoom: View {
                 studio.seek(Double(frame) / Studio.fps)
               }
             }
-          }.frame(width: focus.fullWindow ? geo.size.width : w, height: mH).id(d)
+          }.frame(width: focus.fullWindow || enlarged ? geo.size.width : w, height: mH).id(d)
             .transition(reduced ? .identity : .opacity.combined(with: .scale(scale: 0.99)))
           if !focus.fullWindow {
             Color.clear.frame(height: 8)
@@ -109,7 +108,7 @@ struct TimelineRoom: View {
               .overlay(alignment: .topLeading) {
                 if let view, let x = skim.pointer {
                   ReviewBubble(
-                    d: d, f: view, x: x, width: w, clips: studio.clips,
+                    d: d, f: view, x: x, width: w, clips: studio.clips, skimLayer: skim.skimLayer,
                     clearance: bubbleClearance(width: w, height: mH, nav: nav)
                   )
                   .frame(height: 0, alignment: .bottom)
@@ -463,9 +462,7 @@ struct TimelineRoom: View {
   }
   func step(_ by: Int) {
     idle()
-    studio.seek(
-      Double(max(0, min(Int((studio.duration * 30).rounded()) - 1, studio.playheadFrame + by))) / 30
-    )
+    studio.stepFrame(by)
   }
   var editControls: some View {
     let f = ReelFrame(studio.playheadFrame, in: studio.clips, preferring: studio.selected)
@@ -492,34 +489,35 @@ struct TimelineRoom: View {
       }.foregroundStyle(marked ? d.focus : d.ink).disabled(!overSelection).keyboardShortcut(
         "k", modifiers: [])
       Menu {
-        let clip = studio.clip
-        let other = 1 - clip.layer
-        Text("\(clip.title) · V\(clip.layer + 1)")
-        Button("Move to V\(other + 1) at same time") {
-          idle()
-          studio.place(id: clip.id, layer: other, at: clip.position)
-        }.disabled(!studio.canPlace(id: clip.id, layer: other, at: clip.position))
-        Button("Nudge one frame earlier") {
-          idle()
-          studio.move(-1)
-        }.disabled(studio.nudgeTarget(index: studio.selected, direction: -1) == nil)
-        Button("Nudge one frame later") {
-          idle()
-          studio.move(1)
-        }.disabled(studio.nudgeTarget(index: studio.selected, direction: 1) == nil)
-        Divider()
-        Button("Trim last 15 frames") {
-          idle()
-          studio.trim(0.5)
+        if let clip = studio.selectedClip {
+          let other = 1 - clip.layer
+          Text("\(clip.title) · V\(clip.layer + 1)")
+          Button("Move to V\(other + 1) at same time") {
+            idle()
+            studio.place(id: clip.id, layer: other, at: clip.position)
+          }.disabled(!studio.canPlace(id: clip.id, layer: other, at: clip.position))
+          Button("Nudge one frame earlier") {
+            idle()
+            studio.move(-1)
+          }.disabled(studio.nudgeTarget(index: studio.selected, direction: -1) == nil)
+          Button("Nudge one frame later") {
+            idle()
+            studio.move(1)
+          }.disabled(studio.nudgeTarget(index: studio.selected, direction: 1) == nil)
+          Divider()
+          Button("Trim last 15 frames") {
+            idle()
+            studio.trim(0.5)
+          }
+          Button(clip.gain == 0 ? "Unmute shot" : "Mute shot") {
+            idle()
+            studio.toggleMute()
+          }
+          Button("Remove shot", role: .destructive) {
+            idle()
+            studio.remove()
+          }.disabled(studio.clips.count <= 1)
         }
-        Button(studio.clip.gain == 0 ? "Unmute shot" : "Mute shot") {
-          idle()
-          studio.toggleMute()
-        }
-        Button("Remove shot", role: .destructive) {
-          idle()
-          studio.remove()
-        }.disabled(studio.clips.count <= 1)
       } label: {
         Image(systemName: "ellipsis").frame(width: 34, height: 36).contentShape(.rect)
       }

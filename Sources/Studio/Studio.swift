@@ -73,6 +73,7 @@ final class Studio: ObservableObject {
   ]
 
   private let timeline: OpaquePointer
+  private var explicitTarget: Int?
   private var lastAudibleGain: [Int: Double] = [:]
   private var dismissal: Task<Void, Never>?
   private(set) var program: [ProgramSpan]
@@ -125,7 +126,11 @@ final class Studio: ObservableObject {
 
   var revision: UInt64 { EJCutRevision(timeline) }
   var hasSelection: Bool { clips.indices.contains(selected) }
-  var clip: Clip { clips[min(max(selected, 0), clips.count - 1)] }
+  var selectedClip: Clip? { hasSelection ? clips[selected] : nil }
+  var clip: Clip {
+    selectedClip
+      ?? Clip(id: 0, art: -1, title: "Gap", duration: 0, gain: 0, position: playheadFrame)
+  }
   var duration: Double { Double(EJCutFrames(timeline)) / Self.fps }
   var canUndo: Bool { EJCutCanUndo(timeline) }
   var canRedo: Bool { EJCutCanRedo(timeline) }
@@ -149,6 +154,7 @@ final class Studio: ObservableObject {
 
   func select(_ index: Int) {
     guard clips.indices.contains(index) else { return }
+    explicitTarget = clips[index].id
     selected = index
     time = Double(startFrame(index) + clips[index].frames / 2) / Self.fps
   }
@@ -162,7 +168,17 @@ final class Studio: ObservableObject {
       clips.indices.contains($0) && clips[$0].contains(frame) ? $0 : nil
     }
     let target = preferred ?? clips.shot(at: frame) ?? -1
+    explicitTarget = preferred.map { clips[$0].id }
     if selected != target { selected = target }
+  }
+
+  /// Frame-stepping keeps an explicitly targeted clip selected until its edge.
+  /// Normal playback and ruler seeks follow the visible program.
+  func stepFrame(_ direction: Int) {
+    guard direction == -1 || direction == 1 else { return }
+    let target = max(0, min(Int(EJCutFrames(timeline)) - 1, playheadFrame + direction))
+    let keep = hasSelection && explicitTarget == clip.id && clip.contains(playheadFrame)
+    seek(Double(target) / Self.fps, preferring: keep ? selected : nil)
   }
 
   private func refresh() {
@@ -225,6 +241,7 @@ final class Studio: ObservableObject {
   }
 
   func toggleMute() {
+    guard hasSelection else { return }
     volume(clip.gain == 0 ? (lastAudibleGain[clip.id] ?? 1) : 0)
   }
 
@@ -275,7 +292,10 @@ final class Studio: ObservableObject {
     refresh()
     // Keep the moved clip selected for subsequent nudges even if the playhead
     // is elsewhere. Playback or a fresh seek will follow the program again.
-    if let i = clips.firstIndex(where: { $0.id == id }) { selected = i }
+    if let i = clips.firstIndex(where: { $0.id == id }) {
+      selected = i
+      explicitTarget = id
+    }
     return true
   }
 
