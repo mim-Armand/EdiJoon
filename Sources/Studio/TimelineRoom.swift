@@ -198,7 +198,8 @@ struct TimelineRoom: View {
       WelcomeScreen(
         recents: projects.recents, draftFolder: projects.draftFolder,
         action: projectAction,
-        openDraft: { projects.request(.open($0), studio: studio, skim: skim) }
+        openDraft: { projects.request(.open($0), studio: studio, skim: skim) },
+        operation: $projects.management
       )
       .disabled(importer.busy)
     case .empty:

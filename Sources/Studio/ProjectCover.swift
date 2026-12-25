@@ -33,12 +33,25 @@ private actor ThumbnailQueue {
       if waiting.isEmpty { active -= 1 } else { waiting.removeFirst().turn.resume(returning: true) }
     }
     try Task.checkCancellation()
-    let url: URL
-    switch item {
-    case .recent(let entry): url = try await recents.resolve(entry)
-    case .draft(let draft): url = draft.url
-    }
+    let url = try await item.resolve(in: recents)
     return try await ProjectThumbnail.load(url)
+  }
+}
+
+/// Match the crop and the saved color effect in the picker and the gallery.
+struct ThumbnailArtwork: View {
+  let cover: ProjectThumbnail
+
+  var body: some View {
+    GeometryReader { geo in
+      if let image = cover.image {
+        Image(decorative: image, scale: 1).resizable().scaledToFill()
+          .frame(width: geo.size.width, height: geo.size.height)
+      } else if let art = cover.sampleArt, let frame = cover.sampleFrame {
+        MotionFrame(art: art, frame: frame).videoLook(cover.sampleLook)
+      }
+    }
+    .clipped().accessibilityHidden(true)
   }
 }
 
@@ -58,13 +71,8 @@ struct ProjectCover: View {
           startPoint: .topLeading, endPoint: .bottomTrailing)
       )
       .overlay {
-        if let image = cover?.image {
-          GeometryReader { geo in
-            Image(decorative: image, scale: 1).resizable().scaledToFill()
-              .frame(width: geo.size.width, height: geo.size.height)
-          }
-        } else if let cover, let art = cover.sampleArt, let frame = cover.sampleFrame {
-          MotionFrame(art: art, frame: frame).videoLook(cover.sampleLook)
+        if let cover, cover.hasImage {
+          ThumbnailArtwork(cover: cover)
         } else if unavailable || cover != nil {
           VStack(spacing: 6) {
             Image(systemName: unavailable ? "doc.questionmark" : "photo")

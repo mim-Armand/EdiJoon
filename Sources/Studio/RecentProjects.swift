@@ -9,6 +9,7 @@ import Foundation
   private static let limit = 12
   private let defaults: UserDefaults
   @Published private(set) var entries: [Entry] = []
+  @Published private(set) var draftRevision = 0
 
   struct Entry: Identifiable, Equatable, Codable, Sendable {
     fileprivate(set) var id = UUID()
@@ -143,12 +144,50 @@ import Foundation
     let position = updated.firstIndex { rank[$0.id, default: 0] < ticket } ?? updated.endIndex
     updated.insert(item, at: position)
     publish(Array(updated.prefix(Self.limit)))
+    if draft { draftRevision &+= 1 }
   }
 
   func resolve(_ entry: Entry) async throws -> URL {
     // Refresh the bookmark only after the workspace successfully opens it
     // and calls record. A missing volume can return in a later session.
     try await entry.resolve()
+  }
+
+  /// A file operation is not an Open. Preserve ordering, and keep a draft
+  /// that was removed from history accessible only through the Drafts tab.
+  func update(_ item: ProjectItem, after change: ProjectOperation.Command, at url: URL?) async {
+    if change == .duplicate, let url {
+      await record(url, draft: item.isDraft)
+      return
+    }
+    defer { if item.isDraft { draftRevision &+= 1 } }
+    let old: Entry?
+    switch item {
+    case .recent(let entry): old = entry
+    case .draft(let draft):
+      old = entries.first {
+        $0.location.standardizedFileURL.path == draft.url.standardizedFileURL.path
+      }
+    }
+    guard let old else { return }
+    guard let url else {
+      forget(old)
+      return
+    }
+
+    sequence += 1
+    let ticket = sequence
+    guard var updated = await Entry.capture(url, draft: item.isDraft),
+      let index = entries.firstIndex(where: { $0.id == old.id }),
+      rank[old.id, default: 0] < ticket
+    else { return }
+    // A metadata-only update can leave the path, bookmark and document ID
+    // unchanged. Give the card a fresh identity so it reloads its picture.
+    if change == .rename { updated.id = old.id }
+    rank[updated.id] = rank[old.id]
+    var list = entries
+    list[index] = updated
+    publish(list.filter { $0.id == updated.id || !$0.matches(updated) })
   }
 
   func forget(_ entry: Entry) {

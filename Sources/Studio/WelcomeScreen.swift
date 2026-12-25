@@ -5,6 +5,7 @@ struct WelcomeScreen: View {
   let draftFolder: URL
   let action: (ProjectAction) -> Void
   let openDraft: (URL) -> Void
+  @Binding var operation: ProjectOperation?
 
   private let d = TimelineDesign.tandem
   @State private var showDrafts = false
@@ -77,10 +78,6 @@ struct WelcomeScreen: View {
                   tile(.recent(entry), title: entry.title, detail: prefix + entry.detail) {
                     action(.recent(entry))
                   }
-                  .contextMenu {
-                    Button("Open Project", systemImage: "folder") { action(.recent(entry)) }
-                    Button("Remove from Recent", systemImage: "xmark") { recents.forget(entry) }
-                  }
                 }
               }
             }
@@ -91,7 +88,7 @@ struct WelcomeScreen: View {
       }
       .ignoresSafeArea(edges: .top)
       .scrollBounceBehavior(.basedOnSize)
-      .task(id: showDrafts) {
+      .task(id: showDrafts ? recents.draftRevision : nil) {
         guard showDrafts else { return }
         draftError = nil
         do {
@@ -161,15 +158,52 @@ struct WelcomeScreen: View {
     _ item: ProjectItem, title: String, detail: String,
     open: @escaping () -> Void
   ) -> some View {
-    Button(action: open) {
-      VStack(alignment: .leading, spacing: 0) {
-        ProjectCover(item: item, recents: recents)
-        Text(title).font(.body.weight(.semibold)).padding(.top, 10)
-        Text(detail).font(.callout).foregroundStyle(.secondary).padding(.top, 3)
+    ZStack(alignment: .bottomTrailing) {
+      Button(action: open) {
+        VStack(alignment: .leading, spacing: 0) {
+          ProjectCover(item: item, recents: recents)
+          VStack(alignment: .leading, spacing: 3) {
+            Text(title).font(.body.weight(.semibold))
+            Text(detail).font(.callout).foregroundStyle(.secondary)
+          }
+          .lineLimit(1).truncationMode(.middle)
+          .padding(.trailing, 40).padding(.top, 8).frame(minHeight: 44, alignment: .leading)
+        }
+        .contentShape(.rect)
       }
-      .lineLimit(1).truncationMode(.middle).contentShape(.rect)
+      .buttonStyle(WelcomePress()).help("Open \(title)")
+      .contextMenu {
+        Button("Open Project", systemImage: "folder", action: open)
+        commands(for: item)
+      }
+      Menu {
+        commands(for: item)
+      } label: {
+        Image(systemName: "ellipsis").font(.system(size: 15, weight: .bold))
+          .foregroundStyle(d.ink.opacity(0.78)).frame(width: 34, height: 30)
+          .background(.white.opacity(0.055), in: .rect(cornerRadius: 9))
+          .frame(width: 44, height: 44, alignment: .trailing).contentShape(.rect)
+      }
+      .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+      .accessibilityLabel("Project options for \(title)").help("Project options for \(title)")
     }
-    .buttonStyle(WelcomePress()).help("Open \(title)")
+  }
+
+  @ViewBuilder private func commands(for item: ProjectItem) -> some View {
+    Button("Rename…", systemImage: "pencil") { operation = ProjectOperation(item, .rename) }
+    Button("Duplicate…", systemImage: "plus.square.on.square") {
+      operation = ProjectOperation(item, .duplicate)
+    }
+    Button("Choose Thumbnail…", systemImage: "photo") {
+      operation = ProjectOperation(item, .thumbnail)
+    }
+    Divider()
+    if case .recent(let entry) = item {
+      Button("Remove from Recent", systemImage: "xmark") { recents.forget(entry) }
+    }
+    Button("Delete Project…", systemImage: "trash", role: .destructive) {
+      operation = ProjectOperation(item, .delete)
+    }
   }
 
   private func placeholder(_ title: String, detail: String) -> some View {

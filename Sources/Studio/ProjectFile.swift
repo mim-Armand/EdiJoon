@@ -9,6 +9,7 @@ struct ProjectSnapshot: Sendable {
   let selected: Int
   let unmuteGains: [Double]
   var marks: [Int: Set<Int>] = [:]
+  var thumbnailFrame: Int?
 }
 
 struct MissingMedia: LocalizedError {
@@ -164,6 +165,7 @@ enum ProjectFile {
     let media: [Reference]
     let clips: [Edit]
     let marks: [Int: [Int]]
+    var thumbnailFrame: Int?
 
     private func length(of source: Int) throws -> Int {
       if media.isEmpty {
@@ -221,6 +223,9 @@ enum ProjectFile {
       guard media.isEmpty || used.count == media.count, playhead >= 0,
         playhead < max(ends[0], ends[1])
       else { throw Failure.invalid }
+      if let thumbnailFrame, !(0..<max(ends[0], ends[1])).contains(thumbnailFrame) {
+        throw Failure.invalid
+      }
       var markCount = 0
       for (source, frames) in marks {
         let sourceFrames = try length(of: source)
@@ -280,11 +285,15 @@ enum ProjectFile {
     for (source, positions) in snapshot.marks where !positions.isEmpty {
       if let id = ids[source] { marks[id] = positions.sorted() }
     }
-    let archive = Archive(
+    var archive = Archive(
       version: assets == nil ? 1 : 2, format: snapshot.format, playhead: snapshot.playhead,
       selected: snapshot.selected,
       media: references, clips: edits, marks: marks)
     try archive.validate(portable: assets != nil)
+    if let frame = snapshot.thumbnailFrame {
+      // Edits can shorten the project or leave a gap at a previously chosen time.
+      archive.thumbnailFrame = ThumbnailIndex(archive).pick(frame).frame
+    }
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.sortedKeys]
     let data = try encoder.encode(archive)
@@ -315,11 +324,16 @@ enum ProjectFile {
   }
 
   private static func decode(_ data: Data, portable: Bool) throws -> Archive {
+    guard data.count <= byteLimit else { throw Failure.tooLarge }
     guard let archive = try? JSONDecoder().decode(Archive.self, from: data) else {
       throw Failure.invalid
     }
     try archive.validate(portable: portable)
     return archive
+  }
+
+  static func validateManifest(_ data: Data, portable: Bool) throws {
+    _ = try decode(data, portable: portable)
   }
 
   static func manifestURL(_ url: URL) -> URL {
@@ -410,55 +424,185 @@ enum ProjectFile {
     return info.volumeIsLocal != false && info.ubiquitousItemDownloadingStatus != .notDownloaded
   }
 
-  /// Validate the same manifest as Open Project, but resolve just one recording.
-  /// Prefer a visible picture to sound, the nearest cut across a gap, and V2
-  /// over V1 at a shared frame. A missing source can still show the duration.
+  /// Edits on a layer never overlap. Search just the two neighbors on each
+  /// layer while dragging, including when the requested frame lies in a gap.
+  private struct ThumbnailIndex: Sendable {
+    let kind: ProjectThumbnail.Kind
+    let frameCount: Int
+    private let lanes: [[Edit]]
+
+    init(_ archive: Archive) {
+      frameCount = archive.clips.map { $0.position + $0.frames }.max() ?? 0
+      let sample = archive.media.isEmpty
+      let video = archive.clips.filter {
+        sample || archive.media[$0.source - firstSource].video != nil
+      }
+      kind = sample ? .sample : video.isEmpty ? .audio : .video
+      let candidates = video.isEmpty ? archive.clips : video
+      lanes = (0...1).map { layer in
+        candidates.filter { $0.layer == layer }.sorted { $0.position < $1.position }
+      }
+    }
+
+    /// Prefer V2 at overlaps. A frame step favors the next cut in the
+    /// requested direction, so either side of a gap can be reached in one tap.
+    func pick(_ requested: Int, direction: Int = 0) -> (edit: Edit, frame: Int) {
+      let target = max(0, min(requested, frameCount - 1))
+      var best: (edit: Edit, frame: Int)?
+      var rank = (Int.max, Int.max, Int.max)
+      for lane in lanes {
+        var lo = 0
+        var hi = lane.count
+        while lo < hi {
+          let mid = (lo + hi) / 2
+          if lane[mid].position <= target { lo = mid + 1 } else { hi = mid }
+        }
+        for i in (lo - 1)...lo where lane.indices.contains(i) {
+          let edit = lane[i]
+          let frame = min(max(target, edit.position), edit.position + edit.frames - 1)
+          let behind = direction > 0 && frame < target || direction < 0 && frame > target
+          let score = (behind ? 1 : 0, abs(target - frame), -edit.layer)
+          if score < rank {
+            best = (edit, frame)
+            rank = score
+          }
+        }
+      }
+      // Only validated archives reach this index, with at least one eligible cut.
+      return best!
+    }
+  }
+
+  /// The gallery and picker share exact frame selection and rendering. Keep
+  /// a small working set of recordings while scrubbing, with one open request
+  /// per source even when several filmstrip tiles arrive together.
+  actor ThumbnailSession {
+    private let manifest: Data
+    private let archive: Archive
+    private let access: FileAccess
+    private let portable: Bool
+    private nonisolated let index: ThumbnailIndex
+    private let audio = ProjectThumbnail.AudioReader()
+    private var recordings: [(id: Int, job: Task<MediaSource?, Error>)] = []
+
+    nonisolated let rate: FrameRate
+    nonisolated let automaticFrame: Int
+    nonisolated let customFrame: Int?
+    nonisolated var frameCount: Int { index.frameCount }
+    nonisolated var kind: ProjectThumbnail.Kind { index.kind }
+    nonisolated var initialFrame: Int { customFrame ?? automaticFrame }
+
+    fileprivate init(access: FileAccess, manifest: Data) throws {
+      let portable = PortableProject.isPackage(access.url)
+      if portable { try PortableProject.validateLayout(access.url) }
+      let archive = try decode(manifest, portable: portable)
+      let index = ThumbnailIndex(archive)
+      self.access = access
+      self.portable = portable
+      self.manifest = manifest
+      self.archive = archive
+      self.index = index
+      rate = archive.format?.rate ?? .standard
+      automaticFrame = index.pick(archive.playhead).frame
+      customFrame = archive.thumbnailFrame.map { index.pick($0).frame }
+    }
+
+    deinit {
+      for entry in recordings { entry.job.cancel() }
+    }
+
+    nonisolated func nearestFrame(_ frame: Int) -> Int { index.pick(frame).frame }
+
+    nonisolated func step(from frame: Int, by delta: Int) -> Int {
+      let target = nearestFrame(frame) + min(frameCount, max(-frameCount, delta))
+      return index.pick(target, direction: delta).frame
+    }
+
+    private func recording(_ id: Int) async throws -> MediaSource? {
+      if let cached = recordings.first(where: { $0.id == id }) {
+        return try await cached.job.value
+      }
+      let reference = archive.media[id - firstSource]
+      let matches = archive.media.lazy.filter {
+        $0.name.lowercased() == reference.name.lowercased()
+      }
+      let sibling = matches.prefix(2).count == 1 ? access.url.deletingLastPathComponent() : nil
+      let folder = portable ? access.url : sibling
+      let job = Task<MediaSource?, Error> { [access, portable, rate] in
+        do {
+          return try await reference.open(
+            in: folder, id: id, replacement: nil, rate: rate,
+            package: portable ? access : nil, preview: true)
+        } catch is MissingMedia {
+          try Task.checkCancellation()
+          return nil
+        }
+      }
+      if recordings.count == 8 { recordings.removeFirst() }
+      recordings.append((id, job))
+      return try await job.value
+    }
+
+    fileprivate func input(at target: Int, markPosition: Bool) async throws
+      -> ProjectThumbnail.Input
+    {
+      try Task.checkCancellation()
+      let (edit, frame) = index.pick(target)
+      let media = kind == .sample ? nil : try await recording(edit.source)
+      try Task.checkCancellation()
+      return ProjectThumbnail.Input(
+        kind: kind, duration: Double(frameCount) / rate.fps, art: edit.source,
+        frame: edit.start + frame - edit.position,
+        range: edit.start..<(edit.start + edit.frames),
+        rate: rate, look: VideoLook(rawValue: edit.look) ?? .original, media: media,
+        markPosition: markPosition)
+    }
+
+    func preview(at frame: Int, markPosition: Bool = true) async throws -> ProjectThumbnail {
+      let source = try await input(at: frame, markPosition: markPosition)
+      return try await ProjectThumbnail.render(source, audio: audio)
+    }
+
+    /// Patch only the chosen frame. Do not regenerate bookmarks, move the
+    /// playhead, repackage footage, or drop fields added by newer versions.
+    func data(selecting frame: Int?) async throws -> Data {
+      try Task.checkCancellation()
+      let selected = frame.map(nearestFrame)
+      if selected == archive.thumbnailFrame { return manifest }
+      guard var fields = try JSONSerialization.jsonObject(with: manifest) as? [String: Any] else {
+        throw Failure.invalid
+      }
+      if let selected {
+        fields["thumbnailFrame"] = selected
+      } else {
+        fields.removeValue(forKey: "thumbnailFrame")
+      }
+      let updated = try JSONSerialization.data(withJSONObject: fields, options: [.sortedKeys])
+      try Task.checkCancellation()
+      try validateManifest(updated, portable: portable)
+      return updated
+    }
+  }
+
+  static func thumbnailSession(_ url: URL, manifest: Data) async throws -> ThumbnailSession {
+    try Task.checkCancellation()
+    guard isLocal(url) else { throw Failure.invalid }
+    return try ThumbnailSession(access: FileAccess(url), manifest: manifest)
+  }
+
   static func thumbnailInput(_ url: URL) async throws -> ProjectThumbnail.Input {
     try Task.checkCancellation()
     guard isLocal(url) else { throw Failure.invalid }
     let access = FileAccess(url)
-    defer { withExtendedLifetime(access) {} }
     guard availableForPreview(url) else { throw Failure.invalid }
-    let portable = PortableProject.isPackage(url)
-    if portable { try PortableProject.validateLayout(url) }
     let manifest = manifestURL(url)
-    guard !portable || availableForPreview(manifest) else { throw Failure.invalid }
-    let archive = try decode(manifestData(manifest), portable: portable)
-    try Task.checkCancellation()
-    let rate = archive.format?.rate ?? .standard
-    let sample = archive.media.isEmpty
-    func nearest(_ edit: Edit) -> Int {
-      min(max(archive.playhead, edit.position), edit.position + edit.frames - 1)
+    if PortableProject.isPackage(url) {
+      try PortableProject.validateLayout(url)
+      guard availableForPreview(manifest) else { throw Failure.invalid }
     }
-    func rank(_ edit: Edit) -> (Int, Int, Int) {
-      let video = sample || archive.media[edit.source - firstSource].video != nil
-      return (video ? 0 : 1, abs(nearest(edit) - archive.playhead), -edit.layer)
-    }
-    guard let edit = archive.clips.min(by: { rank($0) < rank($1) }),
-      let end = archive.clips.map({ $0.position + $0.frames }).max()
-    else { throw Failure.invalid }
-    var kind = ProjectThumbnail.Kind.sample
-    var media: MediaSource?
-    if !sample {
-      let reference = archive.media[edit.source - firstSource]
-      kind = reference.video == nil ? .audio : .video
-      let matches = archive.media.lazy.filter {
-        $0.name.lowercased() == reference.name.lowercased()
-      }
-      let sibling = matches.prefix(2).count == 1 ? url.deletingLastPathComponent() : nil
-      do {
-        media = try await reference.open(
-          in: portable ? url : sibling, id: edit.source, replacement: nil, rate: rate,
-          package: portable ? access : nil, preview: true)
-      } catch is MissingMedia {
-        try Task.checkCancellation()
-      }
-    }
-    return ProjectThumbnail.Input(
-      kind: kind, duration: Double(end) / rate.fps, art: edit.source,
-      frame: edit.start + nearest(edit) - edit.position,
-      range: edit.start..<(edit.start + edit.frames),
-      rate: rate, look: VideoLook(rawValue: edit.look) ?? .original, media: media)
+    let session = try ThumbnailSession(access: access, manifest: manifestData(manifest))
+    return try await session.input(
+      at: session.initialFrame, markPosition: session.customFrame != nil)
   }
 
   static func readVersioned(_ url: URL, replacements: [Int: URL] = [:]) async throws
@@ -508,7 +652,8 @@ enum ProjectFile {
     }
     let snapshot = ProjectSnapshot(
       clips: clips, format: archive.format, playhead: archive.playhead, selected: archive.selected,
-      unmuteGains: archive.clips.map(\.unmuteGain), marks: archive.marks.mapValues { Set($0) })
+      unmuteGains: archive.clips.map(\.unmuteGain), marks: archive.marks.mapValues { Set($0) },
+      thumbnailFrame: archive.thumbnailFrame)
     return (snapshot, manifest)
   }
 }

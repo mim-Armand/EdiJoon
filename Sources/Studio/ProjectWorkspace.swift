@@ -83,6 +83,7 @@ extension URL {
   }
 
   @Published var page: Page?
+  @Published var management: ProjectOperation?
   @Published var picker: Picker = .media
   @Published var confirmSwitch = false
   @Published var missing: MissingMedia?
@@ -99,7 +100,7 @@ extension URL {
   private weak var savingSkim: Skimmer?
   private var opening: URL?
   private var replacements: [Int: URL] = [:]
-  var busy: Bool { operation != nil || delivery != nil || switching }
+  var busy: Bool { management != nil || operation != nil || delivery != nil || switching }
   var name: String? { isDraft ? nil : url?.deletingPathExtension().lastPathComponent }
   var portable: Bool { url?.isPortableProject == true }
 

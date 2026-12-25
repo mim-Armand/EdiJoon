@@ -16,6 +16,7 @@ struct ProjectThumbnail: Sendable {
     let rate: FrameRate
     let look: VideoLook
     let media: MediaSource?
+    let markPosition: Bool
   }
 
   let image: CGImage?
@@ -24,9 +25,16 @@ struct ProjectThumbnail: Sendable {
   let sampleArt: Int?
   let sampleFrame: Int?
   let sampleLook: VideoLook
+  var hasImage: Bool { image != nil || (sampleArt != nil && sampleFrame != nil) }
 
   static func load(_ url: URL) async throws -> ProjectThumbnail {
     let input = try await ProjectFile.thumbnailInput(url)
+    return try await render(input)
+  }
+
+  static func render(_ input: Input, audio: AudioReader = AudioReader()) async throws
+    -> ProjectThumbnail
+  {
     try Task.checkCancellation()
     var image: CGImage?
     if let source = input.media {
@@ -35,7 +43,7 @@ struct ProjectThumbnail: Sendable {
         image = await StillFrames.shared.image(
           source: source, frame: input.frame, quality: .preview, look: input.look, rate: input.rate)
       } else {
-        image = try? waveform(source.url, input: input)
+        image = try? await audio.image(source, input: input)
       }
     }
     try Task.checkCancellation()
@@ -50,11 +58,27 @@ struct ProjectThumbnail: Sendable {
       sampleFrame: input.kind == .sample ? input.frame : nil, sampleLook: input.look)
   }
 
+  /// A filmstrip can request different excerpts concurrently. Serialize seeks
+  /// to one open file and keep its security scope alive while it is in use.
+  actor AudioReader {
+    private var current: (source: MediaSource, file: AVAudioFile)?
+
+    func image(_ source: MediaSource, input: Input) throws -> CGImage? {
+      try Task.checkCancellation()
+      if current?.source !== source {
+        let file = try AVAudioFile(
+          forReading: source.url, commonFormat: .pcmFormatFloat32, interleaved: true)
+        current?.file.close()
+        current = (source, file)
+      }
+      guard let current else { return nil }
+      return try waveform(current.file, input: input)
+    }
+  }
+
   /// Read at most four seconds inside the chosen trim, even for long recordings.
   /// Use the same peak detector as the timeline without building a full envelope.
-  private static func waveform(_ url: URL, input: Input) throws -> CGImage? {
-    let file = try AVAudioFile(forReading: url, commonFormat: .pcmFormatFloat32, interleaved: true)
-    defer { file.close() }
+  private static func waveform(_ file: AVAudioFile, input: Input) throws -> CGImage? {
     let format = file.processingFormat
     let rate = format.sampleRate
     let channels = Int(format.channelCount)
@@ -67,7 +91,9 @@ struct ProjectThumbnail: Sendable {
     let upper = min(file.length, sample(input.range.upperBound))
     guard upper > lower else { return nil }
     let length = min(upper - lower, Int64(4 * rate), 192_000)
-    file.framePosition = min(upper - length, max(lower, sample(input.frame) - length / 2))
+    let position = sample(input.frame)
+    let start = min(upper - length, max(lower, position - length / 2))
+    file.framePosition = start
     let count = 87
     var peaks = [Float](repeating: 0, count: count)
     var read: Int64 = 0
@@ -100,6 +126,15 @@ struct ProjectThumbnail: Sendable {
       canvas.addLine(to: CGPoint(x: x, y: 157.5 + height))
     }
     canvas.strokePath()
+    if input.markPosition {
+      let fraction = min(1, max(0, CGFloat(position - start) / CGFloat(length)))
+      let x = 22 + 516 * fraction
+      canvas.setStrokeColor(red: 1, green: 0.41, blue: 0.37, alpha: 1)
+      canvas.setLineWidth(3)
+      canvas.move(to: CGPoint(x: x, y: 42))
+      canvas.addLine(to: CGPoint(x: x, y: 273))
+      canvas.strokePath()
+    }
     return canvas.makeImage()
   }
 }
