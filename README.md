@@ -178,6 +178,8 @@ Sign in to your Apple Developer account in Xcode. Create the git-ignored file `R
 DEVELOPMENT_TEAM[sdk=iphoneos*] = YOUR_TEAM_ID
 ```
 
+If your team does not own EdiJoon’s registered bundle ID, add `PRODUCT_BUNDLE_IDENTIFIER[sdk=iphoneos*] = com.example.MyEdiJoon` to the same local file, using a unique identifier for your team.
+
 Open `EdiJoon.xcodeproj`, select `EdiJoon_iOS` and choose a connected device to run the app. To prepare a TestFlight build, increase `CURRENT_PROJECT_VERSION` in `project.yml` for each subsequent upload, regenerate with `xcodegen generate`, select Any iOS Device and choose Product → Archive. In Organizer, choose Distribute App → TestFlight Internal Only. Signing certificates and keys stay in your keychain.
 
 ### App icon artwork

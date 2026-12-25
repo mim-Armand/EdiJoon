@@ -1,3 +1,5 @@
-// Keep team selection local to each developer's checkout.
+PRODUCT_BUNDLE_IDENTIFIER = com.github.mim-Armand.EdiJoon
 CODE_SIGN_STYLE[sdk=iphoneos*] = Automatic
+
+// Teams building their own copy can override the identifier locally.
 #include? "Signing.local.xcconfig"
