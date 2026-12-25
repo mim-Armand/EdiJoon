@@ -121,19 +121,15 @@ struct TimelineMonitor: View {
           monitor(picture)
         case .stagger:
           let count = phone ? 1 : 3
+          let shots = ShotComparison(
+            clips: studio.clips, playhead: picture.time,
+            preview: nil, pin: nil, program: studio.program)
           HStack(spacing: 12) {
             ForEach(0..<count, id: \.self) { i in
               let delta = phone ? 0 : i - 1
-              let index = studio.selected + delta
               let active = delta == 0
               let bw = phone ? w : w * (active ? 0.51 : 0.224)
-              if studio.clips.indices.contains(index) {
-                let shot =
-                  active
-                  ? picture
-                  : ReelFrame(
-                    Int((studio.start(index) * 30).rounded())
-                      + (delta < 0 ? studio.clips[index].frames - 1 : 0), in: studio.clips)
+              if let shot = active ? picture : (delta < 0 ? shots.outgoing : shots.incoming) {
                 Button {
                   seekFrame(shot.time)
                 } label: {
@@ -196,9 +192,8 @@ struct TimelineMonitor: View {
       .overlay(Text(text).font(.callout).foregroundStyle(.secondary))
   }
   var nextShot: ReelFrame? {
-    let i = studio.selected + 1
-    guard studio.clips.indices.contains(i) else { return nil }
-    return ReelFrame(Int((studio.start(i) * 30).rounded()), in: studio.clips)
+    studio.program.first { $0.start > picture.time && $0.index != nil }
+      .map { ReelFrame($0.start, in: studio.clips) }
   }
   func matchView(_ f: ReelFrame, title: String, color: Color) -> some View {
     monitor(f).overlay(alignment: .topLeading) { tag(title, f.label, color: color) }
@@ -260,7 +255,7 @@ struct ReviewBubble: View {
           VStack(spacing: 0) {
             HStack(spacing: 2) {
               ForEach(-sides...sides, id: \.self) { offset in
-                let frame = ReelFrame(f.time + offset, in: clips)
+                let frame = ReelFrame(f.time + offset, in: clips, preferring: f.index)
                 MotionFrame(art: frame.art, frame: frame.frame)
                   .opacity(offset == 0 ? 1 : 0.56)
                   .overlay(alignment: .bottom) {

@@ -164,8 +164,12 @@ struct Editor: View {
 }
 
 struct MonitorActions {
-  let solo: Bool
+  let focus: MonitorFocus
+  let tandem: Bool
+  let available: Set<MonitorPane>
   let toggleProgram: () -> Void
+  let togglePane: (MonitorPane) -> Void
+  let toggleWindow: () -> Void
   let toggleSound: () -> Void
   let togglePin: () -> Void
 }
@@ -185,9 +189,23 @@ struct MonitorCommands: Commands {
   @FocusedValue(\.pairedMonitor) var monitor
   var body: some Commands {
     CommandMenu("Monitor") {
-      Button(monitor?.solo == true ? "Restore comparison" : "Enlarge program") {
+      Button(monitor?.focus.pane == nil ? "Enlarge program" : "Restore comparison") {
         monitor?.toggleProgram()
       }.keyboardShortcut("f", modifiers: []).disabled(monitor == nil)
+      if let monitor, monitor.tandem {
+        Button(monitor.focus.fullWindow ? "Show timeline" : "Fill window") {
+          monitor.toggleWindow()
+        }.keyboardShortcut("f", modifiers: .shift)
+        Divider()
+        ForEach(Array(MonitorPane.allCases.enumerated()), id: \.offset) { index, pane in
+          Button(monitor.focus.pane == pane ? "Restore comparison" : "Maximize " + pane.title) {
+            monitor.togglePane(pane)
+          }
+          .keyboardShortcut(KeyEquivalent(Character(String(index + 1))), modifiers: [])
+          .disabled(!monitor.available.contains(pane) && monitor.focus.pane != pane)
+        }
+      }
+      Divider()
       Button("Toggle reference pin") { monitor?.togglePin() }
         .keyboardShortcut("p", modifiers: []).disabled(monitor == nil)
       Button("Toggle waveform") { monitor?.toggleSound() }

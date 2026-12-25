@@ -1,7 +1,6 @@
 import SwiftUI
 
-/// Times refer to the cut. The adjacent frames are taken from the previous
-/// and following clips, even if the current shot has been trimmed or split.
+/// Follow the visible cuts, including the point at which a covered shot resumes.
 struct ShotComparison {
   let picture: ReelFrame
   let preview: ReelFrame?
@@ -10,22 +9,80 @@ struct ShotComparison {
   let reference: ReelFrame
   let isPinned: Bool
   var candidate: ReelFrame { preview ?? reference }
-  var label: String { preview != nil ? "SKIM" : isPinned ? "PINNED" : "REFERENCE" }
+  var label: String {
+    if preview != nil { return "SKIM" }
+    if isPinned { return "PINNED" }
+    return reference.time == picture.time && reference.index != picture.index
+      ? "V1 BELOW" : "REFERENCE"
+  }
 
-  init(clips: [Clip], playhead: Int, preview: ReelFrame?, pin: Int?) {
+  init(
+    clips: [Clip], playhead: Int, preview: ReelFrame?, pin: Int?, pinIndex: Int? = nil,
+    program: [ProgramSpan]? = nil
+  ) {
     picture = ReelFrame(playhead, in: clips)
     self.preview = preview
-    let i = picture.index
-    let start = clips.prefix(i).reduce(0) { $0 + $1.frames }
-    let end = start + clips[i].frames
-    outgoing = i > 0 ? ReelFrame(start - 1, in: clips) : nil
-    incoming = i + 1 < clips.count ? ReelFrame(end, in: clips) : nil
-    let other =
-      i + 1 < clips.count
-      ? end + clips[i + 1].frames / 2
-      : (i > 0 ? start - clips[i - 1].frames + clips[i - 1].frames / 2 : 0)
-    reference = ReelFrame(pin ?? other, in: clips)
+    let runs = program ?? clips.programSpans
+    let point = picture.time
+    let previous = runs.last { $0.end <= point && $0.index != nil }
+    let next = runs.first { $0.start > point && $0.index != nil }
+    outgoing = previous.map { ReelFrame($0.end - 1, in: clips) }
+    incoming = next.map { ReelFrame($0.start, in: clips) }
+    if let pin {
+      reference = ReelFrame(pin, in: clips, preferring: pinIndex)
+    } else if let base = clips.shot(at: point, layer: 0), base != picture.index {
+      reference = ReelFrame(point, in: clips, preferring: base)
+    } else if let other = next ?? previous {
+      reference = ReelFrame((other.start + other.end) / 2, in: clips)
+    } else {
+      reference = picture
+    }
     isPinned = pin != nil
+  }
+}
+
+/// A pane follows its role as the playhead, pin and skim change. Enlarging one
+/// never copies a frame or moves the playhead.
+enum MonitorPane: CaseIterable, Hashable {
+  case program, reference, outgoing, incoming
+
+  var title: String {
+    switch self {
+    case .program: "playhead"
+    case .reference: "reference"
+    case .outgoing: "OUT"
+    case .incoming: "IN"
+    }
+  }
+
+  func image(in shots: ShotComparison) -> ReelFrame? {
+    switch self {
+    case .program: shots.picture
+    case .reference: shots.candidate
+    case .outgoing: shots.outgoing
+    case .incoming: shots.incoming
+    }
+  }
+
+  var menuTitle: String { title.prefix(1).uppercased() + title.dropFirst() }
+}
+
+struct MonitorFocus: Equatable {
+  private(set) var pane: MonitorPane?
+  private(set) var fullWindow = false
+  var fillPortrait = false
+
+  mutating func toggle(_ target: MonitorPane) {
+    if pane == target { self = MonitorFocus() } else { pane = target }
+  }
+
+  mutating func toggleWindow() {
+    if pane == nil { pane = .program }
+    fullWindow.toggle()
+  }
+
+  mutating func escape() {
+    if fullWindow { fullWindow = false } else { self = MonitorFocus() }
   }
 }
 
@@ -50,9 +107,9 @@ struct PairedMonitor: View {
   let shots: ShotComparison
   let clips: [Clip]
   let showCuts: Bool
-  @Binding var solo: Bool
-  let seek: (Int) -> Void
-  let pickReference: (Int) -> Void
+  @Binding var focus: MonitorFocus
+  let seek: (ReelFrame) -> Void
+  let pickReference: (ReelFrame) -> Void
   @State private var adjustments = ComparisonSettings()
   @State private var ratio: CGFloat = 0.5
   @GestureState private var savedRatio: CGFloat?
@@ -67,13 +124,8 @@ struct PairedMonitor: View {
       let h = g.size.height
       let narrow = w < 650 && h > 175
       Group {
-        if solo {
-          program(min(w, h * 16 / 9), min(h, w * 9 / 16))
-            .overlay(alignment: .topTrailing) {
-              IconKey("arrow.down.right.and.arrow.up.left", "Restore comparison", hit: 36) {
-                solo = false
-              }.foregroundStyle(.white).background(.black.opacity(0.62), in: .circle).padding(10)
-            }
+        if let pane = focus.pane {
+          maximized(pane, w, h)
         } else if showCuts {
           neighbors(w, h, narrow, expanded: true)
         } else {
@@ -95,8 +147,8 @@ struct PairedMonitor: View {
         }
       }.frame(width: w, height: h).clipped()
         .animation(reduced ? nil : .smooth(duration: 0.20), value: showCuts)
-        .animation(reduced ? nil : .smooth(duration: 0.20), value: solo)
-        .onChange(of: shots.isPinned ? shots.reference.time : nil) {
+        .animation(reduced ? nil : .smooth(duration: 0.22), value: focus)
+        .onChange(of: shots.isPinned ? shots.reference : nil) {
           adjustments.pinChanged()
         }
     }
@@ -122,8 +174,14 @@ struct PairedMonitor: View {
       .frame(width: max(1, w), height: max(1, h))
       .overlay(alignment: .topLeading) {
         if w > 65 && h > 42 {
-          tag(title, frame: f, color: color, compact: w < 181)
-            .padding(w > 180 && h > 100 ? 12 : 5)
+          let inset: CGFloat = w > 180 && h > 100 ? 12 : 5
+          let reserved: CGFloat = d != .tandem ? 0 : focus.pane != nil ? 88 : w < 185 ? 29 : 43
+          tag(title, frame: f, color: color, compact: w - reserved < 181)
+            .frame(maxWidth: max(1, w - reserved - 2 * inset), alignment: .leading)
+            .padding(inset)
+            #if os(macOS)
+              .padding(.top, focus.fullWindow ? 25 : 0)
+            #endif
         }
       }.clipShape(.rect(cornerRadius: radius))
       .overlay(
@@ -133,18 +191,114 @@ struct PairedMonitor: View {
       .accessibilityElement(children: .ignore)
       .accessibilityLabel("\(title), \(f.name), \(f.label)")
   }
-  func program(_ w: CGFloat, _ h: CGFloat) -> some View {
-    tile(current, "PLAYHEAD", w: w, h: h, color: d.head)
-      .contentShape(.rect)
-      .onTapGesture(count: 2) { solo.toggle() }
-      .accessibilityAction(named: solo ? "Restore comparison" : "Enlarge program") { solo.toggle() }
+  @ViewBuilder func program(_ w: CGFloat, _ h: CGFloat) -> some View {
+    if d == .tandem {
+      tandemTile(.program, w, h)
+    } else {
+      tile(current, "PLAYHEAD", w: w, h: h, color: d.head)
+        .contentShape(.rect)
+        .onTapGesture(count: 2) { focus.toggle(.program) }
+        .accessibilityAction(named: "Enlarge program") { focus.toggle(.program) }
+    }
+  }
+
+  /// Let the second tap win before dispatching a seek. The corner controls sit
+  /// beside the gesture surface so they never issue an accidental seek.
+  func tandemImage(_ pane: MonitorPane, _ frame: ReelFrame, _ w: CGFloat, _ h: CGFloat)
+    -> some View
+  {
+    let title = pane == .reference ? shots.label : pane.title.uppercased()
+    let color = pane == .program ? d.head : pane == .reference ? accent : Color.white
+    return tile(
+      frame, title, w: w, h: h, color: color, radius: focus.fullWindow ? 0 : 9,
+      stroke: pane == .reference && focus.pane == nil
+    )
+    .contentShape(.rect)
+    .gesture(
+      TapGesture(count: 2).exclusively(before: TapGesture()).onEnded { taps in
+        switch taps {
+        case .first: focus.toggle(pane)
+        case .second: if pane != .program { seek(frame) }
+        }
+      }
+    )
+    .accessibilityAddTraits(.isButton)
+    .accessibilityAction {
+      if pane == .program { focus.toggle(pane) } else { seek(frame) }
+    }
+    .accessibilityHint(
+      pane != .program
+        ? "Go to this frame"
+        : focus.pane == nil ? "Maximize playhead" : "Restore comparison")
+  }
+
+  @ViewBuilder func tandemTile(_ pane: MonitorPane, _ w: CGFloat, _ h: CGFloat) -> some View {
+    if let frame = pane.image(in: shots) {
+      let small = w < 185 || h < 105
+      let hit: CGFloat = small ? 34 : 42
+      tandemImage(pane, frame, w, h)
+        .overlay(alignment: .topTrailing) {
+          IconKey(
+            "arrow.up.left.and.arrow.down.right", "Maximize " + pane.title,
+            size: small ? 11 : 14, hit: hit
+          ) { focus.toggle(pane) }
+          .foregroundStyle(.white)
+          .background { Circle().fill(.black.opacity(0.60)).padding(5) }
+          .padding(small ? 0 : 5)
+        }
+    } else {
+      jump(nil, pane.title, w, h)
+    }
+  }
+
+  func maximized(_ pane: MonitorPane, _ w: CGFloat, _ h: CGFloat) -> some View {
+    let portrait = d == .tandem && h > w * 0.7
+    let fill = portrait && focus.fillPortrait
+    let width = fill ? w : min(w, h * 16 / 9)
+    let height = fill ? h : min(h, w * 9 / 16)
+    return ZStack {
+      if focus.fullWindow { Color.black.ignoresSafeArea() }
+      if let frame = pane.image(in: shots) {
+        tandemImage(pane, frame, width, height)
+      } else {
+        Text(pane == .outgoing ? "Start of sequence" : "End of sequence")
+          .font(.headline).foregroundStyle(.secondary)
+      }
+    }
+    .frame(width: focus.fullWindow ? w : width, height: focus.fullWindow ? h : height)
+    .overlay(alignment: .topTrailing) {
+      HStack(spacing: 0) {
+        if d == .tandem {
+          if portrait {
+            IconKey(
+              fill ? "arrow.down.right.and.arrow.up.left.circle" : "crop",
+              fill ? "Fit entire frame" : "Fill portrait view with center crop", hit: 40
+            ) {
+              focus.fillPortrait.toggle()
+            }
+          }
+          IconKey(
+            focus.fullWindow ? "rectangle.bottomthird.inset.filled" : "viewfinder",
+            focus.fullWindow ? "Show timeline" : "Fill window", hit: 40
+          ) {
+            if focus.fullWindow { focus.escape() } else { focus.toggleWindow() }
+          }
+          .keyboardShortcut(focus.fullWindow ? .cancelAction : nil)
+        }
+        IconKey("arrow.down.right.and.arrow.up.left", "Restore comparison", hit: 40) {
+          if focus.fullWindow { focus = MonitorFocus() } else { focus.escape() }
+        }.keyboardShortcut(focus.fullWindow ? nil : .cancelAction)
+      }
+      .foregroundStyle(.white).background(.black.opacity(0.66), in: .capsule)
+      .padding(9)
+    }
   }
   func jump(
     _ f: ReelFrame?, _ name: String, _ w: CGFloat, _ h: CGFloat,
     _ color: Color = .white, border: Bool = false
   ) -> some View {
     Button {
-      if let f { seek(f.time) }
+      if let f { seek(f) }
     } label: {
       if let f {
         tile(f, name, w: w, h: h, color: color, radius: 8, stroke: border)
@@ -177,11 +331,11 @@ struct PairedMonitor: View {
       HStack(spacing: gap) {
         program(left, h)
         VStack(spacing: gap) {
-          jump(second, shots.label, right, major, accent, border: true)
+          tandemTile(.reference, right, major)
           if small > 32 {
             HStack(spacing: gap) {
-              jump(shots.outgoing, "OUT", (right - gap) / 2, small)
-              jump(shots.incoming, "IN", (right - gap) / 2, small)
+              tandemTile(.outgoing, (right - gap) / 2, small)
+              tandemTile(.incoming, (right - gap) / 2, small)
             }
           }
         }
@@ -193,9 +347,15 @@ struct PairedMonitor: View {
     let gap: CGFloat = w < 500 ? 5 : 10
     let edge = (w - gap * 2) * 0.265
     return HStack(spacing: gap) {
-      jump(shots.outgoing, "OUT", edge, h)
-      jump(second, shots.label, w - gap * 2 - edge * 2, h, accent, border: true)
-      jump(shots.incoming, "IN", edge, h)
+      if d == .tandem {
+        tandemTile(.outgoing, edge, h)
+        tandemTile(.reference, w - gap * 2 - edge * 2, h)
+        tandemTile(.incoming, edge, h)
+      } else {
+        jump(shots.outgoing, "OUT", edge, h)
+        jump(second, shots.label, w - gap * 2 - edge * 2, h, accent, border: true)
+        jump(shots.incoming, "IN", edge, h)
+      }
     }
   }
 
@@ -238,6 +398,18 @@ struct PairedMonitor: View {
     }
   }
 
+  @ViewBuilder func neighbor(
+    _ pane: MonitorPane, _ frame: ReelFrame?, _ skimming: Bool, _ w: CGFloat, _ h: CGFloat
+  ) -> some View {
+    if d == .tandem {
+      tandemTile(pane, w, h)
+    } else {
+      jump(
+        frame, skimming ? shots.label : pane.title, w, h, skimming ? accent : .white,
+        border: skimming)
+    }
+  }
+
   @ViewBuilder func neighbors(_ w: CGFloat, _ h: CGFloat, _ narrow: Bool, expanded: Bool)
     -> some View
   {
@@ -253,13 +425,8 @@ struct PairedMonitor: View {
       VStack(spacing: gap) {
         program(w, major)
         HStack(spacing: gap) {
-          jump(
-            left, leftSkim ? shots.label : "OUT", (w - gap) / 2, minor, leftSkim ? accent : .white,
-            border: leftSkim)
-          jump(
-            right, rightSkim ? shots.label : "IN", (w - gap) / 2, minor,
-            rightSkim ? accent : .white,
-            border: rightSkim)
+          neighbor(.outgoing, left, leftSkim, (w - gap) / 2, minor)
+          neighbor(.incoming, right, rightSkim, (w - gap) / 2, minor)
         }
       }
     } else {
@@ -267,14 +434,9 @@ struct PairedMonitor: View {
       let mid = w - 2 * gap - 2 * side
       let sh = min(h, side * (expanded ? 0.76 : 0.82))
       HStack(spacing: gap) {
-        jump(
-          left, leftSkim ? shots.label : "OUT", side, sh, leftSkim ? accent : .white,
-          border: leftSkim)
+        neighbor(.outgoing, left, leftSkim, side, sh)
         program(mid, min(h, mid * 0.69))
-        jump(
-          right, rightSkim ? shots.label : "IN", side, sh, rightSkim ? accent : .white,
-          border: rightSkim
-        )
+        neighbor(.incoming, right, rightSkim, side, sh)
       }
     }
   }
@@ -289,12 +451,12 @@ struct PairedMonitor: View {
 
   func galleryButton(_ i: Int, width: CGFloat, height: CGFloat) -> some View {
     let clip = clips[i]
-    let start = clips.prefix(i).reduce(0) { $0 + $1.frames }
+    let start = clip.position
     let time = start + clip.frames / 2
-    let f = ReelFrame(time, in: clips)
+    let f = ReelFrame(time, in: clips, preferring: i)
     let active = f.index == second.index
     return Button {
-      pickReference(time)
+      pickReference(f)
     } label: {
       Miniature(art: f.art, frame: f.frame).frame(width: width, height: height)
         .overlay(alignment: .bottomLeading) {

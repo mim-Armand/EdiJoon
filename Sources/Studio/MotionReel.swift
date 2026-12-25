@@ -10,12 +10,18 @@ struct MotionFrame: View {
       Self.draw(&context, size: size, art: art, frame: frame)
     }
     .accessibilityLabel(
-      ["Red sails", "First light", "Deep blue", "Canyon road", "Pine pass", "Aurora"][
-        min(5, max(art, 0))])
+      art < 0
+        ? "Gap"
+        : ["Red sails", "First light", "Deep blue", "Canyon road", "Pine pass", "Aurora"][
+          min(5, max(art, 0))])
   }
 
   static func draw(_ ctx: inout GraphicsContext, size: CGSize, art: Int, frame: Int) {
     guard size.width > 0, size.height > 0 else { return }
+    if art < 0 {
+      ctx.fill(Path(CGRect(origin: .zero, size: size)), with: .color(.black))
+      return
+    }
     var paint = ctx
     paint.clip(to: Path(CGRect(origin: .zero, size: size)))
     let scale = max(size.width / 1024, size.height / 576)

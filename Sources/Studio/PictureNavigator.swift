@@ -58,28 +58,35 @@ struct PictureNavigation {
 
 /// Independent of hover, zoom and playback, so those frequent updates only
 /// redraw the range outline and the two position indicators.
-private struct PictureRibbon: View, Equatable {
+struct PictureRibbon: View, Equatable {
   let clips: [Clip]
+  let program: [ProgramSpan]
   let total: Int
   let width: CGFloat
   let height: CGFloat
 
   var body: some View {
     HStack(spacing: 0) {
-      ForEach(clips) { clip in
-        let length = width * CGFloat(clip.frames) / CGFloat(total)
-        let count = min(clip.frames, max(1, Int((length / max(54, height * 2.4)).rounded())))
-        let first = Int((clip.sourceStart * Studio.fps).rounded())
-        HStack(spacing: 0) {
-          ForEach(0..<count, id: \.self) { i in
-            let frame = first + clip.frames * (2 * i + 1) / (count * 2)
-            Miniature(art: clip.art, frame: frame).equatable()
-              .frame(width: length / CGFloat(count), height: height)
+      ForEach(program) { run in
+        let frames = run.end - run.start
+        let length = width * CGFloat(frames) / CGFloat(total)
+        if let index = run.index {
+          let clip = clips[index]
+          let count = min(frames, max(1, Int((length / max(54, height * 2.4)).rounded())))
+          let first = Int((clip.sourceStart * Studio.fps).rounded()) + run.start - clip.position
+          HStack(spacing: 0) {
+            ForEach(0..<count, id: \.self) { i in
+              let frame = first + frames * (2 * i + 1) / (count * 2)
+              Miniature(art: clip.art, frame: frame).equatable()
+                .frame(width: length / CGFloat(count), height: height)
+            }
           }
-        }
-        .frame(width: length, height: height)
-        .overlay(alignment: .leading) {
-          Rectangle().fill(.black.opacity(0.55)).frame(width: 1)
+          .frame(width: length, height: height)
+          .overlay(alignment: .leading) {
+            Rectangle().fill(.black.opacity(0.55)).frame(width: 1)
+          }
+        } else {
+          Color.black.frame(width: length, height: height)
         }
       }
     }
@@ -107,7 +114,9 @@ struct PictureNavigator: View {
       let radius = min(6, range / 3)
       let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
       ZStack(alignment: .leading) {
-        PictureRibbon(clips: studio.clips, total: total, width: width, height: h).equatable()
+        PictureRibbon(
+          clips: studio.clips, program: studio.program, total: total, width: width, height: h
+        ).equatable()
           .overlay(alignment: .leading) {
             Rectangle().fill(.black.opacity(0.54)).frame(width: x)
           }
@@ -172,7 +181,8 @@ struct PictureNavigator: View {
       }
   }
 
-  private func marker(frame: Int, total: Int, width: CGFloat, h: CGFloat, saved: Bool) -> some View {
+  private func marker(frame: Int, total: Int, width: CGFloat, h: CGFloat, saved: Bool) -> some View
+  {
     let location = (CGFloat(frame) + 0.5) * width / CGFloat(total)
     return Rectangle()
       .fill(saved ? d.head : d.focus)
@@ -204,7 +214,8 @@ struct PictureNavigator: View {
       .onChanged { value in
         if drag == nil {
           pause()
-          drag = PictureNavigation(start: value.startLocation.x, width: width, viewport: skim.viewport)
+          drag = PictureNavigation(
+            start: value.startLocation.x, width: width, viewport: skim.viewport)
         }
         if let drag { skim.viewport = drag.dragged(to: value.location.x) }
       }
