@@ -121,7 +121,7 @@ private struct AltPlayhead: View {
       )
       .accessibilityElement()
       .accessibilityLabel("Playhead")
-      .accessibilityValue(altTime(studio.time))
+      .accessibilityValue(altTime(studio.frameTime))
       .accessibilityAdjustableAction { direction in
         studio.seek(studio.time + (direction == .increment ? 1 : -1))
       }
@@ -227,7 +227,7 @@ struct ScriptEditor: View {
         }
       }.frame(height: compact ? 31 : 58)
       HStack {
-        Text(altTime(studio.time)).foregroundStyle(teal)
+        Text(altTime(studio.frameTime)).foregroundStyle(teal)
         Spacer()
         AltTransport(studio: studio, accent: teal, onAccent: .white)
         Spacer()
@@ -332,6 +332,7 @@ struct MixerEditor: View {
   @State private var selectedLane = 0
   @State private var previous = [1.0, 0.48, 0.72]
   @State private var previewGain: Double?
+  @State private var dragLane: Int?
   private let canvas = Color(hex: 0x111214)
   private let pane = Color(hex: 0x1c1e21)
   private let muted = Color(hex: 0xb0b4ba)
@@ -380,8 +381,8 @@ struct MixerEditor: View {
         .clipShape(.rect(cornerRadius: 10))
       VStack(alignment: .leading, spacing: compact ? 5 : 12) {
         HStack(alignment: .firstTextBaseline, spacing: 9) {
-          let frames = Int((studio.time * 30).rounded(.down)) % 30
-          Text(altTime(studio.time) + String(format: ":%02d", frames))
+          let frames = studio.playheadFrame % 30
+          Text(altTime(studio.frameTime) + String(format: ":%02d", frames))
             .font(.system(size: compact ? 25 : 36, weight: .medium, design: .monospaced))
           if !compact {
             Text("/ " + altTime(studio.duration))
@@ -473,7 +474,11 @@ struct MixerEditor: View {
       }.buttonStyle(AltPress()).accessibilityAddTraits(selectedLane == lane ? .isSelected : [])
       HStack(spacing: 0) {
         switchButton("M", active: gain(lane) == 0, tint: tint, hint: "Mute " + tracks[lane]) {
-          adjust(lane, value: gain(lane) == 0 ? previous[lane] : 0)
+          if lane == 0 {
+            studio.toggleMute()
+          } else {
+            adjust(lane, value: gain(lane) == 0 ? previous[lane] : 0)
+          }
         }
         switchButton("S", active: solo == lane, tint: tint, hint: "Solo " + tracks[lane]) {
           solo = solo == lane ? nil : lane
@@ -536,12 +541,28 @@ struct MixerEditor: View {
       HStack(spacing: compact ? 9 : 18) {
         Image(systemName: "speaker.wave.2").foregroundStyle(inks[selectedLane])
         Text(tracks[selectedLane]).font(.system(size: compact ? 13 : 15, weight: .medium))
-        Slider(value: Binding(get: { gain(selectedLane) }, set: { previewGain = $0 }), in: 0...2) {
+        Slider(
+          value: Binding(
+            get: { gain(selectedLane) },
+            set: { value in
+              if dragLane != nil {
+                previewGain = value
+              } else {
+                studio.playing = false
+                adjust(selectedLane, value: value)
+              }
+            }), in: 0...2
+        ) {
           editing in
-          if editing { studio.playing = false }
-          if !editing, let value = previewGain {
-            adjust(selectedLane, value: value)
+          if editing {
+            studio.playing = false
+            dragLane = selectedLane
+          } else {
+            if dragLane == selectedLane, let value = previewGain {
+              adjust(selectedLane, value: value)
+            }
             previewGain = nil
+            dragLane = nil
           }
         }.tint(inks[selectedLane]).accessibilityLabel("Gain for " + tracks[selectedLane])
         Text(decibels(selectedLane)).font(.system(size: 13, weight: .medium, design: .monospaced))
@@ -719,7 +740,7 @@ private enum Grade: String, CaseIterable, Identifiable {
     case .blue: Color(hex: 0x36b4dd)
     case .cool: Color(hex: 0xced6dd)
     case .warm: Color(hex: 0xfc6832)
-    case .mono: Color(hex: 0x999999)
+    case .mono: .clear
     }
   }
   var saturation: Double {
@@ -734,12 +755,20 @@ private enum Grade: String, CaseIterable, Identifiable {
   }
 
   func image(_ art: Int) -> some View {
-    Shot(art)
-      .saturation(saturation)
-      .contrast(self == .neutral ? 1 : self == .cool ? 1.46 : 1.16)
-      .overlay { Rectangle().fill(tint).opacity(self == .cool ? 0.24 : 0.63).blendMode(.softLight) }
-      .overlay { Rectangle().fill(tint).opacity(self == .mono ? 1 : 0.13).blendMode(.color) }
-      .compositingGroup().grayscale(self == .mono ? 1 : 0)
+    Canvas(opaque: true) { context, size in
+      let still = context.resolve(Shot.images[art])
+      let scale = max(
+        size.width / max(1, still.size.width), size.height / max(1, still.size.height))
+      let w = still.size.width * scale
+      let h = still.size.height * scale
+      context.addFilter(.saturation(saturation))
+      context.addFilter(.contrast(self == .neutral ? 1 : self == .cool ? 1.46 : 1.16))
+      context.draw(
+        still, in: CGRect(x: (size.width - w) / 2, y: (size.height - h) / 2, width: w, height: h))
+    }
+    .overlay { Rectangle().fill(tint).opacity(self == .cool ? 0.24 : 0.63).blendMode(.softLight) }
+    .overlay { Rectangle().fill(tint).opacity(self == .mono ? 0 : 0.13).blendMode(.color) }
+    .compositingGroup()
   }
 }
 
@@ -772,7 +801,8 @@ struct CompareEditor: View {
         VStack(spacing: compact ? 13 : 16) {
           monitor(width: width, height: height, compact: compact)
           HStack(spacing: 10) {
-            Text(altTime(studio.time)).font(.system(size: 13, weight: .medium, design: .monospaced))
+            Text(altTime(studio.frameTime)).font(
+              .system(size: 13, weight: .medium, design: .monospaced))
             SeekLine(studio: studio, color: accent)
             Text(altTime(studio.duration)).font(.system(size: 13, design: .monospaced))
               .foregroundStyle(muted)
@@ -823,8 +853,10 @@ struct CompareEditor: View {
     HStack(spacing: 14) {
       Text("Strength").font(.system(size: 14, weight: .medium)).foregroundStyle(muted)
       Slider(value: $amount, in: 0...1).tint(accent).accessibilityLabel("Look strength")
-      Text(amount.formatted(.percent.precision(.fractionLength(0)))).font(.system(size: 13, design: .monospaced))
-        .frame(width: 44, alignment: .trailing)
+      Text(amount.formatted(.percent.precision(.fractionLength(0)))).font(
+        .system(size: 13, design: .monospaced)
+      )
+      .frame(width: 44, alignment: .trailing)
     }
   }
 

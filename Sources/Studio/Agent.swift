@@ -2,18 +2,20 @@ import SwiftUI
 
 struct Proposal: Codable, Equatable {
   enum Action: String, Codable, CaseIterable { case trim, split, volume, move, remove }
+  let projectID: UUID
   let revision: UInt64
   let clipID: Int
   let action: Action
   /// Frames to cut from the tail, split offset in frames, linear gain, or direction.
   let value: Double
   func valid(for studio: Studio) -> Bool {
-    guard revision == studio.revision, let clip = studio.clips.first(where: { $0.id == clipID }),
+    guard projectID == studio.projectID, revision == studio.revision,
+      let clip = studio.clips.first(where: { $0.id == clipID }),
       value.isFinite
     else { return false }
     switch action {
     case .trim, .split:
-      return value >= 1 && value.rounded() == value && value < (clip.duration * 30).rounded()
+      return value >= 1 && value.rounded() == value && value < Double(clip.frames)
     case .volume: return (0...2).contains(value) && value != clip.gain
     case .move:
       let index = studio.clips.firstIndex(of: clip)!
@@ -38,9 +40,9 @@ struct Proposal: Codable, Equatable {
     studio.playing = false
     studio.select(i)
     switch action {
-    case .trim: studio.trim(value / 30)
+    case .trim: studio.trim(value / Studio.fps)
     case .split:
-      studio.seek(studio.start(i) + value / 30)
+      studio.seek(studio.start(i) + value / Studio.fps)
       studio.split()
     case .volume: studio.volume(value)
     case .move: studio.move(Int(value))
@@ -53,24 +55,26 @@ extension Studio {
   func plan(_ action: Proposal.Action) -> Proposal {
     let n: Double
     switch action {
-    case .trim: n = min(24, (clip.duration * 30).rounded() - 1)
-    case .split: n = floor(clip.duration * 15)
+    case .trim: n = Double(min(24, clip.frames - 1))
+    case .split: n = Double(clip.frames / 2)
     case .volume: n = clip.gain == 0.65 ? 1 : 0.65
     case .move: n = selected == 0 ? 1 : -1
     case .remove: n = 0
     }
-    return Proposal(revision: revision, clipID: clip.id, action: action, value: n)
+    return Proposal(
+      projectID: projectID, revision: revision, clipID: clip.id, action: action, value: n)
   }
   var snapshot: String {
     let items: [[String: Any]] = clips.map {
       [
-        "id": $0.id, "source": $0.art, "name": $0.title, "in": Int(($0.sourceStart * 30).rounded()),
-        "frames": Int(($0.duration * 30).rounded()), "gain": $0.gain,
+        "id": $0.id, "source": $0.art, "name": $0.title,
+        "in": Int(($0.sourceStart * Self.fps).rounded()), "frames": $0.frames, "gain": $0.gain,
       ]
     }
     let obj: [String: Any] = [
-      "revision": revision, "fps": 30, "clips": items, "selected": clip.id,
-      "playhead": Int((time * 30).rounded()), "actions": Proposal.Action.allCases.map(\.rawValue),
+      "projectID": projectID.uuidString, "revision": revision, "fps": Self.fps, "clips": items,
+      "selected": clip.id, "playhead": playheadFrame,
+      "actions": Proposal.Action.allCases.map(\.rawValue),
     ]
     return String(
       decoding: try! JSONSerialization.data(
@@ -84,7 +88,7 @@ struct AgentReview: View {
   @Environment(\.dismiss) private var dismiss
   var body: some View {
     let item = pending ?? studio.plan(.trim)
-    let target = studio.clips.first { $0.id == item.clipID } ?? studio.clip
+    let targetIndex = studio.clips.firstIndex { $0.id == item.clipID }
     ScrollView {
       VStack(alignment: .leading, spacing: 18) {
         HStack {
@@ -94,8 +98,19 @@ struct AgentReview: View {
           Text("Revision \(studio.revision)").foregroundStyle(.secondary)
           IconKey("xmark", "Close") { dismiss() }
         }
-        Shot(target.art).frame(height: 144).clipShape(.rect(cornerRadius: 16))
-        Text(target.title).font(.title.bold())
+        if let index = targetIndex {
+          let target = studio.clips[index]
+          Shot(target.art).frame(height: 144).clipShape(.rect(cornerRadius: 16))
+          VStack(alignment: .leading, spacing: 4) {
+            Text(target.title).font(.title.bold())
+            Text(
+              "Shot \(index + 1)  ·  \(stamp(studio.start(index))) – \(stamp(studio.start(index + 1)))"
+            )
+            .font(.callout.monospacedDigit()).foregroundStyle(.secondary)
+          }
+        } else {
+          Text("The proposed shot is no longer on the timeline.")
+        }
         Text(item.change).font(.headline)
         HStack {
           ForEach(Proposal.Action.allCases, id: \.self) { kind in
@@ -129,14 +144,21 @@ struct AgentReview: View {
               let value = try? JSONDecoder().decode(Proposal.self, from: Data(text.utf8)),
               value.valid(for: studio)
             else {
-              error = "Invalid edit or stale revision. Share the current timeline and try again."
+              error =
+                "Invalid edit, different project or stale revision. Share the current timeline and try again."
               return
             }
             pending = value
             error = nil
           }
         }
-        if let error { Text(error).foregroundStyle(.orange) }
+        if let error {
+          Text(error).foregroundStyle(.orange)
+          Button("Return to local suggestion") {
+            pending = nil
+            self.error = nil
+          }
+        }
         Text("Example response").font(.caption).foregroundStyle(.secondary)
         Text(String(decoding: try! JSONEncoder().encode(item), as: UTF8.self)).font(
           .system(size: 12, design: .monospaced)

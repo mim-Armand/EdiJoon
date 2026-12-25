@@ -2,7 +2,7 @@
 
 Twelve ways to edit the same short film on Mac, iPad and iPhone. Each experiment asks where the controls should appear, what an agent can suggest, and how to keep the person editing in control.
 
-![Cutline with a six-shot film, a waveform and an active selection](Design/shots/01.png)
+![All twelve editing workspaces](Design/Overview.png)
 
 ## Explore the designs
 
@@ -35,10 +35,10 @@ SwiftUI handles the display and input. A C++20 timeline works in integer frames 
 
 Select **Joon** and share a JSON snapshot. A collaborator can return one proposed operation. Paste it into Joon, inspect the change and choose **Apply** or **Discard**. The quick suggestions are deterministic examples. No project information leaves the device automatically.
 
-For example, on a fresh cut, this shortens the second shot by 24 frames.
+For example, on a fresh cut, this shortens the second shot by 24 frames. Copy the actual `projectID` and `revision` from the snapshot first.
 
 ```json
-{"revision":0,"clipID":2,"action":"trim","value":24}
+{"projectID":"4FC02A0F-1E8B-48E0-B17E-EF658ECF6652","revision":0,"clipID":2,"action":"trim","value":24}
 ```
 
 | Action | Value |
@@ -49,7 +49,7 @@ For example, on a fresh cut, this shortens the second shot by 24 frames.
 | volume | Linear gain from 0 through 2 |
 | remove | 0, keeping at least one shot in the project |
 
-The review checks the revision and stable clip ID. Undo advances the revision so an old proposal cannot silently reapply. The shared operations and validation are in [Agent.swift](Sources/Studio/Agent.swift) and [CutCore.h](Sources/CutCore/include/CutCore.h).
+The review checks the project ID, revision and stable clip ID. Undo advances the revision so an old proposal cannot silently reapply. The shared operations and validation are in [Agent.swift](Sources/Studio/Agent.swift) and [CutCore.h](Sources/CutCore/include/CutCore.h).
 
 ## Local builds
 

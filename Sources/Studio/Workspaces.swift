@@ -22,7 +22,7 @@ struct DuetEditor: View {
           Shot(studio.clip.art).frame(height: g.size.height * (phone ? 0.27 : 0.49)).clipShape(
             .rect(cornerRadius: 16))
           HStack {
-            Text(stamp(studio.time)).font(.system(size: 13, design: .monospaced))
+            Text(stamp(studio.frameTime)).font(.system(size: 13, design: .monospaced))
             Spacer()
             PlayBar(studio: studio, accent: violet)
             Spacer()
@@ -216,7 +216,8 @@ struct PosterEditor: View {
   var body: some View {
     GeometryReader { g in
       let phone = g.size.width < 690
-      let h = max(180, g.size.height - (phone ? 214 : 62))
+      let available = max(1, g.size.width - (phone ? 24 : 551))
+      let h = min(available * 16 / 9, max(180, g.size.height - (phone ? 214 : 62)))
       let w = h * 9 / 16
       let layout =
         phone ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 0))
@@ -266,6 +267,7 @@ struct PosterEditor: View {
           .shadow(color: .black.opacity(0.2), radius: 20, y: 10)
           .simultaneousGesture(
             DragGesture(minimumDistance: 6).onChanged {
+              guard $0.startLocation.y < h - 64 else { return }
               position = min(0.8, max(0.16, $0.location.y / h))
             }
           )

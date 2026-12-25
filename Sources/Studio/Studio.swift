@@ -8,16 +8,19 @@ struct Clip: Identifiable, Hashable {
   let duration: Double
   let gain: Double
   var sourceStart: Double = 0
+  var frames: Int { Int((duration * Studio.fps).rounded()) }
 }
 
 /// One timeline per workspace. UI and agent callbacks run on the main queue.
 final class Studio: ObservableObject {
   static let fps = 30.0
+  let projectID = UUID()
   private static let titles = [
     "The crossing", "Headland", "Drift", "Northbound", "Cascades", "Last light",
   ]
 
   private let timeline: OpaquePointer
+  private var lastAudibleGain: [Int: Double] = [:]
   private var dismissal: Task<Void, Never>?
   @Published private(set) var clips: [Clip]
   @Published var selected: Int = 1
@@ -61,25 +64,37 @@ final class Studio: ObservableObject {
   var canUndo: Bool { EJCutCanUndo(timeline) }
   var canRedo: Bool { EJCutCanRedo(timeline) }
 
+  // Keep continuous transport time for smooth playback. An edit addresses the
+  // frame containing that instant, even when playback stops at the end.
+  var playheadFrame: Int {
+    let frame = Int((time * Self.fps + 1e-9).rounded(.down))
+    return min(max(0, frame), Int(EJCutFrames(timeline)) - 1)
+  }
+  var frameTime: Double { Double(playheadFrame) / Self.fps }
+
+  private func startFrame(_ index: Int) -> Int {
+    clips.prefix(max(0, index)).reduce(0) { $0 + $1.frames }
+  }
+
   func start(_ index: Int) -> Double {
-    let seconds = clips.prefix(max(0, index)).reduce(0) { $0 + $1.duration }
-    return (seconds * Self.fps).rounded() / Self.fps
+    Double(startFrame(index)) / Self.fps
   }
 
   func select(_ index: Int) {
     guard clips.indices.contains(index) else { return }
     selected = index
-    time = start(index) + clips[index].duration / 2
+    time = Double(startFrame(index) + clips[index].frames / 2) / Self.fps
   }
 
   func seek(_ t: Double) {
     guard t.isFinite else { return }
     time = min(max(0, t), duration)
     // Sum integer frames so adjacent fractional clips share one boundary.
-    var edge = 0.0
+    let frame = playheadFrame
+    var edge = 0
     for (i, item) in clips.enumerated() {
-      edge += (item.duration * Self.fps).rounded()
-      if time < edge / Self.fps || i == clips.count - 1 {
+      edge += item.frames
+      if frame < edge {
         if selected != i { selected = i }
         break
       }
@@ -92,15 +107,17 @@ final class Studio: ObservableObject {
   }
 
   func split() {
-    let offset = time - start(selected)
-    guard offset.isFinite, offset > 0, offset < clip.duration,
-      EJCutSplit(timeline, revision, UInt64(clip.id), Int64((offset * Self.fps).rounded()))
+    let offset = playheadFrame - startFrame(selected)
+    let original = clip
+    guard time < duration, offset > 0, offset < original.frames,
+      EJCutSplit(timeline, revision, UInt64(original.id), Int64(offset))
     else {
       announce("Move the playhead inside a clip")
       return
     }
     let next = selected + 1
     clips = Self.read(timeline)
+    if original.gain == 0 { lastAudibleGain[clips[next].id] = lastAudibleGain[original.id] }
     seek(start(next))
   }
 
@@ -122,21 +139,26 @@ final class Studio: ObservableObject {
       return
     }
     let frames = Int64((clip.duration * Self.fps).rounded()) - Int64((seconds * Self.fps).rounded())
-    let startFrame = Int64((clip.sourceStart * Self.fps).rounded())
+    let sourceFrame = Int64((clip.sourceStart * Self.fps).rounded())
     let index = selected
-    guard EJCutTrim(timeline, revision, UInt64(clip.id), startFrame, frames) else {
+    guard EJCutTrim(timeline, revision, UInt64(clip.id), sourceFrame, frames) else {
       announce("Trim at least one frame and keep one frame")
       return
     }
     clips = Self.read(timeline)
-    if time >= start(index + 1) { select(index) }
+    if time >= duration || playheadFrame >= startFrame(index + 1) { select(index) }
   }
 
   func volume(_ gain: Double) {
     guard gain.isFinite else { return }
     if EJCutGain(timeline, revision, UInt64(clip.id), min(2, max(0, gain))) {
+      if gain <= 0 && clip.gain > 0 { lastAudibleGain[clip.id] = clip.gain }
       clips = Self.read(timeline)
     }
+  }
+
+  func toggleMute() {
+    volume(clip.gain == 0 ? (lastAudibleGain[clip.id] ?? 1) : 0)
   }
 
   func move(_ direction: Int) {

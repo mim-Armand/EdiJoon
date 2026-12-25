@@ -5,6 +5,8 @@ struct CutlineEditor: View {
   @State private var audio = false
   @State private var title = true
   @State private var full = false
+  @State private var previewGain: Double?
+  @State private var gainTarget: Int?
   var body: some View {
     GeometryReader { g in
       let phone = g.size.width < 690
@@ -33,7 +35,7 @@ struct CutlineEditor: View {
             .onTapGesture { studio.playing.toggle() }
         }.frame(maxWidth: .infinity)
         HStack(spacing: 4) {
-          Text(stamp(studio.time)).monospacedDigit().foregroundStyle(Color.lime)
+          Text(stamp(studio.frameTime)).monospacedDigit().foregroundStyle(Color.lime)
           if !phone { Text(" /  \(stamp(studio.duration))").foregroundStyle(.secondary) }
           Spacer()
           IconKey(title ? "textformat" : "textformat.alt", "Toggle title") {
@@ -64,10 +66,28 @@ struct CutlineEditor: View {
               Spacer()
               if audio {
                 Slider(
-                  value: Binding(get: { studio.clip.gain }, set: { studio.volume($0) }), in: 0...2,
+                  value: Binding(
+                    get: { previewGain ?? studio.clip.gain },
+                    set: { newGain in
+                      if gainTarget != nil {
+                        previewGain = newGain
+                      } else {
+                        studio.playing = false
+                        studio.volume(newGain)
+                      }
+                    }), in: 0...2,
                   step: 0.05
-                ).tint(.lime).frame(maxWidth: 160)
-                Text(studio.clip.gain.formatted(.percent)).monospacedDigit()
+                ) { editing in
+                  if editing {
+                    studio.playing = false
+                    gainTarget = studio.clip.id
+                  } else {
+                    if gainTarget == studio.clip.id, let gain = previewGain { studio.volume(gain) }
+                    previewGain = nil
+                    gainTarget = nil
+                  }
+                }.tint(.lime).frame(maxWidth: 160).accessibilityLabel("Shot gain")
+                Text((previewGain ?? studio.clip.gain).formatted(.percent)).monospacedDigit()
               } else {
                 Pill(
                   phone ? "Tighten" : "Tighten this shot", "sparkles", bg: Color.ice.opacity(0.15),
@@ -107,7 +127,8 @@ struct CutlineEditor: View {
           let path = Path(CGRect(x: x, y: large ? 15 : 19, width: 1, height: large ? 8 : 4))
           ctx.fill(path, with: .color(.white.opacity(large ? 0.55 : 0.25)))
           if large {
-            let label = Text(String(format: "%02d:%02d", 0, Int(studio.duration * Double(i) / 60)))
+            let seconds = Int(studio.duration * Double(i) / 60)
+            let label = Text(String(format: "%02d:%02d", seconds / 60, seconds % 60))
               .font(.system(size: 10, design: .monospaced)).foregroundColor(.white.opacity(0.65))
             ctx.draw(
               label, at: .init(x: x, y: 6),
@@ -138,7 +159,7 @@ struct OrbitEditor: View {
             Text(studio.clip.title).font(
               .system(size: narrow ? 22 : 31, weight: .medium, design: .serif))
             Spacer()
-            Text(stamp(studio.time)).font(.system(size: 14, design: .monospaced))
+            Text(stamp(studio.frameTime)).font(.system(size: 14, design: .monospaced))
           }
           Spacer()
           HStack {
@@ -173,7 +194,7 @@ struct OrbitEditor: View {
           Button {
             switch i {
             case 0: studio.split()
-            case 1: studio.volume(studio.clip.gain == 0 ? 1 : 0)
+            case 1: studio.toggleMute()
             case 2: studio.move(1)
             case 3: studio.remove()
             case 4: studio.move(-1)
@@ -208,7 +229,9 @@ struct PulseEditor: View {
         HStack {
           VStack(alignment: .leading, spacing: 5) {
             Text("Cue points").font(.system(size: phone ? 24 : 33, weight: .semibold))
-            Text("\(markers.count) marked  •  \(studio.clips.count) shots").foregroundStyle(
+            Text(
+              "\(markers.filter { $0 <= Int(studio.duration / interval) }.count) marked  •  \(studio.clips.count) shots"
+            ).foregroundStyle(
               .secondary)
           }
           Spacer()
@@ -238,7 +261,7 @@ struct PulseEditor: View {
             }.buttonStyle(.plain)
           }
         }
-        Text(stamp(studio.time)).font(
+        Text(stamp(studio.frameTime)).font(
           .system(size: phone ? 30 : 38, weight: .medium, design: .monospaced)
         ).foregroundStyle(peach)
         GeometryReader { r in
@@ -273,7 +296,13 @@ struct PulseEditor: View {
           PlayBar(studio: studio, accent: peach)
           Spacer()
           if phone { IconKey("bookmark", "Mark cue", action: mark) }
-          Pill(phone ? "Split" : "Split on cue", "scissors", bg: peach, action: studio.split)
+          Pill(phone ? "Split" : "Split on cue", "scissors", bg: peach) {
+            if studio.frameTime == studio.start(studio.selected) || studio.time == studio.duration {
+              studio.announce("There’s already a cut here")
+            } else {
+              studio.split()
+            }
+          }
         }
       }.padding(.horizontal, phone ? 18 : 52).padding(.vertical, phone ? 12 : 26)
         .frame(width: g.size.width, height: g.size.height)

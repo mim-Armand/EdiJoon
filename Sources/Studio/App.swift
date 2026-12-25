@@ -29,7 +29,13 @@ struct Editor: View {
       let phone = g.size.width < 690
       VStack(spacing: 0) {
         header(phone: phone)
-        workspace.id(design).frame(maxWidth: .infinity, maxHeight: .infinity)
+        Group {
+          if g.size.height < 590 && design != .poster {
+            ScrollView { workspace.frame(height: 616) }
+          } else {
+            workspace
+          }
+        }.id(design).frame(maxWidth: .infinity, maxHeight: .infinity)
           .transition(reduced ? .identity : .opacity.combined(with: .scale(scale: 0.986)))
       }.background((design.light ? Color(hex: 0xf6f6f4) : Color.night).ignoresSafeArea())
         .overlay(alignment: .bottom) {
@@ -56,7 +62,7 @@ struct Editor: View {
           if studio.time >= studio.duration { studio.playing = false }
         }
       }
-      .onAppear { studio.select(design.first) }
+      .onAppear { selectSample(design) }
       .transaction {
         if reduced || capture {
           $0.disablesAnimations = true
@@ -64,14 +70,17 @@ struct Editor: View {
         }
       }
   }
+  func selectSample(_ c: Concept) {
+    if studio.revision == 0, let i = studio.clips.firstIndex(where: { $0.art == c.first }) {
+      studio.select(i)
+    }
+  }
   func choose(_ c: Concept) {
     guard c != design else { return }
     studio.playing = false
     withAnimation(.smooth(duration: 0.28)) {
       design = c
-      if studio.revision == 0, let i = studio.clips.firstIndex(where: { $0.art == c.first }) {
-        studio.select(i)
-      }
+      selectSample(c)
     }
   }
   func header(phone: Bool) -> some View {
@@ -155,13 +164,21 @@ struct Editor: View {
 }
 
 struct StudioScene: App {
+  private var initialDesign: Concept {
+    let args = CommandLine.arguments
+    guard let i = args.firstIndex(of: "--design"), i + 1 < args.count,
+      let n = Int(args[i + 1]), let c = Concept(rawValue: n)
+    else { return .cutline }
+    return c
+  }
   var body: some Scene {
     #if os(macOS)
       Window("EdiJoon", id: "editor") {
-        Editor(desktop: true).ignoresSafeArea().frame(minWidth: 1060, minHeight: 690)
+        Editor(design: initialDesign, desktop: true).ignoresSafeArea().frame(
+          minWidth: 1060, minHeight: 690)
       }.windowStyle(.hiddenTitleBar).defaultSize(width: 1280, height: 800)
     #else
-      WindowGroup { Editor() }
+      WindowGroup { Editor(design: initialDesign) }
     #endif
   }
 }

@@ -192,7 +192,7 @@ struct SeekLine: View {
           }
         )
         .accessibilityElement().accessibilityLabel("Playhead").accessibilityValue(
-          stamp(studio.time)
+          stamp(studio.frameTime)
         )
         .accessibilityAdjustableAction {
           studio.seek(studio.time + ($0 == .increment ? 1 : -1) / 30)
