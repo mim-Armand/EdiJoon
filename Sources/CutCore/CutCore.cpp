@@ -29,7 +29,10 @@ struct PlacedSegment : EJSegment {
     }
 };
 enum class RangeResult { reject, keep, erase };
-using Sequence = std::vector<PlacedSegment>;
+struct Sequence : std::vector<PlacedSegment> {
+    using std::vector<PlacedSegment>::vector;
+    EJFormat format{};
+};
 constexpr size_t historyLimit = 128;
 constexpr size_t segmentLimit = 4096;
 
@@ -326,13 +329,88 @@ bool EJCutInsert(EJCut *cut, uint64_t rev, const EJSegment *segment,
     return done;
 }
 
+EJFormat EJCutFormat(const EJCut *cut) { return cut->clips().format; }
+
+static bool validFormat(EJFormat f) {
+    if (f.width == 0) return !f.height && !f.numerator && !f.denominator;
+    return f.width > 0 && f.height > 0 && f.numerator > 0 && f.denominator > 0;
+}
+
+static bool validPositions(const Sequence &clips, int64_t limit) {
+    std::array<std::vector<std::pair<int64_t,int64_t>>,2> rows;
+    for (const auto &c : clips) {
+        if (c.layer < 0 || c.layer > 1 || !validRange(c.position, c.frames, limit)) return false;
+        rows[c.layer].emplace_back(c.position, c.position + c.frames);
+    }
+    for (auto &row : rows) {
+        std::sort(row.begin(), row.end());
+        for (size_t i = 1; i < row.size(); ++i) if (row[i].first < row[i-1].second) return false;
+    }
+    return true;
+}
+
+bool EJCutRestore(EJCut *cut, uint64_t rev, const EJPlacement *clips, ptrdiff_t count,
+                  EJFormat format, int64_t frameLimit) {
+    if (!cut->accepts(rev) || !cut->layered || count < 1 || size_t(count) > segmentLimit ||
+        !validFormat(format)) return false;
+    try {
+        Sequence loaded;
+        loaded.reserve(count);
+        loaded.format = format;
+        std::unordered_set<uint64_t> seen;
+        uint64_t serial = 0;
+        for (ptrdiff_t i = 0; i < count; ++i) {
+            const auto &record = clips[i];
+            const auto &s = record.segment;
+            if (!s.id || !seen.insert(s.id).second || s.source < 0 || !validGain(s.gain) ||
+                !validRange(s.start, s.frames, s.sourceFrames) || !validEffect(record.effect) ||
+                !validGain(record.unmuteGain) || record.unmuteGain == 0) return false;
+            auto &item = loaded.emplace_back(s);
+            item.position = record.position;
+            item.layer = record.layer;
+            item.effect = record.effect;
+            item.unmuteGain = record.unmuteGain;
+            serial = std::max(serial, s.id);
+        }
+        if (!validPositions(loaded, frameLimit)) return false;
+        cut->history.resize(1);
+        cut->history.front() = std::move(loaded);
+        cut->lastID = serial;
+        cut->cursor = 0;
+        ++cut->revision;
+        return true;
+    } catch (...) { return false; }
+}
+
 bool EJCutImport(EJCut *cut, uint64_t rev, const EJImport *items,
-                 ptrdiff_t count, bool replace, int64_t frameLimit) {
+                 ptrdiff_t count, bool replace, int64_t frameLimit, EJFormat format,
+                 const int64_t *rescaledLengths, ptrdiff_t rescaledCount) {
+    if (!validFormat(format)) return false;
     if (!cut->layered || count < 1 || size_t(count) > segmentLimit ||
         uint64_t(count) > UINT64_MAX - cut->lastID || frameLimit < 1) return false;
     uint64_t serial = cut->lastID;
     const bool done = cut->transact(rev, [&](Sequence &next) {
         if (replace) next.clear();
+        // If the project began as audio-only, map both endpoints of every
+        // existing interval onto the first video's clock in the same undo step.
+        if (!next.empty() && !next.format.width && format.width) {
+            if (!rescaledLengths || size_t(rescaledCount) != next.size()) return false;
+            const double scale = double(format.numerator) / format.denominator / 30.0;
+            for (size_t i = 0; i < next.size(); ++i) {
+                auto &c = next[i];
+                const auto start = std::llround(c.position * scale);
+                const auto end = std::llround((c.position + c.frames) * scale);
+                // The audio file's old last frame may include padding. Clamp
+                // to actual media length on the new grid without slipping a trim.
+                if (rescaledLengths[i] < 1) return false;
+                c.sourceFrames = rescaledLengths[i];
+                c.start = std::min<int64_t>(std::llround(c.start * scale), c.sourceFrames - 1);
+                c.frames = std::min(c.sourceFrames - c.start, std::max<int64_t>(1, end - start));
+                c.position = start;
+            }
+            if (!validPositions(next, frameLimit)) return false;
+        }
+        next.format = format;
         if (next.size() + size_t(count) > segmentLimit) return false;
         next.reserve(next.size() + size_t(count));
         int64_t end[2] = {};

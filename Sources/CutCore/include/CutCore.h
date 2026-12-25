@@ -72,10 +72,27 @@ typedef struct {
     int64_t frames;
     int32_t layer;
 } EJImport;
+typedef struct {
+    int32_t numerator, denominator, width, height;
+} EJFormat;
+
+typedef struct {
+    EJSegment segment;
+    int64_t position;
+    int32_t layer;
+    int32_t effect;
+    double unmuteGain;
+} EJPlacement;
+
+EJFormat EJCutFormat(const EJCut * _Nonnull cut);
+// Validate before publishing a project. A successful open starts fresh history.
+bool EJCutRestore(EJCut * _Nonnull cut, uint64_t rev, const EJPlacement * _Nonnull clips,
+                  ptrdiff_t count, EJFormat format, int64_t frameLimit);
 // Append a batch to independent layer ends, optionally replacing the sample
 // reel. Importing any number of files is one undoable operation.
 bool EJCutImport(EJCut * _Nonnull cut, uint64_t rev, const EJImport * _Nonnull items,
-                 ptrdiff_t count, bool replace, int64_t frameLimit);
+                 ptrdiff_t count, bool replace, int64_t frameLimit, EJFormat format,
+                 const int64_t * _Nullable rescaledLengths, ptrdiff_t rescaledCount);
 
 bool EJCutCanUndo(const EJCut * _Nonnull cut);
 bool EJCutCanRedo(const EJCut * _Nonnull cut);

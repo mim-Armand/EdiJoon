@@ -16,6 +16,7 @@ enum TimelineDesign: CaseIterable {
 
 struct ReelFrame: Equatable {
   let media: MediaSource?
+  let rate: FrameRate
   let art: Int
   let frame: Int
   let name: String
@@ -43,6 +44,7 @@ struct ReelFrame: Equatable {
     _ projectFrame: Int, in clips: [Clip], preferring preferred: Int? = nil,
     lookup: TimelineIndex? = nil
   ) {
+    rate = clips.first?.rate ?? .standard
     let end = lookup?.end ?? clips.reduce(0) { max($0, $1.end) }
     let point = max(0, min(projectFrame, end - 1))
     time = point
@@ -65,15 +67,16 @@ struct ReelFrame: Equatable {
     name = c.title
     look = c.look
     index = i
-    frame = Int((c.sourceStart * Studio.fps).rounded()) + point - c.position
+    frame = c.sourceOffset + point - c.position
   }
-  var label: String { stamp(Double(time) / Studio.fps) }
+  var label: String { stamp(Double(time) / rate.fps, rate: rate) }
 }
 
 struct TimelineMap: Equatable {
   var viewport: TimeViewport
   var lens: TimeLens
   let frames: Int
+  var rate: FrameRate = .standard
   var width: CGFloat { lens.width }
   func x(_ frame: Double) -> CGFloat {
     lens.warp((frame / Double(frames) - viewport.offset) * width * viewport.zoom)
@@ -93,7 +96,7 @@ struct ShotSpan: Identifiable, Equatable {
   var width: CGFloat { max(0, right - left) }
   var id: Int { clip.id }
   var renderID: String { "\(id)/\(start)" }
-  var source: Int { Int((clip.sourceStart * Studio.fps).rounded()) }
+  var source: Int { clip.sourceOffset }
   func gripX(_ viewWidth: CGFloat) -> CGFloat {
     let lo = max(0, left)
     let hi = min(right, viewWidth)
@@ -112,10 +115,10 @@ extension TimelineMap {
       guard right > 0 && left < width else { return nil }
       let c = clips[i]
       let part = Clip(
-        id: c.id, art: c.art, title: c.title, duration: Double(run.end - run.start) / Studio.fps,
-        gain: c.gain, sourceStart: c.sourceStart + Double(run.start - c.position) / Studio.fps,
+        id: c.id, art: c.art, title: c.title, duration: Double(run.end - run.start) / c.rate.fps,
+        gain: c.gain, sourceStart: c.sourceStart + Double(run.start - c.position) / c.rate.fps,
         position: run.start, layer: c.layer, look: c.look, sourceFrames: c.sourceFrames,
-        media: c.media)
+        media: c.media, rate: c.rate)
       return ShotSpan(clip: part, index: i, start: run.start, left: left, right: right)
     }
   }
@@ -351,6 +354,7 @@ struct LayerDrop: Equatable {
   @Published private(set) var skimLayer: Int?
   @Published private(set) var skimKind: TrackKind?
   @Published private(set) var focus: CGFloat?
+  @Published var lensScale = 1.0
   @Published private(set) var strength = 0.0
   @Published var drag: ClipDrag?
   @Published var moveTool = false
@@ -370,8 +374,8 @@ struct LayerDrop: Equatable {
     TimelineMap(
       viewport: viewport,
       lens: TimeLens(
-        width: max(1, width), focus: focus, strength: strength, profile: d.timeProfile),
-      frames: max(1, Int((studio.duration * Studio.fps).rounded())))
+        width: max(1, width), focus: focus, strength: strength * lensScale, profile: d.timeProfile),
+      frames: max(1, studio.lookup.end), rate: studio.rate)
   }
   func setUp(
     _ studio: Studio, design d: TimelineDesign, width: CGFloat, reviewing: Bool,
@@ -404,7 +408,7 @@ struct LayerDrop: Equatable {
   }
   func follow(_ studio: Studio) {
     guard pointer == nil, drag == nil, !selection.active else { return }
-    let centerFrame = (Double(studio.playheadFrame) + 0.5) / (studio.duration * Studio.fps)
+    let centerFrame = (Double(studio.playheadFrame) + 0.5) / (studio.duration * studio.rate.fps)
     if centerFrame < viewport.offset || centerFrame >= viewport.offset + 1 / viewport.zoom {
       center(centerFrame)
     }
@@ -439,14 +443,14 @@ struct LayerDrop: Equatable {
   func togglePlayback(_ studio: Studio) {
     stop()
     if !studio.playing, let range = selection.value, range.valid(in: studio) {
-      studio.seek(Double(range.frames.lowerBound) / Studio.fps, preferring: range.index)
+      studio.seek(Double(range.frames.lowerBound) / studio.rate.fps, preferring: range.index)
     }
     studio.playing.toggle()
   }
 
   func advancePlayback(_ studio: Studio, to next: Double) {
     if let range = selection.value, range.valid(in: studio) {
-      let endTime = Double(range.frames.upperBound - 1) / Studio.fps
+      let endTime = Double(range.frames.upperBound - 1) / studio.rate.fps
       studio.seek(min(endTime, next), preferring: range.index)
       if next >= endTime { studio.playing = false }
     } else {
@@ -461,7 +465,7 @@ struct LayerDrop: Equatable {
   func setStrength(_ target: Double) {
     animation?.cancel()
     let start = strength
-    if reduced || abs(start - target) < 0.001 {
+    if reduced || lensScale == 0 || abs(start - target) < 0.001 {
       strength = target
       if target == 0 { focus = nil }
       return
@@ -602,7 +606,7 @@ struct LayerDrop: Equatable {
       let frame = staged.frame
       studio.playing = false
       clearRange()
-      studio.seek(Double(frame) / Studio.fps, preferring: staged.index)
+      studio.seek(Double(frame) / studio.rate.fps, preferring: staged.index)
     case .pan(let dx):
       if studio.playing { studio.playing = false }
       stop()

@@ -13,10 +13,12 @@ struct Clip: Identifiable, Hashable {
   var look: VideoLook = .original
   var sourceFrames: Int64 = 150
   var media: MediaSource?
+  var rate: FrameRate = .standard
+  var sourceOffset: Int { Int((sourceStart * rate.fps).rounded()) }
   var hasVideo: Bool { media?.hasVideo ?? true }
   var hasAudio: Bool { media?.hasAudio ?? true }
   var track: String { (hasVideo ? "V" : "A") + String(layer + 1) }
-  var frames: Int { Int((duration * Studio.fps).rounded()) }
+  var frames: Int { Int((duration * rate.fps).rounded()) }
   var end: Int { position + frames }
   func contains(_ frame: Int) -> Bool { position <= frame && frame < end }
 }
@@ -112,11 +114,13 @@ struct TimelineIndex {
 
 /// One timeline per workspace. UI and agent callbacks run on the main queue.
 final class Studio: ObservableObject {
-  static let fps = 30.0
+  static let fps = FrameRate.standard.fps  // The illustrated sample's clock.
+  private(set) var format: VideoFormat?
+  var rate: FrameRate { format?.rate ?? .standard }
   static let reel = ["Red sails", "First light", "Deep blue", "Canyon road", "Pine pass", "Aurora"]
   let motion: Bool
   let independent: Bool
-  let projectID = UUID()
+  private(set) var projectID = UUID()
   private static let titles = [
     "The crossing", "Headland", "Drift", "Northbound", "Cascades", "Last light",
   ]
@@ -133,6 +137,9 @@ final class Studio: ObservableObject {
   private(set) var program: [ProgramSpan]
   @Published private(set) var clips: [Clip] {
     didSet {
+      let previousRate = rate
+      format = VideoFormat.read(timeline)
+      if previousRate != rate { clipboard = nil }
       program = clips.programSpans
       lookup = TimelineIndex(clips)
       if (oldValue.first?.media != nil) != imported { clipboard = nil }
@@ -174,17 +181,18 @@ final class Studio: ObservableObject {
   private static func read(_ cut: OpaquePointer, motion: Bool, sources: [Int: MediaSource] = [:])
     -> [Clip]
   {
-    (0..<EJCutCount(cut)).map { i in
+    let rate = VideoFormat.read(cut)?.rate ?? .standard
+    return (0..<EJCutCount(cut)).map { i in
       var item = EJSegment()
       let ok = EJCutRead(cut, i, &item)
       precondition(ok)
       let art = Int(item.source)
       return Clip(
         id: Int(item.id), art: art, title: sources[art]?.name ?? (motion ? reel : titles)[art],
-        duration: Double(item.frames) / fps, gain: item.gain,
-        sourceStart: Double(item.start) / fps, position: Int(EJCutPosition(cut, i)),
+        duration: Double(item.frames) / rate.fps, gain: item.gain,
+        sourceStart: Double(item.start) / rate.fps, position: Int(EJCutPosition(cut, i)),
         layer: Int(EJCutLayer(cut, i)), look: VideoLook(rawValue: EJCutEffect(cut, i)) ?? .original,
-        sourceFrames: item.sourceFrames, media: sources[art])
+        sourceFrames: item.sourceFrames, media: sources[art], rate: rate)
     }
   }
 
@@ -195,15 +203,28 @@ final class Studio: ObservableObject {
     guard items.count <= 4096, nextSourceID <= Int(Int32.max) - items.count else {
       throw ImportError.limit
     }
+    let output = format ?? items.lazy.compactMap { $0.format }.first
+    let clock = output?.rate ?? .standard
+    let rescaled =
+      imported && format == nil && output != nil
+      ? clips.compactMap { $0.media?.frameCount(at: clock) } : []
     let base = nextSourceID
     let entries = items.enumerated().map { i, source in
-      EJImport(source: Int32(base + i), frames: source.frames, layer: source.hasVideo ? 0 : 1)
+      EJImport(
+        source: Int32(base + i), frames: source.frameCount(at: clock),
+        layer: source.hasVideo ? 0 : 1)
     }
     let replace = !imported
     let first = replace ? 0 : clips.count
     guard
       entries.withUnsafeBufferPointer({
-        EJCutImport(timeline, revision, $0.baseAddress!, $0.count, replace, 86400 * Int64(Self.fps))
+        entries in
+        rescaled.withUnsafeBufferPointer { lengths in
+          EJCutImport(
+            timeline, revision, entries.baseAddress!, entries.count, replace,
+            Int64(clock.frameLimit),
+            output?.core ?? EJFormat(), lengths.baseAddress, lengths.count)
+        }
       })
     else { throw ImportError.limit }
     nextSourceID += items.count
@@ -234,17 +255,17 @@ final class Studio: ObservableObject {
   // Edits rebuild the visible spans. Their final boundary is the project end,
   // so pointer motion and playback don't need to scan the cut for its length.
   private var totalFrames: Int { program.last?.end ?? 0 }
-  var duration: Double { Double(totalFrames) / Self.fps }
+  var duration: Double { Double(totalFrames) / rate.fps }
   var canUndo: Bool { EJCutCanUndo(timeline) }
   var canRedo: Bool { EJCutCanRedo(timeline) }
 
   // Keep continuous transport time for smooth playback. An edit addresses the
   // frame containing that instant, even when playback stops at the end.
   var playheadFrame: Int {
-    let frame = Int((time * Self.fps + 1e-9).rounded(.down))
+    let frame = Int((time * rate.fps + 1e-7).rounded(.down))
     return min(max(0, frame), totalFrames - 1)
   }
-  var frameTime: Double { Double(playheadFrame) / Self.fps }
+  var frameTime: Double { Double(playheadFrame) / rate.fps }
 
   private func startFrame(_ index: Int) -> Int {
     if index < 0 { return 0 }
@@ -252,7 +273,7 @@ final class Studio: ObservableObject {
   }
 
   func start(_ index: Int) -> Double {
-    Double(startFrame(index)) / Self.fps
+    Double(startFrame(index)) / rate.fps
   }
 
   func targetClip(_ index: Int) {
@@ -264,7 +285,7 @@ final class Studio: ObservableObject {
   func select(_ index: Int) {
     guard clips.indices.contains(index) else { return }
     targetClip(index)
-    time = Double(startFrame(index) + clips[index].frames / 2) / Self.fps
+    time = Double(startFrame(index) + clips[index].frames / 2) / rate.fps
   }
 
   func seek(_ t: Double, preferring index: Int? = nil) {
@@ -286,7 +307,7 @@ final class Studio: ObservableObject {
     guard direction == -1 || direction == 1 else { return }
     let target = max(0, min(totalFrames - 1, playheadFrame + direction))
     let keep = hasSelection && explicitTarget == clip.id && clip.contains(playheadFrame)
-    seek(Double(target) / Self.fps, preferring: keep ? selected : nil)
+    seek(Double(target) / rate.fps, preferring: keep ? selected : nil)
   }
 
   private func refresh() {
@@ -328,8 +349,8 @@ final class Studio: ObservableObject {
       announce("Trim less than the length of the clip")
       return
     }
-    let frames = Int64((clip.duration * Self.fps).rounded()) - Int64((seconds * Self.fps).rounded())
-    let sourceFrame = Int64((clip.sourceStart * Self.fps).rounded())
+    let frames = Int64((clip.duration * rate.fps).rounded()) - Int64((seconds * rate.fps).rounded())
+    let sourceFrame = Int64((clip.sourceStart * rate.fps).rounded())
     let index = selected
     guard EJCutTrim(timeline, revision, UInt64(clip.id), sourceFrame, frames) else {
       announce("Trim at least one frame and keep one frame")
@@ -383,7 +404,7 @@ final class Studio: ObservableObject {
   func canPlace(id: Int, layer: Int, at position: Int) -> Bool {
     guard independent, (0...1).contains(layer), position >= 0,
       let item = clips.first(where: { $0.id == id }),
-      position <= 24 * 60 * 60 * Int(Self.fps) - item.frames,
+      position <= rate.frameLimit - item.frames,
       item.position != position || item.layer != layer
     else { return false }
     return !clips.contains {
@@ -459,7 +480,7 @@ struct RangeFragment: Equatable {
     art = clip.art
     sourceFrames = clip.sourceFrames
     source =
-      Int((clip.sourceStart * Studio.fps).rounded()) + range.frames.lowerBound - clip.position
+      clip.sourceOffset + range.frames.lowerBound - clip.position
     frames = range.frames.count
     layer = clip.layer
     look = clip.look
@@ -483,7 +504,7 @@ extension Studio {
     -> Bool
   {
     guard independent, (0...1).contains(layer), start >= 0,
-      start <= 24 * 60 * 60 * Int(Self.fps) - fragment.frames
+      start <= rate.frameLimit - fragment.frames
     else { return false }
     let end = start + fragment.frames
     return !clips.contains { clip in
@@ -530,7 +551,7 @@ extension Studio {
     }
     clips = Self.read(timeline, motion: motion, sources: sources)
     seek(
-      Double(destination) / Self.fps,
+      Double(destination) / rate.fps,
       preferring: preferred.flatMap { id in clips.firstIndex { $0.id == id } })
     return true
   }
@@ -546,7 +567,66 @@ extension Studio {
         timeline, revision, &item, f.look.rawValue, Int32(layer), Int64(position), f.unmuteGain)
     else { return false }
     clips = Self.read(timeline, motion: motion, sources: sources)
-    seek(Double(position) / Self.fps, preferring: clips.count - 1)
+    seek(Double(position) / rate.fps, preferring: clips.count - 1)
     return true
+  }
+}
+
+extension Studio {
+  func snapshotForSaving(marks: [Int: Set<Int>] = [:]) -> ProjectSnapshot {
+    ProjectSnapshot(
+      clips: clips, format: format, playhead: playheadFrame, selected: selected,
+      unmuteGains: clips.indices.map { unmuteGain(at: $0) }, marks: marks)
+  }
+
+  /// Decoding and file access finish before this single C++ transaction.
+  /// A rejected file must not disturb the current edit or its undo stack.
+  func restore(_ project: ProjectSnapshot) throws {
+    let clock = project.format?.rate ?? .standard
+    guard project.format?.isValid != false, project.clips.count == project.unmuteGains.count,
+      (1...4096).contains(project.clips.count)
+    else { throw CocoaError(.fileReadCorruptFile) }
+    var references: [Int: MediaSource] = [:]
+    var placements = [EJPlacement]()
+    let real = project.clips.first?.media != nil
+    for (i, clip) in project.clips.enumerated() {
+      guard clip.rate == clock, clip.id > 0, clip.id <= Int(UInt32.max),
+        (0...1).contains(clip.layer),
+        clip.duration.isFinite, clip.duration > 0, clip.duration <= 86400 + 1 / clock.fps,
+        clip.sourceStart.isFinite, (0...86400).contains(clip.sourceStart),
+        (clip.media != nil) == real
+      else { throw CocoaError(.fileReadCorruptFile) }
+      if let source = clip.media {
+        guard (Self.reel.count..<(Self.reel.count + 4096)).contains(clip.art),
+          references[clip.art] == nil || references[clip.art] == source,
+          clip.sourceFrames == source.frameCount(at: clock)
+        else { throw CocoaError(.fileReadCorruptFile) }
+        references[clip.art] = source
+      } else if !Self.reel.indices.contains(clip.art) || project.format != nil {
+        throw CocoaError(.fileReadCorruptFile)
+      }
+      let segment = EJSegment(
+        id: UInt64(clip.id), source: Int32(clip.art), sourceFrames: clip.sourceFrames,
+        start: Int64(clip.sourceOffset), frames: Int64(clip.frames), gain: clip.gain)
+      placements.append(
+        EJPlacement(
+          segment: segment, position: Int64(clip.position), layer: Int32(clip.layer),
+          effect: clip.look.rawValue, unmuteGain: project.unmuteGains[i]))
+    }
+    guard
+      placements.withUnsafeBufferPointer({
+        EJCutRestore(
+          timeline, revision, $0.baseAddress!, $0.count, project.format?.core ?? EJFormat(),
+          Int64(clock.frameLimit))
+      })
+    else { throw CocoaError(.fileReadCorruptFile) }
+    playing = false
+    projectID = UUID()
+    clipboard = nil
+    sources = references
+    nextSourceID = max(Self.reel.count, (references.keys.max() ?? 0) + 1)
+    clips = Self.read(timeline, motion: motion, sources: sources)
+    seek(Double(project.playhead) / clock.fps, preferring: project.selected)
+    if clips.indices.contains(project.selected) { targetClip(project.selected) }
   }
 }

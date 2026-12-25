@@ -44,12 +44,14 @@ struct VideoGeometry {
     self.transform = transform
   }
 
-  var canvas: CGSize {
+  var canvas: CGSize { Self.previewSize(for: bounds.size) }
+
+  static func previewSize(for size: CGSize) -> CGSize {
     let scale = min(
-      1, 1920 / max(bounds.width, bounds.height),
-      1080 / min(bounds.width, bounds.height))
+      1, 1920 / max(size.width, size.height),
+      1080 / min(size.width, size.height))
     func even(_ value: CGFloat) -> CGFloat { max(2, (value * scale / 2).rounded(.down) * 2) }
-    return CGSize(width: even(bounds.width), height: even(bounds.height))
+    return CGSize(width: even(size.width), height: even(size.height))
   }
 
   func fit(in canvas: CGSize) -> CGAffineTransform {
@@ -105,10 +107,6 @@ actor MediaComposer {
 
   private var cache: [UUID: Tracks] = [:]
 
-  private static func time(_ frame: Int) -> CMTime {
-    CMTime(value: Int64(frame), timescale: CMTimeScale(Studio.fps))
-  }
-
   /// Track starts can differ within a file. Preserve their offset from the
   /// file clock and leave any missing part of a track as silence or black.
   private struct Edit {
@@ -119,13 +117,14 @@ actor MediaComposer {
     var target: CMTimeRange { segment.timeMapping.target }
 
     init?(_ clip: Clip, track: Track, frames: Range<Int>, source: MediaSource) {
-      let offset =
-        Int((clip.sourceStart * Studio.fps).rounded()) + frames.lowerBound - clip.position
+      // Offsets are measured on the project grid, even for mixed-rate media.
+      // Keep source and destination durations equal to preserve playback speed.
+      let offset = clip.sourceOffset + frames.lowerBound - clip.position
       let wanted = CMTimeRange(
-        start: MediaComposer.time(offset), duration: MediaComposer.time(frames.count))
+        start: clip.rate.time(offset), duration: clip.rate.time(frames.count))
       let available = wanted.intersection(track.available)
       guard available.isValid, !available.isEmpty, available.duration.isNumeric else { return nil }
-      let destination = MediaComposer.time(frames.lowerBound) + (available.start - wanted.start)
+      let destination = clip.rate.time(frames.lowerBound) + (available.start - wanted.start)
       segment = AVCompositionTrackSegment(
         url: source.url, trackID: track.id, sourceTimeRange: available,
         targetTimeRange: CMTimeRange(start: destination, duration: available.duration))
@@ -135,8 +134,13 @@ actor MediaComposer {
     }
   }
 
-  func build(_ clips: [Clip]) async throws -> MediaComposition {
+  func build(_ clips: [Clip], format: VideoFormat? = nil, exporting: Bool = false) async throws
+    -> MediaComposition
+  {
     try Task.checkCancellation()
+    guard let rate = format?.rate ?? clips.first?.rate, rate.isValid, format?.isValid != false,
+      clips.allSatisfy({ $0.rate == rate })
+    else { throw CompositionError.invalidTimeline }
     var sources: [UUID: Tracks] = [:]
     for clip in clips {
       guard let media = clip.media else { throw CompositionError.invalidTimeline }
@@ -154,7 +158,7 @@ actor MediaComposer {
     guard let last = clips.map(\.end).max(), last > 0 else {
       throw CompositionError.invalidTimeline
     }
-    let end = Self.time(last)
+    let end = rate.time(last)
     let asset = AVMutableComposition()
 
     // Resolve occlusion before decoding, so an overlap needs one video
@@ -179,7 +183,8 @@ actor MediaComposer {
       }
     }
     guard !pictures.isEmpty || !sound.isEmpty else { throw CompositionError.invalidTimeline }
-    let video = try makeVideo(pictures, in: asset, until: end)
+    let video = try makeVideo(
+      pictures, in: asset, until: end, size: format?.size, rate: rate, exporting: exporting)
     let audio = try makeAudio(sound, in: asset, until: end)
     try Task.checkCancellation()
     guard let frozen = asset.copy() as? AVComposition else {
@@ -219,14 +224,23 @@ actor MediaComposer {
     return track
   }
 
-  private func makeVideo(_ pictures: [Edit], in asset: AVMutableComposition, until end: CMTime)
+  private func makeVideo(
+    _ pictures: [Edit], in asset: AVMutableComposition, until end: CMTime,
+    size: CGSize?, rate: FrameRate, exporting: Bool
+  )
     throws -> AVVideoComposition?
   {
-    guard let canvas = pictures.first?.geometry?.canvas else { return nil }
+    guard let geometry = pictures.first?.geometry else { return nil }
+    let original = size ?? geometry.bounds.size
+    let canvas = exporting ? original : VideoGeometry.previewSize(for: original)
     let track = try addTrack(.video, pictures, in: asset, until: end)
+    // A trim may make a different-rate file the first remaining segment.
+    // Keep the composition's own grid independent of that file's timescale.
+    let scale = rate.frameDuration.timescale
+    track.naturalTimeScale = max(1, 48_000 / scale) * scale
     let video = AVMutableVideoComposition()
     video.renderSize = canvas
-    video.frameDuration = Self.time(1)
+    video.frameDuration = rate.frameDuration
     var instructions: [AVVideoCompositionInstruction] = []
     let hasEffects = pictures.contains { $0.look != .original }
     var effects: [MediaVideoInstruction] = []

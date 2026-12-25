@@ -52,7 +52,7 @@ import SwiftUI
     preparing = true
     defer { if generation == request { preparing = false } }
     do {
-      let timeline = try await composer.build(studio.clips)
+      let timeline = try await composer.build(studio.clips, format: studio.format)
       guard generation == request, !Task.isCancelled, version == studio.revision else { return }
       let item = AVPlayerItem(asset: timeline.asset)
       canvas = timeline.videoComposition?.renderSize
@@ -92,8 +92,8 @@ import SwiftUI
     let end = range?.frames.upperBound ?? studio.lookup.end
     if studio.time >= studio.duration { studio.seek(0) }
     let first = range?.frames.lowerBound ?? studio.playheadFrame
-    let fps = CMTimeScale(Studio.fps)
-    item.forwardPlaybackEndTime = CMTime(value: Int64(end), timescale: fps)
+    let clockRate = studio.rate
+    item.forwardPlaybackEndTime = clockRate.time(end)
     project = studio
     active = true
     epoch &+= 1
@@ -106,7 +106,7 @@ import SwiftUI
       guard let self, let studio = self.project, current(self, studio) else { return }
       self.pause()
       studio.playing = false
-      studio.seek(Double(range == nil ? end : end - 1) / Studio.fps, preferring: range?.index)
+      studio.seek(Double(range == nil ? end : end - 1) / clockRate.fps, preferring: range?.index)
     }
     notifications.append(
       NotificationCenter.default.addObserver(
@@ -132,7 +132,7 @@ import SwiftUI
       }
     }
     player.seek(
-      to: CMTime(value: Int64(first), timescale: fps), toleranceBefore: .zero,
+      to: clockRate.time(first), toleranceBefore: .zero,
       toleranceAfter: .zero
     ) { [weak self] success in
       Task { @MainActor in
@@ -142,17 +142,17 @@ import SwiftUI
           return
         }
         self.clock = self.player.addPeriodicTimeObserver(
-          forInterval: CMTime(value: 1, timescale: fps), queue: .main
+          forInterval: clockRate.frameDuration, queue: .main
         ) { [weak self] time in
           MainActor.assumeIsolated {
             guard let self, let studio = self.project, current(self, studio), time.isNumeric else {
               return
             }
-            let frame = Int(time.convertScale(fps, method: .roundTowardZero).value)
+            let frame = clockRate.frame(at: time)
             if frame >= end {
               finish()
             } else if frame >= first && frame != studio.playheadFrame {
-              studio.seek(Double(frame) / Studio.fps, preferring: range?.index)
+              studio.seek(Double(frame) / clockRate.fps, preferring: range?.index)
             }
           }
         }

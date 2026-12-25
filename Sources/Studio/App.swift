@@ -1,6 +1,8 @@
 import SwiftUI
 
 struct MonitorActions {
+  let project: (ProjectAction) -> Void
+  let canExport: Bool
   let focus: MonitorFocus
   let toggleProgram: () -> Void
   let togglePane: (MonitorPane) -> Void
@@ -26,6 +28,24 @@ struct MonitorCommands: Commands {
   @FocusedValue(\.pairedMonitor) var monitor
   var body: some Commands {
     #if os(macOS)
+      CommandGroup(replacing: .newItem) {
+        Button("New Project") { monitor?.project(.new) }.keyboardShortcut("n")
+          .disabled(monitor == nil)
+        Button("Open Project…") { monitor?.project(.open) }.keyboardShortcut("o")
+          .disabled(monitor == nil)
+        Divider()
+        Button("Save Project") { monitor?.project(.save) }.keyboardShortcut("s")
+          .disabled(monitor == nil)
+        Button("Save Project As…") { monitor?.project(.saveAs) }
+          .keyboardShortcut("s", modifiers: [.command, .shift]).disabled(monitor == nil)
+        Divider()
+        Button("Export…") { monitor?.project(.export) }.keyboardShortcut("e")
+          .disabled(monitor?.canExport != true)
+      }
+      CommandGroup(replacing: .appSettings) {
+        Button("Settings…") { monitor?.project(.settings) }.keyboardShortcut(",")
+          .disabled(monitor == nil)
+      }
       // Route the standard editing shortcuts to the timeline only while its
       // window is focused. Text editors in sheets keep the system pasteboard.
       if let monitor {

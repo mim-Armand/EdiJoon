@@ -7,9 +7,10 @@ struct MediaPicture: View {
   var body: some View {
     if let media = frame.media {
       if media.hasVideo {
-        MediaStill(source: media, frame: frame.frame, quality: quality, look: frame.look)
+        MediaStill(
+          source: media, frame: frame.frame, quality: quality, look: frame.look, rate: frame.rate)
       } else {
-        AudioPicture(source: media, frame: frame.frame)
+        AudioPicture(source: media, frame: frame.frame, rate: frame.rate)
       }
     } else if frame.art >= 0 {
       MotionFrame(art: frame.art, frame: frame.frame).videoLook(frame.look)
@@ -22,6 +23,7 @@ struct MediaPicture: View {
 private struct AudioPicture: View {
   let source: MediaSource
   let frame: Int
+  let rate: FrameRate
   private let mint = Color(hex: 0x60e5cd)
 
   var body: some View {
@@ -29,7 +31,7 @@ private struct AudioPicture: View {
       let w = geo.size.width
       let h = geo.size.height
       let large = h > 155 && w > 145
-      let progress = CGFloat(frame) / max(1, CGFloat(source.frames - 1))
+      let progress = CGFloat(frame) / max(1, CGFloat(source.frameCount(at: rate) - 1))
       ZStack {
         Color(hex: 0x0b191b)
         VStack(spacing: large ? 14 : 2) {

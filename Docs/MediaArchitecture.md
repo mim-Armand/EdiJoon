@@ -1,6 +1,6 @@
 # Media architecture
 
-The timeline stores editing decisions on a 30 fps grid. Playback uses the media clock. A slow UI update can skip a playhead position without delaying the audio or asking the viewer to decode a backlog of frames.
+The timeline uses integer frames on an exact rational project clock. Playback uses the media clock. A slow UI update can skip a playhead position without delaying the audio or asking the viewer to decode a backlog of frames.
 
 ## What runs where
 
@@ -18,11 +18,19 @@ The timeline stores editing decisions on a 30 fps grid. Playback uses the media 
 
 Media stays local. A source owns the security-scoped grant and immutable identity. The registry releases files no longer reachable from the active cut, undo and redo history, or clipboard. Trims, splits, range copies and undo retain source offsets. Callers can cancel import before commit. Unsupported files are named separately and the valid subset can still import.
 
-The composer flattens visible picture spans before decoding. V2 covers V1 only when it contains video. Explicit gaps and padded tails preserve project time. The first visible shot sets the preview aspect ratio, capped at 1920 × 1080 or the portrait equivalent. Each input is oriented and fitted into that canvas. An audio-only interval has a waveform monitor in the UI.
+The composer flattens visible picture spans before decoding. V2 covers V1 only when it contains video. Explicit gaps and padded tails preserve project time. The first imported video sets the oriented canvas size and rate across all edits. The live preview is capped at 1920 × 1080 or the portrait equivalent. Each input is oriented and fitted into that canvas. An audio-only interval has a waveform monitor in the UI.
 
 Both audio lanes remain audible under overlaps. Each clip contributes its source time range and linear gain. A second synchronized contribution supplies the part of the gain above unity. Loud overlapping signals can clip. Preview a selected range to check its level.
 
 The player seeks to the selected start and uses an exclusive end time. The UI parks on the final included frame. A generation token rejects obsolete callbacks, including asynchronous seeks and playback failures. Pause, an edit, or leaving the workspace detaches observers. The sample reel alone uses a simulated clock.
+
+## Project files and export
+
+The first video sets the timeline rate from its nominal frame rate and minimum frame duration. The audio-only and illustrative grids start at 30 fps. Adding the first video to existing audio converts edit boundaries and source offsets in a single undoable transaction. The C++ history stores the format with each sequence. New material at a different cadence is sampled in real time on this grid. Variable frame rates are normalized to the nominal rate. Fractions such as 24000/1001 survive seeks, splits, saves and export.
+
+A versioned JSON project stores integer edit decisions and one file bookmark per source. Reading validates counts, ranges, gains, source references and per-layer disjointness before publishing anything. The app tries local bookmarks and matching files alongside the project, then asks for replacement media. Open starts a fresh undo history and invalidates outstanding agent proposals. Undo history and the editing clipboard stay in memory. Saving is explicit.
+
+The offline export worker composes the visible timeline at original project dimensions, reuses the audio mix and color instructions and streams decoded samples into AVAssetWriter. The writer applies backpressure. It produces H.264 or HEVC video in MOV with stereo 48 kHz AAC when present, or an audio-only M4A. Validation checks dimensions, frame rate, duration and expected streams before the finished file is offered to Files or moved to its destination on Mac. Unsupported encoding combinations report an error. Export rereads the sources and does not depend on the displayed preview.
 
 ## GPU and CPU behavior
 
@@ -32,7 +40,7 @@ Paused viewers and the live compositor share Core Image operations. Small filmst
 
 ## Performance checks
 
-A sorted index per layer enables binary playhead lookups. The timeline reuses projected clip geometry until the viewport, lens, layer display or cut changes. Thumbnail sampling refines the largest remaining gaps with a heap. Visible cells are culled before image work. A covered reference is sampled at five frames per second during playback.
+A sorted index per layer enables binary playhead lookups. The timeline reuses projected clip geometry until the viewport, lens, layer display or cut changes. Thumbnail sampling refines the largest remaining gaps with a heap. Visible cells are culled before image work. A covered reference is sampled every sixth project frame during playback.
 
 Local C++ microbenchmark on the development Mac, comparing the previous sampler with this change. Each call selected frame positions from a 108,000-frame clip with no marks. Both builds used Apple Clang C++20 with `-O3 -DNDEBUG`. Each entry is the median per-call duration across 15 batches.
 
@@ -51,5 +59,5 @@ Run `Scripts/build.sh test` and `EDIJOON_FORCE_CPU=1 Scripts/build.sh test` with
 
 1. Instrument import-to-first-picture, seek latency, missed display deadlines, memory pressure and audiovisual drift. Capture p50 and p95 for 1080p and 4K variable-frame-rate footage on real phones, tablets and Macs, including older devices and thermal throttling.
 2. Use those traces to tune prefetch, downshift preview resolution under sustained load and add an optional proxy tier for long-GOP sources. Cancel speculative work before releasing interactive buffers.
-3. Limit aggregate waveform memory with an evictable cache and persist peak tiles alongside future project bookmarks. Consider a dedicated Metal display layer only if measured frame delivery warrants it. Keep SwiftUI state and gesture handling on the main actor.
-4. Add durable project storage, source relinking, selectable source tracks and a separate offline export pipeline. Test color and audio parity before sharing render settings with export.
+3. Limit aggregate waveform memory with an evictable cache and persist peak tiles alongside project bookmarks. Consider a dedicated Metal display layer only if measured frame delivery warrants it. Keep SwiftUI state and gesture handling on the main actor.
+4. Add selectable source tracks and project migration tests for future schema versions. Profile sustained export of large timelines on physical devices.
