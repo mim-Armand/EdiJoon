@@ -136,6 +136,8 @@ struct TimelineRoom: View {
           $0.animation = nil
         }
       }
+      .disabled(studio.sheet || help || archive)
+      .focusedSceneValue(\.pairedMonitor, monitorCommands)
       .sheet(isPresented: $studio.sheet) { AgentReview(studio: studio) }
       .sheet(isPresented: $help) { guide }
       .sheet(isPresented: $archive) {
@@ -172,6 +174,15 @@ struct TimelineRoom: View {
         }
       }
   }
+  var monitorCommands: MonitorActions? {
+    guard d.isPaired, !archive, !help, !studio.sheet else { return nil }
+    return MonitorActions(
+      solo: solo, toggleProgram: toggleProgram, toggleSound: toggleSound, togglePin: togglePin)
+  }
+  func toggleProgram() {
+    idle()
+    solo.toggle()
+  }
   func idle() {
     studio.playing = false
     skim.stop()
@@ -191,11 +202,8 @@ struct TimelineRoom: View {
   }
   func bubbleClearance(width: CGFloat, height: CGFloat, nav: CGFloat) -> CGFloat {
     if d.barPlacement == .aboveTracks { return nav }
-    if d == .shelf && !showCuts && !solo && height > 210 {
-      // Leave room for the in/out row when the three-frame preview appears.
-      let top = min((height - 12) * 0.735, width * 0.62)
-      let below = min(height - top - 12, min(width, top * 2.3) * 0.25)
-      return below + (height - top - below - 12) / 2
+    if d == .shelf && !showCuts && !solo {
+      return ShelfLayout(width: width, height: height).clearance
     }
     return 0
   }
@@ -231,14 +239,14 @@ struct TimelineRoom: View {
     studio.announce(pin == nil ? "Reference released" : "Pinned " + stamp(studio.frameTime))
   }
   func pairKey(
-    _ symbol: String, _ title: String, _ key: KeyEquivalent, active: Bool, small: Bool,
+    _ symbol: String, _ title: String, _ key: KeyEquivalent?, active: Bool, small: Bool,
     perform: @escaping () -> Void
   ) -> some View {
     IconKey(symbol, title, size: 15, hit: small ? 32 : 34, action: perform)
       .foregroundStyle(active ? d.focus : d.ink.opacity(0.78))
       .background(active ? d.focus.opacity(0.12) : .clear, in: .rect(cornerRadius: 8))
       .accessibilityValue(active ? "On" : "Off")
-      .keyboardShortcut(key, modifiers: [])
+      .keyboardShortcut(key.map { KeyboardShortcut($0, modifiers: []) })
   }
   func pairControls(_ compact: Bool) -> some View {
     HStack(spacing: compact ? 0 : 5) {
@@ -256,9 +264,9 @@ struct TimelineRoom: View {
         withAnimation(reduced ? nil : .smooth(duration: 0.22)) { layerOverride = !layered }
       }
       if !compact {
-        pairKey("waveform", "Show waveform", "w", active: sound, small: false) { toggleSound() }
+        pairKey("waveform", "Show waveform", nil, active: sound, small: false) { toggleSound() }
         pairKey(
-          pin == nil ? "pin" : "pin.fill", "Pin reference frame", "p", active: pin != nil,
+          pin == nil ? "pin" : "pin.fill", "Pin reference frame", nil, active: pin != nil,
           small: false
         ) { togglePin() }
       }
@@ -296,8 +304,7 @@ struct TimelineRoom: View {
         }
         if d.isPaired {
           Divider()
-          Button(solo ? "Restore comparison" : "Enlarge program") { solo.toggle() }
-            .keyboardShortcut("f", modifiers: [])
+          Button(solo ? "Restore comparison" : "Enlarge program") { toggleProgram() }
         }
         if d.isPaired && compact {
           Button(sound ? "Hide waveform" : "Show waveform") { toggleSound() }
@@ -377,7 +384,9 @@ struct TimelineRoom: View {
     VStack(spacing: 0) {
       HStack(spacing: 2) {
         if !compact { editControls }
-        if compact { timer }
+        if compact {
+          if short && width <= 470 { transport(compact: true) } else { timer }
+        }
         Spacer()
         if !compact || !short { zoomTools(compact: compact) }
         if compact && short { editControls }

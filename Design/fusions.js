@@ -47,7 +47,7 @@ window.concepts = [
   {
     name: "Cascade",
     summary: "Overlapping reference cards keep neighboring shots close to the main picture.",
-    gesture: "Switch to staggered lanes to see where each neighboring shot starts and ends."
+    gesture: "Tap the exposed edge of a neighboring card to visit its boundary frame."
   },
   {
     name: "Scope",

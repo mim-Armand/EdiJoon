@@ -163,6 +163,39 @@ struct Editor: View {
   }
 }
 
+struct MonitorActions {
+  let solo: Bool
+  let toggleProgram: () -> Void
+  let toggleSound: () -> Void
+  let togglePin: () -> Void
+}
+
+private struct MonitorKey: FocusedValueKey {
+  typealias Value = MonitorActions
+}
+
+extension FocusedValues {
+  var pairedMonitor: MonitorActions? {
+    get { self[MonitorKey.self] }
+    set { self[MonitorKey.self] = newValue }
+  }
+}
+
+struct MonitorCommands: Commands {
+  @FocusedValue(\.pairedMonitor) var monitor
+  var body: some Commands {
+    CommandMenu("Monitor") {
+      Button(monitor?.solo == true ? "Restore comparison" : "Enlarge program") {
+        monitor?.toggleProgram()
+      }.keyboardShortcut("f", modifiers: []).disabled(monitor == nil)
+      Button("Toggle reference pin") { monitor?.togglePin() }
+        .keyboardShortcut("p", modifiers: []).disabled(monitor == nil)
+      Button("Toggle waveform") { monitor?.toggleSound() }
+        .keyboardShortcut("w", modifiers: []).disabled(monitor == nil)
+    }
+  }
+}
+
 struct StudioScene: App {
   private var timeline: TimelineDesign {
     let args = CommandLine.arguments
@@ -192,9 +225,11 @@ struct StudioScene: App {
       Window("EdiJoon", id: "editor") {
         content(desktop: true).ignoresSafeArea().frame(
           minWidth: 1060, minHeight: 690)
-      }.windowStyle(.hiddenTitleBar).defaultSize(width: 1280, height: 800)
+      }.windowStyle(.hiddenTitleBar).defaultSize(width: 1280, height: 800).commands {
+        MonitorCommands()
+      }
     #else
-      WindowGroup { content(desktop: false) }
+      WindowGroup { content(desktop: false) }.commands { MonitorCommands() }
     #endif
   }
 }

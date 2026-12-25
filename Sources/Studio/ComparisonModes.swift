@@ -1,5 +1,17 @@
 import SwiftUI
 
+/// Owned by the paired workspace so temporary OUT / IN and program views
+/// can be removed without losing the crop, divider or inset position.
+struct ComparisonSettings {
+  var corner = CGPoint(x: 1, y: 0)
+  var divider: CGFloat = 0.54
+  var aim = CGPoint(x: 0.5, y: 0.5)
+  var linked = false
+
+  func showsProgramCrop(skimming: Bool) -> Bool { linked && !skimming }
+  mutating func pinChanged() { linked = false }
+}
+
 /// Monitor-only adjustments. Moving a crop, wipe or inset never seeks the timeline.
 struct ComparisonModes: View {
   let d: TimelineDesign
@@ -9,11 +21,10 @@ struct ComparisonModes: View {
   let phone: Bool
 
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
-  @State private var corner = CGPoint(x: 1, y: 0)
-  @GestureState private var travel: CGSize = .zero
-  @State private var divider: CGFloat = 0.54
-  @State private var aim = CGPoint(x: 0.5, y: 0.5)
-  @State private var linked = false
+  let pinned: Bool
+  @Binding var settings: ComparisonSettings
+  @GestureState(resetTransaction: Transaction(animation: .smooth(duration: 0.24))) private
+    var travel: CGSize = .zero
 
   private let aspect: CGFloat = 16.0 / 9.0
   private var gap: CGFloat { phone ? 6 : 12 }
@@ -48,7 +59,7 @@ struct ComparisonModes: View {
   private func badge(_ frame: ReelFrame, primary: Bool, width: CGFloat) -> some View {
     HStack(spacing: 6) {
       Circle().fill(primary ? d.head : d.focus).frame(width: 6, height: 6)
-      Text(primary ? "A" : skimming ? "SKIM" : "B")
+      Text(primary ? "A" : skimming ? "SKIM" : pinned ? "PINNED" : "B")
         .font(.system(size: 10, weight: .bold))
       if width >= 132 {
         Text(frame.label).font(.system(size: 11, weight: .medium, design: .monospaced))
@@ -73,8 +84,8 @@ struct ComparisonModes: View {
     let inset = min(gap * 1.6, size.height * 0.07)
     let dx = max(0, size.width - width - 2 * inset)
     let dy = max(0, size.height - small.height - 2 * inset)
-    let x = min(dx, max(0, corner.x * dx + travel.width))
-    let y = min(dy, max(0, corner.y * dy + travel.height))
+    let x = min(dx, max(0, settings.corner.x * dx + travel.width))
+    let y = min(dy, max(0, settings.corner.y * dy + travel.height))
     return ZStack(alignment: .topLeading) {
       frame(picture, size: size)
       if x > 140 || y > 40 {
@@ -97,25 +108,27 @@ struct ComparisonModes: View {
             .updating($travel) { value, delta, _ in delta = value.translation }
             .onEnded { value in
               let end = value.predictedEndTranslation
-              let right = corner.x * dx + end.width > dx / 2
-              let bottom = corner.y * dy + end.height > dy / 2
-              withAnimation(motion) { corner = CGPoint(x: right ? 1 : 0, y: bottom ? 1 : 0) }
+              let right = settings.corner.x * dx + end.width > dx / 2
+              let bottom = settings.corner.y * dy + end.height > dy / 2
+              withAnimation(motion) {
+                settings.corner = CGPoint(x: right ? 1 : 0, y: bottom ? 1 : 0)
+              }
             }
         )
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Floating reference, \(candidate.name), \(candidate.label)")
         .accessibilityValue(
-          "\(corner.y == 0 ? "Top" : "Bottom") \(corner.x == 0 ? "left" : "right")"
+          "\(settings.corner.y == 0 ? "Top" : "Bottom") \(settings.corner.x == 0 ? "left" : "right")"
         )
-        .accessibilityAction(named: "Switch side") { corner.x = 1 - corner.x }
-        .accessibilityAction(named: "Switch height") { corner.y = 1 - corner.y }
+        .accessibilityAction(named: "Switch side") { settings.corner.x = 1 - settings.corner.x }
+        .accessibilityAction(named: "Switch height") { settings.corner.y = 1 - settings.corner.y }
         .offset(x: inset + x, y: inset + y)
     }
     .clipShape(.rect(cornerRadius: radius))
   }
 
   private func wipe(_ size: CGSize) -> some View {
-    let cut = divider * size.width
+    let cut = settings.divider * size.width
     return ZStack(alignment: .topLeading) {
       frame(candidate, size: size)
       frame(picture, size: size)
@@ -140,15 +153,16 @@ struct ComparisonModes: View {
     .contentShape(.rect)
     .gesture(
       DragGesture(minimumDistance: 0)
-        .onChanged { divider = min(0.96, max(0.04, $0.location.x / max(1, size.width))) }
+        .onChanged { settings.divider = min(0.96, max(0.04, $0.location.x / max(1, size.width))) }
     )
     .accessibilityElement(children: .ignore)
     .accessibilityLabel("Compare \(picture.name) with \(candidate.name)")
-    .accessibilityValue("\(Int((divider * 100).rounded())) percent of the current frame")
+    .accessibilityValue("\(Int((settings.divider * 100).rounded())) percent of the current frame")
     .accessibilityAdjustableAction { direction in
-      divider = min(0.96, max(0.04, divider + (direction == .increment ? 0.05 : -0.05)))
+      settings.divider = min(
+        0.96, max(0.04, settings.divider + (direction == .increment ? 0.05 : -0.05)))
     }
-    .accessibilityAction(named: "Center divider") { divider = 0.5 }
+    .accessibilityAction(named: "Center divider") { settings.divider = 0.5 }
   }
 
   // In taller windows, use the space beside the vertical crop to show both sources.
@@ -194,8 +208,8 @@ struct ComparisonModes: View {
     let height: CGFloat = d == .portrait ? 1 : 1.0 / 3.0
     let width: CGFloat = d == .portrait ? 1 / (aspect * aspect) : height / aspect
     return CGRect(
-      x: min(1 - width, max(0, aim.x - width / 2)),
-      y: min(1 - height, max(0, aim.y - height / 2)),
+      x: min(1 - width, max(0, settings.aim.x - width / 2)),
+      y: min(1 - height, max(0, settings.aim.y - height / 2)),
       width: width, height: height)
   }
 
@@ -234,7 +248,7 @@ struct ComparisonModes: View {
       .contentShape(.rect)
       .gesture(
         DragGesture(minimumDistance: 0).onChanged { value in
-          aim = CGPoint(
+          settings.aim = CGPoint(
             x: value.location.x / max(1, size.width), y: value.location.y / max(1, size.height))
         }
       )
@@ -244,33 +258,34 @@ struct ComparisonModes: View {
         "\(Int(region.midX * 100)) percent across, \(Int(region.midY * 100)) percent down"
       )
       .accessibilityAdjustableAction { direction in
-        aim.x = region.midX + (direction == .increment ? 0.05 : -0.05)
+        settings.aim.x = region.midX + (direction == .increment ? 0.05 : -0.05)
       }
       .accessibilityActions {
         if d == .detail {
-          Button("Move up") { aim.y = region.midY - 0.05 }
-          Button("Move down") { aim.y = region.midY + 0.05 }
+          Button("Move up") { settings.aim.y = region.midY - 0.05 }
+          Button("Move down") { settings.aim.y = region.midY + 0.05 }
         }
-        Button("Center guide") { aim = CGPoint(x: 0.5, y: 0.5) }
+        Button("Center guide") { settings.aim = CGPoint(x: 0.5, y: 0.5) }
       }
   }
 
   private func reference(size: CGSize) -> some View {
-    Button {
-      withAnimation(motion) { linked.toggle() }
+    let showingProgram = settings.showsProgramCrop(skimming: skimming)
+    return Button {
+      withAnimation(motion) { settings.linked.toggle() }
     } label: {
-      crop(linked ? picture : candidate, primary: linked, size: size)
+      crop(showingProgram ? picture : candidate, primary: showingProgram, size: size)
         .overlay(alignment: .bottomTrailing) {
-          Image(systemName: linked ? "link" : "arrow.triangle.swap")
+          Image(systemName: showingProgram ? "link" : "arrow.triangle.swap")
             .font(.system(size: 13, weight: .semibold))
             .foregroundStyle(.white).frame(width: 30, height: 30)
             .background(.black.opacity(0.64), in: .circle).padding(8)
         }
         .contentShape(.rect)
     }.buttonStyle(.plain)
-      .help(linked ? "Show the reference crop" : "Show the current frame crop")
-      .accessibilityLabel(linked ? "Show reference crop" : "Show current frame crop")
-      .accessibilityValue(linked ? picture.name : candidate.name)
+      .help(showingProgram ? "Show the reference crop" : "Show the current frame crop")
+      .accessibilityLabel(showingProgram ? "Show reference crop" : "Show current frame crop")
+      .accessibilityValue(showingProgram ? picture.name : candidate.name)
   }
 
   private func crop(_ shot: ReelFrame, primary: Bool, size: CGSize) -> some View {

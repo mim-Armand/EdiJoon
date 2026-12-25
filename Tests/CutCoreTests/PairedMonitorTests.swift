@@ -120,3 +120,28 @@ import Testing
     }
   }
 }
+
+@Test func liveSkimsAndNewPinsTakePriorityOverAProgramCrop() {
+  var settings = ComparisonSettings()
+  settings.linked = true
+  settings.divider = 0.21
+  settings.corner = CGPoint(x: 0, y: 1)
+  settings.aim = CGPoint(x: 0.7, y: 0.4)
+  #expect(settings.showsProgramCrop(skimming: false))
+  #expect(!settings.showsProgramCrop(skimming: true))
+  #expect(settings.showsProgramCrop(skimming: false))
+  settings.pinChanged()
+  #expect(!settings.showsProgramCrop(skimming: false))
+  #expect(settings.divider == 0.21)
+  #expect(settings.aim == CGPoint(x: 0.7, y: 0.4))
+  #expect(settings.corner == CGPoint(x: 0, y: 1))
+}
+
+@Test func shelfAndFloatingPreviewShareGeometry() {
+  for size in [CGSize(width: 374, height: 440), CGSize(width: 1216, height: 436)] {
+    let layout = ShelfLayout(width: size.width, height: size.height)
+    let topMargin = (size.height - layout.top - layout.bottom - layout.gap) / 2
+    #expect(layout.clearance >= layout.bottom)
+    #expect(abs(size.height - layout.clearance - topMargin - layout.top - layout.gap) < 0.001)
+  }
+}

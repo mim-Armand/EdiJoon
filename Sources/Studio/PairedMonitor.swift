@@ -29,6 +29,22 @@ struct ShotComparison {
   }
 }
 
+struct ShelfLayout {
+  let gap: CGFloat
+  let top: CGFloat
+  let span: CGFloat
+  let bottom: CGFloat
+  let clearance: CGFloat
+
+  init(width: CGFloat, height: CGFloat) {
+    gap = height > 200 ? 12 : 4
+    top = min((height - gap) * 0.735, width * 0.62)
+    span = min(width, top * 2.3)
+    bottom = min(height - gap - top, span * 0.25)
+    clearance = height > 210 ? bottom + (height - top - bottom - gap) / 2 : 0
+  }
+}
+
 struct PairedMonitor: View {
   let d: TimelineDesign
   let shots: ShotComparison
@@ -37,8 +53,9 @@ struct PairedMonitor: View {
   @Binding var solo: Bool
   let seek: (Int) -> Void
   let pickReference: (Int) -> Void
+  @State private var adjustments = ComparisonSettings()
   @State private var ratio: CGFloat = 0.5
-  @State private var savedRatio: CGFloat?
+  @GestureState private var savedRatio: CGFloat?
   @Environment(\.accessibilityReduceMotion) private var reduced
   private var current: ReelFrame { shots.picture }
   private var second: ReelFrame { shots.candidate }
@@ -66,7 +83,7 @@ struct PairedMonitor: View {
           case .inset, .wipe, .portrait, .detail:
             ComparisonModes(
               d: d, picture: current, candidate: second, skimming: shots.preview != nil,
-              phone: narrow)
+              phone: narrow, pinned: shots.isPinned, settings: $adjustments)
           case .triptych: neighbors(w, h, narrow, expanded: false)
           case .shelf: shelf(w, h)
           case .switcher: switcher(w, h, narrow)
@@ -79,6 +96,9 @@ struct PairedMonitor: View {
       }.frame(width: w, height: h).clipped()
         .animation(reduced ? nil : .smooth(duration: 0.20), value: showCuts)
         .animation(reduced ? nil : .smooth(duration: 0.20), value: solo)
+        .onChange(of: shots.isPinned ? shots.reference.time : nil) {
+          adjustments.pinChanged()
+        }
     }
   }
 
@@ -199,12 +219,13 @@ struct PairedMonitor: View {
       }
       .frame(width: 46, height: 46).contentShape(.rect)
       .gesture(
-        DragGesture(minimumDistance: 0).onChanged { value in
-          if savedRatio == nil { savedRatio = ratio }
+        DragGesture(minimumDistance: 0, coordinateSpace: .global).updating($savedRatio) {
+          _, start, _ in
+          if start == nil { start = ratio }
+        }.onChanged { value in
           let delta = vertical ? value.translation.height : value.translation.width
           ratio = min(0.73, max(0.27, (savedRatio ?? 0.5) + delta / size))
         }.onEnded { _ in
-          savedRatio = nil
           if abs(ratio - 0.5) < 0.025 { ratio = 0.5 }
         }
       )
@@ -259,13 +280,10 @@ struct PairedMonitor: View {
   }
 
   func shelf(_ w: CGFloat, _ h: CGFloat) -> some View {
-    let gap = h > 200 ? CGFloat(12) : 4
-    let top = min((h - gap) * 0.735, w * 0.62)
-    let width = min(w, top * 2.3)
-    let bottom = min(h - gap - top, width * 0.25)
-    return VStack(spacing: gap) {
-      program(width, top).shadow(color: .black.opacity(0.12), radius: 5, y: 3)
-      referenceRow(width, bottom)
+    let layout = ShelfLayout(width: w, height: h)
+    return VStack(spacing: layout.gap) {
+      program(layout.span, layout.top).shadow(color: .black.opacity(0.12), radius: 5, y: 3)
+      referenceRow(layout.span, layout.bottom)
     }
   }
 

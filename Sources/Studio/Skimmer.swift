@@ -80,8 +80,8 @@ enum TimelineDesign: Int, CaseIterable, Identifiable {
       "Use the shelf below the picture to check either side of the shot.",
       "Drag the vertical frame over the original. Tap the crop to check the original or the reference.",
       "Choose a reference from the contact sheet. A skim temporarily takes its place.",
-      "Drag the focus box. Tap the magnified view to compare the original or the reference.",
-      "Bring a neighboring card to the front to inspect its boundary frame.",
+      "Drag the focus box. On wide screens, tap the enlarged view to switch shots.",
+      "Tap the exposed edge of a neighboring card to seek to its boundary.",
       "Compare two wide frames aligned vertically. Tap the lower frame to jump there.",
       "Maximize the main picture and tuck the comparison into a corner.",
     ][id]
