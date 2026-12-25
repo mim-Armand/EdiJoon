@@ -11,6 +11,7 @@ struct Clip: Identifiable, Hashable {
   var position = 0
   var layer = 0
   var look: VideoLook = .original
+  var sourceFrames: Int64 = 150
   var frames: Int { Int((duration * Studio.fps).rounded()) }
   var end: Int { position + frames }
   func contains(_ frame: Int) -> Bool { position <= frame && frame < end }
@@ -75,7 +76,6 @@ final class Studio: ObservableObject {
 
   private let timeline: OpaquePointer
   private var explicitTarget: Int?
-  private var lastAudibleGain: [Int: Double] = [:]
   private var dismissal: Task<Void, Never>?
   private(set) var program: [ProgramSpan]
   @Published private(set) var clips: [Clip] {
@@ -122,7 +122,8 @@ final class Studio: ObservableObject {
         id: Int(item.id), art: art, title: (motion ? reel : titles)[art],
         duration: Double(item.frames) / fps, gain: item.gain,
         sourceStart: Double(item.start) / fps, position: Int(EJCutPosition(cut, i)),
-        layer: Int(EJCutLayer(cut, i)), look: VideoLook(rawValue: EJCutEffect(cut, i)) ?? .original)
+        layer: Int(EJCutLayer(cut, i)), look: VideoLook(rawValue: EJCutEffect(cut, i)) ?? .original,
+        sourceFrames: item.sourceFrames)
     }
   }
 
@@ -208,7 +209,6 @@ final class Studio: ObservableObject {
     }
     let next = selected + 1
     clips = Self.read(timeline, motion: motion)
-    if original.gain == 0 { lastAudibleGain[clips[next].id] = lastAudibleGain[original.id] }
     seek(start(next), preferring: next)
   }
 
@@ -245,15 +245,15 @@ final class Studio: ObservableObject {
   func volume(_ gain: Double) {
     guard hasSelection, gain.isFinite else { return }
     if EJCutGain(timeline, revision, UInt64(clip.id), min(2, max(0, gain))) {
-      if gain <= 0 && clip.gain > 0 { lastAudibleGain[clip.id] = clip.gain }
       clips = Self.read(timeline, motion: motion)
     }
   }
 
   func toggleMute() {
     guard hasSelection else { return }
-    volume(clip.gain == 0 ? (lastAudibleGain[clip.id] ?? 1) : 0)
+    volume(clip.gain == 0 ? unmuteGain(at: selected) : 0)
   }
+  fileprivate func unmuteGain(at index: Int) -> Double { EJCutUnmuteGain(timeline, index) }
 
   func move(_ direction: Int) {
     guard direction == -1 || direction == 1, clips.indices.contains(selected) else { return }
@@ -344,11 +344,13 @@ final class Studio: ObservableObject {
 /// external pasteboard contents are retained.
 struct RangeFragment: Equatable {
   let art: Int
+  let sourceFrames: Int64
   let source: Int
   let frames: Int
   let layer: Int
   let look: VideoLook
   let gain: Double
+  let unmuteGain: Double
   let kind: TrackKind
 
   init?(_ range: ClipRange, in studio: Studio) {
@@ -358,12 +360,14 @@ struct RangeFragment: Equatable {
       return nil
     }
     art = clip.art
+    sourceFrames = clip.sourceFrames
     source =
       Int((clip.sourceStart * Studio.fps).rounded()) + range.frames.lowerBound - clip.position
     frames = range.frames.count
     layer = clip.layer
     look = clip.look
     gain = clip.gain
+    unmuteGain = studio.unmuteGain(at: range.index)
     kind = range.kind
   }
 }
@@ -437,9 +441,11 @@ extension Studio {
   func paste(layer: Int, at position: Int) -> Bool {
     guard let f = clipboard, fits(f, layer: layer, at: position) else { return false }
     var item = EJSegment(
-      id: 0, source: Int32(f.art), sourceFrames: Int64(5 * Self.fps),
+      id: 0, source: Int32(f.art), sourceFrames: f.sourceFrames,
       start: Int64(f.source), frames: Int64(f.frames), gain: f.gain)
-    guard EJCutInsert(timeline, revision, &item, f.look.rawValue, Int32(layer), Int64(position))
+    guard
+      EJCutInsert(
+        timeline, revision, &item, f.look.rawValue, Int32(layer), Int64(position), f.unmuteGain)
     else { return false }
     clips = Self.read(timeline, motion: motion)
     seek(Double(position) / Self.fps, preferring: clips.count - 1)

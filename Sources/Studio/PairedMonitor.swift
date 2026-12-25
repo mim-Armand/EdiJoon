@@ -87,6 +87,7 @@ struct PairedMonitor: View {
   let shots: ShotComparison
   let showCuts: Bool
   @Binding var focus: MonitorFocus
+  let placing: Bool
   let seek: (ReelFrame) -> Void
   @Environment(\.accessibilityReduceMotion) private var reduced
   private var accent: Color { d.focus }
@@ -222,7 +223,7 @@ struct PairedMonitor: View {
         .keyboardShortcut(focus.fullWindow ? .cancelAction : nil)
         IconKey("arrow.down.right.and.arrow.up.left", "Restore comparison", hit: 40) {
           focus = MonitorFocus()
-        }.keyboardShortcut(focus.fullWindow ? nil : .cancelAction)
+        }.keyboardShortcut(focus.fullWindow || placing ? nil : .cancelAction)
       }
       .foregroundStyle(.white).background(.black.opacity(0.66), in: .capsule)
       .padding(9)

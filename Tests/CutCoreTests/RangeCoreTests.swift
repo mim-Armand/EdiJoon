@@ -28,7 +28,7 @@ private func insert(
   effect: Int32 = 0, layer: Int32 = 1, at position: Int64
 ) -> Bool {
   var copy = segment
-  return EJCutInsert(cut, revision, &copy, effect, layer, position)
+  return EJCutInsert(cut, revision, &copy, effect, layer, position, 1)
 }
 
 @Test func deletingMiddleLeavesGapWithoutRippleAndTakesOneUndo() throws {

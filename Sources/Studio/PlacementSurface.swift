@@ -92,12 +92,12 @@ struct PlacementSurface: View {
             value.location, from: value.startLocation, map: map,
             layout: layout, in: studio)
           proposal = nil
-          guard let target else {
-            cancel()
-            return
-          }
-          if target.valid {
+          if let target, target.valid {
             commit(target.layer, target.position)
+          } else if !CGRect(x: 0, y: 0, width: layout.width, height: layout.height).contains(
+            value.location)
+          {
+            cancel()
           } else {
             studio.announce("Choose free space on the \(medium) track")
           }

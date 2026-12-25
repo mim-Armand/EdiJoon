@@ -59,9 +59,11 @@ bool EJCutRangeGain(EJCut * _Nonnull cut, uint64_t rev, uint64_t id, int64_t off
                     double gain);
 bool EJCutRangeEffect(EJCut * _Nonnull cut, uint64_t rev, uint64_t id, int64_t offset, int64_t frames,
                       int32_t effect);
-// Paste at an absolute project position. The appended segment receives a fresh ID.
+// The nonzero gain to restore when unmuting stays with the source through
+// slices and history. Paste preserves it and assigns a fresh segment ID.
+double EJCutUnmuteGain(const EJCut * _Nonnull cut, ptrdiff_t index);
 bool EJCutInsert(EJCut * _Nonnull cut, uint64_t rev, const EJSegment * _Nonnull segment,
-                 int32_t effect, int32_t layer, int64_t position);
+                 int32_t effect, int32_t layer, int64_t position, double unmuteGain);
 
 bool EJCutCanUndo(const EJCut * _Nonnull cut);
 bool EJCutCanRedo(const EJCut * _Nonnull cut);

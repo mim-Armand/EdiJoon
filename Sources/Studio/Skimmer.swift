@@ -95,7 +95,7 @@ extension TimelineMap {
       let part = Clip(
         id: c.id, art: c.art, title: c.title, duration: Double(run.end - run.start) / Studio.fps,
         gain: c.gain, sourceStart: c.sourceStart + Double(run.start - c.position) / Studio.fps,
-        position: run.start, layer: c.layer, look: c.look)
+        position: run.start, layer: c.layer, look: c.look, sourceFrames: c.sourceFrames)
       return ShotSpan(clip: part, index: i, start: run.start, left: left, right: right)
     }
   }
@@ -238,7 +238,9 @@ struct ClipRange: Equatable {
   func update(_ x: CGFloat) {
     guard let mapping, var range = value else { return }
     if let resize {
-      range.adjust(resize.edge, to: mapping.frame(at: x + resize.offset))
+      // An off-center grip must still reach the first and last visible frames.
+      let projected = x <= 0 || x >= mapping.width.nextDown ? x : x + resize.offset
+      range.adjust(resize.edge, to: mapping.frame(at: projected))
       if range != value { value = range }
       return
     }

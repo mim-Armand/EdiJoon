@@ -55,7 +55,7 @@ struct TimelineRoom: View {
           if !focus.fullWindow { header(compact, w).frame(height: head) }
           PairedMonitor(
             d: d, shots: shots,
-            showCuts: showCuts, focus: $focus,
+            showCuts: showCuts, focus: $focus, placing: placement != nil,
             seek: { frame in
               idle()
               skim.clearRange()
@@ -172,7 +172,9 @@ struct TimelineRoom: View {
       edit: skim.hasRange && placement == nil && !focus.fullWindow
         ? { action in
           if let range = skim.selection.value { apply(action, range) }
-        } : nil, paste: studio.clipboard != nil && !focus.fullWindow ? pasteAtPlayhead : nil)
+        } : nil,
+      paste: studio.clipboard != nil && placement == nil && !focus.fullWindow
+        ? pasteAtPlayhead : nil)
   }
   func toggleProgram() {
     focus.toggle(focus.pane ?? .program)
@@ -371,6 +373,14 @@ struct TimelineRoom: View {
     }
     idle()
     if !studio.editRange(action, range) {
+      switch action {
+      case .cut, .delete:
+        if studio.clips.count == 1 && studio.clips[0].frames == range.frames.count {
+          studio.announce("Keep at least one frame in the project")
+          return
+        }
+      default: break
+      }
       studio.announce("Can’t apply this edit to the selection")
       return
     }
@@ -403,11 +413,10 @@ struct TimelineRoom: View {
   func beginPaste() {
     guard let fragment = studio.clipboard else { return }
     deselect()
-    skim.moveTool = false
     placement = RangePlacement(fragment: fragment, origin: nil, revision: studio.revision)
   }
   func pasteAtPlayhead() {
-    guard let f = studio.clipboard else { return }
+    guard placement == nil, !skim.selection.active, let f = studio.clipboard else { return }
     let position =
       studio.time >= studio.duration
       ? Int((studio.duration * Studio.fps).rounded()) : studio.playheadFrame
@@ -423,7 +432,7 @@ struct TimelineRoom: View {
 
   @ViewBuilder var editControls: some View {
     HStack(spacing: 0) {
-      if let fragment = studio.clipboard {
+      if let fragment = studio.clipboard, placement == nil {
         Menu {
           Button("Paste at playhead") { pasteAtPlayhead() }
           Button("Choose destination") { beginPaste() }

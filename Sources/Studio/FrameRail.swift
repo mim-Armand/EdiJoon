@@ -423,6 +423,7 @@ private struct PlacementPreview: View {
       Miniature(
         art: clip.art, frame: Int((clip.sourceStart * Studio.fps).rounded()) + drag.grabOffset
       )
+      .videoLook(clip.look)
       .frame(width: w, height: h).clipShape(shape)
       .overlay(shape.fill(color.opacity(drop.allowed ? 0.16 : 0.45)))
       .overlay(shape.strokeBorder(color, lineWidth: 2.5))

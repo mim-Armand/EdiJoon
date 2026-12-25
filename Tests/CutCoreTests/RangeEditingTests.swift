@@ -125,3 +125,40 @@ import Testing
       PaletteFrame(box: CGRect(x: -50, y: 80, width: 12, height: 52), railWidth: width) == nil)
   }
 }
+
+@Test @MainActor func unmutePreservesThePreviousGainAfterRangeEditsPasteAndHistory() throws {
+  let f = SelectionFixture()
+  let s = f.studio
+  s.volume(0.5)
+  try #require(s.editRange(.gain(0), f.select(140..<200, kind: .audio)))
+  try #require(s.editRange(.copy, f.select(160..<170, kind: .audio)))
+  try #require(s.paste(layer: 1, at: 400))
+  #expect(s.clip.gain == 0)
+  s.toggleMute()
+  #expect(s.clip.gain == 0.5)
+  s.undo()
+  s.undo()
+  try #require(s.editRange(.look(.cool), f.select(150..<170)))
+  for frame in [140, 155, 170] {
+    s.seek(Double(frame) / Studio.fps)
+    #expect(s.clip.gain == 0)
+    s.toggleMute()
+    #expect(s.clip.gain == 0.5)
+  }
+}
+
+@Test @MainActor func offCenterGripCanReachBothViewportEdges() throws {
+  let f = SelectionFixture()
+  let s = f.studio
+  let selection = RangeSelection()
+  for edge in [RangeEdge.start, .end] {
+    let atStart = edge == .start
+    let range = try f.select(atStart ? 15..<45 : 640..<675, layer: atStart ? 1 : 0)
+    let x = f.map.x(Double(range.frame(edge)) + 0.5) + (atStart ? -8 : 8)
+    selection.begin(range, map: f.map)
+    selection.finish(CGPoint(x: f.map.x(Double(range.frames.upperBound) - 0.5), y: 0), studio: s)
+    selection.beginResize(edge, at: x, map: f.map, studio: s)
+    selection.finish(CGPoint(x: atStart ? 0 : f.map.width.nextDown, y: 0), studio: s)
+    #expect(selection.value?.frames == (atStart ? 0..<45 : 640..<690))
+  }
+}

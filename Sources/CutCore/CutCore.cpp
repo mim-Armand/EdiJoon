@@ -13,6 +13,12 @@ struct PlacedSegment : EJSegment {
     int64_t position = 0;
     int32_t layer = 0;
     int32_t effect = 0;
+    double unmuteGain = 1;
+
+    void setGain(double value) {
+        if (value == 0 && gain > 0) unmuteGain = gain;
+        gain = value;
+    }
 
     PlacedSegment slice(int64_t offset, int64_t length) const {
         auto part = *this;
@@ -189,6 +195,12 @@ int32_t EJCutEffect(const EJCut *cut, ptrdiff_t index) {
     return cut->clips()[index].effect;
 }
 
+double EJCutUnmuteGain(const EJCut *cut, ptrdiff_t index) {
+    if (index < 0 || size_t(index) >= cut->clips().size()) return 1;
+    const auto &clip = cut->clips()[index];
+    return clip.gain > 0 ? clip.gain : clip.unmuteGain;
+}
+
 bool EJCutTrim(EJCut *cut, uint64_t rev, uint64_t id, int64_t start, int64_t frames) {
     return cut->change(rev, id, [=](Sequence &next, auto clip) {
         if (!validRange(start, frames, clip->sourceFrames) ||
@@ -248,7 +260,7 @@ bool EJCutPlace(EJCut *cut, uint64_t rev, uint64_t id, int32_t layer, int64_t po
 bool EJCutGain(EJCut *cut, uint64_t rev, uint64_t id, double gain) {
     return cut->change(rev, id, [=](Sequence &, auto clip) {
         if (!validGain(gain) || clip->gain == gain) return false;
-        clip->gain = gain;
+        clip->setGain(gain);
         return true;
     });
 }
@@ -271,7 +283,7 @@ bool EJCutRangeGain(EJCut *cut, uint64_t rev, uint64_t id, int64_t offset, int64
     if (!validGain(gain)) return false;
     return cut->changeRange(rev, id, offset, frames, [=](auto &selected) {
         if (selected.gain == gain) return RangeResult::reject;
-        selected.gain = gain;
+        selected.setGain(gain);
         return RangeResult::keep;
     });
 }
@@ -286,13 +298,15 @@ bool EJCutRangeEffect(EJCut *cut, uint64_t rev, uint64_t id, int64_t offset, int
 }
 
 bool EJCutInsert(EJCut *cut, uint64_t rev, const EJSegment *segment,
-                 int32_t effect, int32_t layer, int64_t position) {
+                 int32_t effect, int32_t layer, int64_t position, double unmuteGain) {
     if (!cut->layered || cut->lastID == UINT64_MAX || cut->clips().size() >= segmentLimit ||
+        !validGain(unmuteGain) || unmuteGain == 0 ||
         !validEffect(effect) || !validGain(segment->gain) || segment->source < 0 ||
         !validRange(segment->start, segment->frames, segment->sourceFrames)) return false;
     auto paste = PlacedSegment(*segment);
     paste.id = cut->lastID + 1;
     paste.effect = effect;
+    paste.unmuteGain = unmuteGain;
     paste.layer = layer;
     paste.position = position;
     bool done = cut->transact(rev, [&](Sequence &next) {
