@@ -9,6 +9,7 @@ import Foundation
   private static let limit = 12
   private let defaults: UserDefaults
   @Published private(set) var entries: [Entry] = []
+  private(set) var revision = 0
   @Published private(set) var draftRevision = 0
 
   struct Entry: Identifiable, Equatable, Codable, Sendable {
@@ -223,6 +224,7 @@ import Foundation
   private func publish(_ updated: [Entry]) {
     let ids = Set(updated.map(\.id))
     rank = rank.filter { ids.contains($0.key) }
+    revision &+= 1
     entries = updated
     if updated.isEmpty {
       defaults.removeObject(forKey: Self.key)
