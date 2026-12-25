@@ -3,23 +3,26 @@ import Testing
 
 @testable import StudioApp
 
-@Test func pairedTimelineNavigationStaysInItsOwnCollection() {
-  #expect(TimelineDesign.original.count == 9)
-  #expect(TimelineDesign.paired.count == 12)
-  #expect(TimelineDesign.tandem.number == "01")
-  #expect(TimelineDesign.cinema.number == "12")
-  #expect(TimelineDesign.tandem.adjacent(-1) == .cinema)
-  #expect(TimelineDesign.cinema.adjacent(1) == .tandem)
-  #expect(TimelineDesign.shuttle.adjacent(1) == .glide)
-  for design in TimelineDesign.allCases {
-    #expect(design.group[design.position] == design)
-    #expect(design.adjacent(1).isPaired == design.isPaired)
-    #expect(design.adjacent(-1).adjacent(1) == design)
-    #expect(design.adjacent(-2 * design.group.count) == design)
-    #expect((0..<9).contains(design.timeProfile))
-    #expect(Studio.reel.indices.contains(design.first))
-    #expect(Studio.reel.indices.contains(design.review))
-    #expect(!design.hint.isEmpty)
+@Test func tandemIsTheOnlyEditor() {
+  #expect(TimelineDesign.allCases == [.tandem])
+  #expect(Studio.reel.indices.contains(TimelineDesign.tandem.first))
+  #expect(Studio.reel.indices.contains(TimelineDesign.tandem.review))
+}
+
+@Test func tandemStartsExpandedAndFoldsTracksIndependently() {
+  for width: CGFloat in [375, 1216] {
+    var rail = RailLayout(design: .tandem, width: width, height: 180, independent: true)
+    #expect(rail.layered && rail.splitAudio)
+    for layered in [false, true] {
+      for audioExpanded in [false, true] {
+        rail.layerOverride = layered
+        rail.audioExpanded = audioExpanded
+        #expect((rail.top(1) > rail.top(0)) == layered)
+        #expect((rail.audioRect(0).minY > rail.audioRect(1).minY) == audioExpanded)
+        #expect(rail.top(1) + rail.imageH <= rail.audioStart)
+        #expect(rail.minimum > 0)
+      }
+    }
   }
 }
 
@@ -73,75 +76,28 @@ import Testing
   studio.seek(180 / Studio.fps)
   let savedTime = studio.time
   let savedRevision = studio.revision
-  for design in TimelineDesign.paired {
-    skim.setUp(studio, design: design, width: size.width, reviewing: false, selectSample: false)
-    @MainActor func comparison() -> ShotComparison {
-      let map = skim.map(studio, design, width: size.width)
-      let preview = skim.pointer.map { ReelFrame(map.frame(at: $0), in: studio.clips) }
-      return ShotComparison(
-        clips: studio.clips, playhead: studio.playheadFrame, preview: preview, pin: 0)
-    }
-    let before = comparison()
-    #expect(before.isPinned)
-    #expect(before.candidate.time == 0)
-    skim.handle(.hover(CGPoint(x: 340, y: 12)), studio: studio, design: design, size: size)
-    let during = comparison()
-    let preview = try #require(during.preview)
-    #expect(during.candidate == preview)
-    #expect(during.candidate != before.candidate)
-    #expect(during.picture == before.picture)
-    #expect(during.reference == before.reference)
-    #expect(during.outgoing == before.outgoing)
-    #expect(during.incoming == before.incoming)
-    skim.handle(.leave, studio: studio, design: design, size: size)
-    #expect(comparison().candidate == before.candidate)
-    #expect(studio.time == savedTime)
-    #expect(studio.revision == savedRevision)
+  let design = TimelineDesign.tandem
+  skim.setUp(studio, design: design, width: size.width, reviewing: false, selectSample: false)
+  @MainActor func comparison() -> ShotComparison {
+    let map = skim.map(studio, design, width: size.width)
+    let preview = skim.pointer.map { ReelFrame(map.frame(at: $0), in: studio.clips) }
+    return ShotComparison(
+      clips: studio.clips, playhead: studio.playheadFrame, preview: preview, pin: 0)
   }
-}
-
-@Test func pairedLanesAndSoundCanBeSelectedIndependently() {
-  for design in TimelineDesign.paired {
-    for width: CGFloat in [375, 1216] {
-      var rail = RailLayout(design: design, width: width, height: 180)
-      #expect(rail.layered == design.startsLayered)
-      #expect(rail.sound == design.startsWithSound)
-      for layered in [false, true] {
-        for sound in [false, true] {
-          rail.layerOverride = layered
-          rail.soundOverride = sound
-          #expect((rail.lane > 0) == sound)
-          #expect(rail.top(0) == rail.top(2))
-          #expect((rail.top(1) > rail.top(0)) == layered)
-          #expect(rail.top(1) + rail.imageH <= rail.height - rail.lane + 0.001)
-          #expect(rail.minimum > 0)
-        }
-      }
-    }
-  }
-}
-
-@Test func liveSkimsAndNewPinsTakePriorityOverAProgramCrop() {
-  var settings = ComparisonSettings()
-  settings.linked = true
-  settings.divider = 0.21
-  settings.corner = CGPoint(x: 0, y: 1)
-  settings.aim = CGPoint(x: 0.7, y: 0.4)
-  #expect(settings.showsProgramCrop(skimming: false))
-  #expect(!settings.showsProgramCrop(skimming: true))
-  #expect(settings.showsProgramCrop(skimming: false))
-  settings.pinChanged()
-  #expect(!settings.showsProgramCrop(skimming: false))
-  #expect(settings.divider == 0.21)
-  #expect(settings.aim == CGPoint(x: 0.7, y: 0.4))
-  #expect(settings.corner == CGPoint(x: 0, y: 1))
-}
-
-@Test func shelfAndFloatingPreviewShareGeometry() {
-  for size in [CGSize(width: 374, height: 440), CGSize(width: 1216, height: 436)] {
-    let layout = ShelfLayout(width: size.width, height: size.height)
-    let topMargin = (size.height - layout.top - layout.bottom - layout.gap) / 2
-    #expect(layout.clearance >= layout.bottom)
-    #expect(abs(size.height - layout.clearance - topMargin - layout.top - layout.gap) < 0.001)
-  }
+  let before = comparison()
+  #expect(before.isPinned)
+  #expect(before.candidate.time == 0)
+  skim.handle(.hover(CGPoint(x: 340, y: 12)), studio: studio, design: design, size: size)
+  let during = comparison()
+  let preview = try #require(during.preview)
+  #expect(during.candidate == preview)
+  #expect(during.candidate != before.candidate)
+  #expect(during.picture == before.picture)
+  #expect(during.reference == before.reference)
+  #expect(during.outgoing == before.outgoing)
+  #expect(during.incoming == before.incoming)
+  skim.handle(.leave, studio: studio, design: design, size: size)
+  #expect(comparison().candidate == before.candidate)
+  #expect(studio.time == savedTime)
+  #expect(studio.revision == savedRevision)
 }

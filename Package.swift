@@ -7,8 +7,7 @@ let package = Package(
     products: [.executable(name: "EdiJoon", targets: ["StudioApp"])],
     targets: [
         .target(name: "CutCore", publicHeadersPath: "include"),
-        .executableTarget(name: "StudioApp", dependencies: ["CutCore"], path: "Sources/Studio",
-                          resources: [.process("Art")]),
+        .executableTarget(name: "StudioApp", dependencies: ["CutCore"], path: "Sources/Studio"),
         .testTarget(name: "CutCoreTests", dependencies: ["CutCore", "StudioApp"])
     ],
     swiftLanguageModes: [.v5],

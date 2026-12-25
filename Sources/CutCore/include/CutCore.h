@@ -34,6 +34,8 @@ bool EJCutRead(const EJCut * _Nonnull cut, ptrdiff_t index, EJSegment * _Nonnull
 // Both accessors return -1 for invalid indices. A sequential cut uses layer 0.
 int64_t EJCutPosition(const EJCut * _Nonnull cut, ptrdiff_t index);
 int32_t EJCutLayer(const EJCut * _Nonnull cut, ptrdiff_t index);
+// 0 original, 1 monochrome, 2 warm, 3 cool, 4 vivid. Invalid indices return -1.
+int32_t EJCutEffect(const EJCut * _Nonnull cut, ptrdiff_t index);
 
 // Commands target a stable segment ID at the specified revision. Trim uses
 // absolute source frames and keeps the project position of a layered segment.
@@ -46,6 +48,21 @@ bool EJCutRemove(EJCut * _Nonnull cut, uint64_t rev, uint64_t id);
 bool EJCutMove(EJCut * _Nonnull cut, uint64_t rev, uint64_t id, ptrdiff_t finalIndex);
 bool EJCutPlace(EJCut * _Nonnull cut, uint64_t rev, uint64_t id, int32_t layer, int64_t position);
 bool EJCutGain(EJCut * _Nonnull cut, uint64_t rev, uint64_t id, double gain);
+
+// Layered edits address [offset, offset + frames) relative to the named clip.
+// Each edit takes one undo. Moves and effects retain the selected piece's ID.
+// Deletion leaves a gap and keeps that ID on the first remaining fragment.
+bool EJCutDeleteRange(EJCut * _Nonnull cut, uint64_t rev, uint64_t id, int64_t offset, int64_t frames);
+bool EJCutMoveRange(EJCut * _Nonnull cut, uint64_t rev, uint64_t id, int64_t offset, int64_t frames,
+                    int32_t layer, int64_t position);
+bool EJCutRangeGain(EJCut * _Nonnull cut, uint64_t rev, uint64_t id, int64_t offset, int64_t frames,
+                    double gain);
+bool EJCutRangeEffect(EJCut * _Nonnull cut, uint64_t rev, uint64_t id, int64_t offset, int64_t frames,
+                      int32_t effect);
+// Paste at an absolute project position. The appended segment receives a fresh ID.
+bool EJCutInsert(EJCut * _Nonnull cut, uint64_t rev, const EJSegment * _Nonnull segment,
+                 int32_t effect, int32_t layer, int64_t position);
+
 bool EJCutCanUndo(const EJCut * _Nonnull cut);
 bool EJCutCanRedo(const EJCut * _Nonnull cut);
 bool EJCutUndo(EJCut * _Nonnull cut, uint64_t rev);

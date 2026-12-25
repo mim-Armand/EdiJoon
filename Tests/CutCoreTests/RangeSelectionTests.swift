@@ -286,3 +286,121 @@ import Testing
   r.send(.rangeEnd(r.location(205, .video)))
   #expect(r.skim.strength == 0 && r.skim.hasRange)
 }
+
+@Test @MainActor func resizeBothEndsKeepsTheOtherFrameFixedAndNeverEditsTheClip() throws {
+  for kind in [TrackKind.video, .audio] {
+    for reversed in [false, true] {
+      let r = RangeRoom()
+      let original = r.studio.clips
+      let parked = r.studio.playheadFrame
+      r.send(.rangeStart(r.location(reversed ? 190 : 150, kind)))
+      r.send(.rangeEnd(r.location(reversed ? 150 : 190, kind)))
+      func resize(_ edge: RangeEdge, to frame: Int) throws {
+        let range = try #require(r.skim.selection.value)
+        // Grab off-center and cross onto another layer while dragging.
+        var down = r.location(range.frame(edge), kind)
+        down.x += 5
+        var up = r.location(frame, kind, 1)
+        up.x += 5
+        r.send(.resizeStart(edge, down))
+        #expect(r.skim.selection.activeEdge == edge)
+        r.send(.rangeDrag(down))
+        #expect(r.skim.selection.value == range)
+        r.send(.rangeEnd(up))
+        #expect(!r.skim.selection.active)
+      }
+      try resize(.start, to: 127)
+      #expect(r.skim.selection.value?.frames == 127..<191)
+      try resize(.end, to: 204)
+      #expect(r.skim.selection.value?.frames == 127..<205)
+      try resize(.end, to: 110)
+      #expect(r.skim.selection.value?.frames == 127..<128)
+      try resize(.end, to: 440)
+      #expect(r.skim.selection.value?.frames == 127..<255)
+      try resize(.start, to: 300)
+      #expect(r.skim.selection.value?.frames == 254..<255)
+      try resize(.start, to: 10)
+      #expect(r.skim.selection.value?.frames == 105..<255)
+      #expect(r.studio.clips == original && r.studio.revision == 0)
+      #expect(r.studio.playheadFrame == parked)
+    }
+  }
+}
+
+@Test @MainActor func gripCancellationRestoresTheSelectionAndKeepsAudioHeightStable() throws {
+  let r = RangeRoom()
+  r.send(.rangeStart(r.location(120, .audio)))
+  r.send(.rangeEnd(r.location(182, .audio)))
+  let committed = try #require(r.skim.selection.value)
+  let focused = r.layout
+  r.send(.hover(r.location(280, .video, 1)))
+  r.send(.leave)
+  #expect(r.layout == focused && r.skim.pointer == nil)
+  #expect(r.skim.strength == 0 && r.skim.audioFocus == 0)
+  let driver = TimelineGestureDriver()
+  driver.size = r.size
+  driver.input = TimelineInput(
+    moveTool: false, isHandle: { _ in false },
+    rangeHandle: { point, mouse in
+      SelectionHandles(range: committed, layout: r.layout, map: r.map).hit(point, mouse: mouse)
+    }, event: r.send)
+  let box = focused.selectionBox(committed, map: r.map)
+  driver.down(CGPoint(x: box.minX, y: box.midY), time: 0, mouse: false, double: false)
+  driver.drag(CGPoint(x: r.map.x(148), y: 0), time: 0.02)
+  #expect(r.skim.selection.value?.frames == 148..<183)
+  driver.cancel()
+  #expect(r.skim.selection.value == committed)
+  #expect(r.layout == focused && r.skim.hasRange)
+  r.send(.beginInspection)
+  #expect(!r.skim.hasRange && r.skim.audioFocus == nil)
+  r.send(.hover(r.location(160, .video)))
+  #expect(r.skim.pointer != nil)
+}
+
+@Test @MainActor func gripsKeepSingleFramesReachableAndIgnoreOffscreenBoundaries() throws {
+  let r = RangeRoom(width: 342)
+  for frame in [0, 175, 689] {
+    let layer = try #require(r.studio.clips.first(where: { $0.contains(frame) })?.layer)
+    let point = r.location(frame, .video, layer)
+    r.send(.rangeStart(point))
+    r.send(.rangeEnd(point))
+    let range = try #require(r.skim.selection.value)
+    let handles = SelectionHandles(range: range, layout: r.layout, map: r.map)
+    let left = try #require(handles.start)
+    let right = try #require(handles.end)
+    #expect(right - left >= 19.99 && left >= 5 && right <= r.size.width - 5)
+    for mouse in [false, true] {
+      #expect(handles.hit(CGPoint(x: left, y: point.y), mouse: mouse) == .start)
+      #expect(handles.hit(CGPoint(x: right, y: point.y), mouse: mouse) == .end)
+      #expect(handles.hit(CGPoint(x: right, y: 0), mouse: mouse) == nil)
+    }
+  }
+  r.send(.rangeStart(r.location(120, .video)))
+  r.send(.rangeEnd(r.location(195, .video)))
+  let range = try #require(r.skim.selection.value)
+  r.skim.viewport = TimeViewport(zoom: 10, offset: 150.0 / 690)
+  let handles = SelectionHandles(range: range, layout: r.layout, map: r.map)
+  #expect(handles.start == nil && handles.end != nil)
+  let down = CGPoint(x: try #require(handles.end), y: handles.box.midY)
+  r.send(.resizeStart(.end, down))
+  r.send(.rangeEnd(CGPoint(x: r.map.x(184), y: down.y)))
+  #expect(r.skim.selection.value?.frames == 120..<184)
+}
+
+@Test @MainActor func rangeNudgesRespectVisibleCutAndStaleEdits() throws {
+  let r = RangeRoom()
+  try #require(r.studio.place(id: 3, layer: 1, at: 135))
+  r.video = false
+  r.send(.rangeStart(r.location(110, .video)))
+  r.send(.rangeEnd(r.location(133, .video)))
+  r.skim.selection.nudge(.start, by: -1, studio: r.studio)
+  r.skim.selection.nudge(.end, by: 1, studio: r.studio)
+  r.skim.selection.nudge(.end, by: 1, studio: r.studio)
+  #expect(r.skim.selection.value?.frames == 109..<135)
+  r.send(.resizeStart(.end, r.location(134, .video)))
+  r.send(.rangeDrag(r.location(200, .video)))
+  #expect(r.skim.selection.value?.frames == 109..<135)
+  r.studio.volume(0.7)
+  r.send(.rangeEnd(r.location(130, .video)))
+  #expect(!r.skim.hasRange && r.skim.selection.value == nil)
+}

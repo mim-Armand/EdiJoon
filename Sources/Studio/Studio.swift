@@ -10,6 +10,7 @@ struct Clip: Identifiable, Hashable {
   var sourceStart: Double = 0
   var position = 0
   var layer = 0
+  var look: VideoLook = .original
   var frames: Int { Int((duration * Studio.fps).rounded()) }
   var end: Int { position + frames }
   func contains(_ frame: Int) -> Bool { position <= frame && frame < end }
@@ -85,6 +86,7 @@ final class Studio: ObservableObject {
   @Published var playing = false
   @Published var sheet = false
   @Published var notice: String?
+  @Published private(set) var clipboard: RangeFragment?
 
   init(motion: Bool = false, independent: Bool = false) {
     self.motion = motion
@@ -120,7 +122,7 @@ final class Studio: ObservableObject {
         id: Int(item.id), art: art, title: (motion ? reel : titles)[art],
         duration: Double(item.frames) / fps, gain: item.gain,
         sourceStart: Double(item.start) / fps, position: Int(EJCutPosition(cut, i)),
-        layer: Int(EJCutLayer(cut, i)))
+        layer: Int(EJCutLayer(cut, i)), look: VideoLook(rawValue: EJCutEffect(cut, i)) ?? .original)
     }
   }
 
@@ -335,5 +337,112 @@ final class Studio: ObservableObject {
       EJCutDisplayBins(UInt32(truncatingIfNeeded: seed), $0.baseAddress!, $0.count)
     }
     return heights.map(Double.init)
+  }
+}
+
+/// Editing copies a source interval and its settings. No rendered frames or
+/// external pasteboard contents are retained.
+struct RangeFragment: Equatable {
+  let art: Int
+  let source: Int
+  let frames: Int
+  let layer: Int
+  let look: VideoLook
+  let gain: Double
+  let kind: TrackKind
+
+  init?(_ range: ClipRange, in studio: Studio) {
+    guard studio.independent, range.valid(in: studio) else { return nil }
+    let clip = studio.clips[range.index]
+    guard range.frames.lowerBound >= clip.position, range.frames.upperBound <= clip.end else {
+      return nil
+    }
+    art = clip.art
+    source =
+      Int((clip.sourceStart * Studio.fps).rounded()) + range.frames.lowerBound - clip.position
+    frames = range.frames.count
+    layer = clip.layer
+    look = clip.look
+    gain = clip.gain
+    kind = range.kind
+  }
+}
+
+enum RangeEdit {
+  case cut, copy, delete
+  case move(layer: Int, position: Int)
+  case look(VideoLook)
+  case gain(Double)
+}
+
+extension Studio {
+  /// Validate against the portions that remain after lifting the range.
+  /// Adjacent frames and overlaps on the other layer are always legal.
+  func fits(_ fragment: RangeFragment, lifting range: ClipRange? = nil, layer: Int, at start: Int)
+    -> Bool
+  {
+    guard independent, (0...1).contains(layer), start >= 0,
+      start <= 24 * 60 * 60 * Int(Self.fps) - fragment.frames
+    else { return false }
+    let end = start + fragment.frames
+    return !clips.contains { clip in
+      guard layer == clip.layer, start < clip.end, clip.position < end else { return false }
+      guard let range, clip.id == range.id else { return true }
+      return (clip.position < range.frames.lowerBound && start < range.frames.lowerBound)
+        || (clip.end > range.frames.upperBound && end > range.frames.upperBound)
+    }
+  }
+
+  @discardableResult
+  func editRange(_ action: RangeEdit, _ range: ClipRange) -> Bool {
+    guard let fragment = RangeFragment(range, in: self) else { return false }
+    let id = UInt64(range.id)
+    let first = range.frames.lowerBound
+    let offset = Int64(first - clips[range.index].position)
+    let count = Int64(fragment.frames)
+    var destination = first
+    var preferred: Int? = range.id
+    switch action {
+    case .copy:
+      clipboard = fragment
+      return true
+    case .cut, .delete:
+      guard EJCutDeleteRange(timeline, revision, id, offset, count) else { return false }
+      if case .cut = action { clipboard = fragment }
+      preferred = nil
+    case .move(let layer, let position):
+      guard fits(fragment, lifting: range, layer: layer, at: position),
+        EJCutMoveRange(timeline, revision, id, offset, count, Int32(layer), Int64(position))
+      else { return false }
+      destination = position
+    case .look(let look):
+      guard range.kind == .video,
+        EJCutRangeEffect(timeline, revision, id, offset, count, look.rawValue)
+      else { return false }
+      if range.frames.contains(playheadFrame) { destination = playheadFrame }
+    case .gain(let gain):
+      guard range.kind == .audio,
+        EJCutRangeGain(timeline, revision, id, offset, count, gain)
+      else { return false }
+      if range.frames.contains(playheadFrame) { destination = playheadFrame }
+    }
+    clips = Self.read(timeline, motion: motion)
+    seek(
+      Double(destination) / Self.fps,
+      preferring: preferred.flatMap { id in clips.firstIndex { $0.id == id } })
+    return true
+  }
+
+  @discardableResult
+  func paste(layer: Int, at position: Int) -> Bool {
+    guard let f = clipboard, fits(f, layer: layer, at: position) else { return false }
+    var item = EJSegment(
+      id: 0, source: Int32(f.art), sourceFrames: Int64(5 * Self.fps),
+      start: Int64(f.source), frames: Int64(f.frames), gain: f.gain)
+    guard EJCutInsert(timeline, revision, &item, f.look.rawValue, Int32(layer), Int64(position))
+    else { return false }
+    clips = Self.read(timeline, motion: motion)
+    seek(Double(position) / Self.fps, preferring: clips.count - 1)
+    return true
   }
 }

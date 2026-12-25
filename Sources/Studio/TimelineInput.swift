@@ -2,6 +2,7 @@ import SwiftUI
 
 enum TimelineEvent: Equatable {
   case press
+  case beginInspection
   case hover(CGPoint)
   case leave
   case stage(CGPoint)
@@ -11,6 +12,7 @@ enum TimelineEvent: Equatable {
   case coast(CGFloat)
   case zoom(CGFloat, CGFloat)
   case rangeStart(CGPoint)
+  case resizeStart(RangeEdge, CGPoint)
   case rangeDrag(CGPoint)
   case rangeEnd(CGPoint?)
   case reorderStart(CGPoint)
@@ -21,6 +23,7 @@ enum TimelineEvent: Equatable {
 struct TimelineInput {
   let moveTool: Bool
   let isHandle: (CGPoint) -> Bool
+  var rangeHandle: (CGPoint, Bool) -> RangeEdge? = { _, _ in nil }
   var canSelect: (CGPoint) -> Bool = { _ in false }
   var canMove: (CGPoint) -> Bool = { _ in true }
   let event: (TimelineEvent) -> Void
@@ -83,6 +86,13 @@ final class TimelineGestureDriver {
     #endif
     // Resolve the intent once, before the pointer can cross another row or
     // hover magnification changes the geometry beneath a stationary press.
+    if !panOnly, let edge = input.rangeHandle(p, mouse) {
+      // Capture even a sub-threshold drag. A single frame may be only one
+      // point wide, and a long hold on a grip must never move the clip.
+      mode = .selecting
+      send(.resizeStart(edge, p))
+      return
+    }
     let movable = !panOnly && input.canMove(p)
     handle = movable && input.isHandle(p)
     grabbed = movable && (input.moveTool || double || repeated || (mouse && handle))
@@ -99,6 +109,7 @@ final class TimelineGestureDriver {
         self.beginMove()
       } else {
         self.mode = .inspecting
+        self.send(.beginInspection)
         self.send(.hover(self.last))
       }
     }
