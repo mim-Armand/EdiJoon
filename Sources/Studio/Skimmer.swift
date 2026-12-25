@@ -2,14 +2,44 @@ import SwiftUI
 
 enum TimelineDesign: Int, CaseIterable, Identifiable {
   case glide, loupe, match, tide, slate, navigator, theatre, stagger, shuttle
+  case tandem, balance, inset, triptych, wipe, shelf, portrait, switcher, detail, cascade, scope,
+    cinema
   var id: Int { rawValue }
-  var number: String { String(format: "%02d", id + 1) }
+  static let original = Array(allCases.prefix(while: { $0 != .tandem }))
+  static let paired = Array(allCases.dropFirst(original.count))
+  var isPaired: Bool { id >= Self.tandem.rawValue }
+  var group: [TimelineDesign] { isPaired ? Self.paired : Self.original }
+  var position: Int { isPaired ? id - Self.tandem.rawValue : id }
+  var number: String { String(format: "%02d", position + 1) }
+  func adjacent(_ step: Int) -> Self {
+    let count = group.count
+    return group[(position + count + step % count) % count]
+  }
+  var timeProfile: Int { isPaired ? [0, 2, 6, 7, 3, 4, 5, 0, 8, 1, 6, 2][position] : id }
+  var startsLayered: Bool {
+    [.stagger, .tandem, .triptych, .wipe, .switcher, .cascade, .scope].contains(self)
+  }
+  var startsWithSound: Bool {
+    [.tandem, .balance, .inset, .shelf, .portrait, .detail, .scope].contains(self)
+  }
+  enum BarPlacement { case abovePicture, aboveTracks, belowTracks }
+  var barPlacement: BarPlacement {
+    switch self {
+    case .triptych, .shelf, .scope: .abovePicture
+    case .navigator, .balance, .wipe, .switcher, .detail: .aboveTracks
+    default: .belowTracks
+    }
+  }
+  var immersive: Bool { self == .cinema || self == .theatre }
+
   var name: String { String(describing: self).capitalized }
-  var light: Bool { self == .loupe || self == .slate }
+  var light: Bool { [.loupe, .slate, .shelf, .cascade].contains(self) }
   var surface: Color {
     Color(
       hex: [
         0x141517, 0xe8e5df, 0x161819, 0x0c1d25, 0xf9f7f1, 0x14171f, 0x080909, 0x17161c, 0x101113,
+        0x101217, 0x101417, 0x121822, 0x17151a, 0x101113, 0xeeeae2, 0x11181b, 0x15151b, 0x0e181b,
+        0xf3efe9, 0x090a0d, 0x090a0a,
       ][id])
   }
   var ink: Color { light ? Color(hex: 0x20201e) : Color(hex: 0xf7f8fa) }
@@ -17,13 +47,20 @@ enum TimelineDesign: Int, CaseIterable, Identifiable {
     Color(
       hex: [
         0x56e3cc, 0x1355ce, 0xffb455, 0x85f0ee, 0xad4321, 0xaab8ff, 0xfff0ac, 0xe7b0fe, 0xdafa58,
+        0x60e5cd, 0xffba66, 0xacbaff, 0xdbb6ff, 0xdef987, 0x17645f, 0x8de4ee, 0xb5b8ff, 0x6fe6bf,
+        0x86402e, 0xfebf6d, 0xf6e3b9,
       ][id])
   }
   var head: Color { light ? Color(hex: 0xc44321) : Color(hex: 0xff685f) }
-  var radius: CGFloat { [9, 3, 3, 6, 12, 5, 6, 8, 3][id] }
-  var first: Int { [1, 0, 3, 2, 4, 5, 3, 1, 5][id] }
-  var review: Int { [2, 1, 4, 1, 3, 4, 2, 3, 5][id] }
-  var scale: Double { [1.22, 1.12, 1.42, 1.32, 1.0, 2.5, 1.12, 1.0, 1.85][id] }
+  var radius: CGFloat { [9, 3, 3, 6, 12, 5, 6, 8, 3, 7, 4, 9, 6, 5, 4, 10, 6, 4, 10, 3, 7][id] }
+  var first: Int { [1, 0, 3, 2, 4, 5, 3, 1, 5, 1, 3, 2, 4, 0, 3, 1, 2, 4, 1, 3, 5][id] }
+  var review: Int { [2, 1, 4, 1, 3, 4, 2, 3, 5, 2, 4, 1, 2, 1, 2, 2, 3, 3, 3, 2, 4][id] }
+  var scale: Double {
+    [
+      1.22, 1.12, 1.42, 1.32, 1.0, 2.5, 1.12, 1.0, 1.85, 1.33, 1.64, 1.5, 1.14, 1.75, 1.34, 1.24,
+      1.14, 2.18, 1.22, 1.3, 1.48,
+    ][id]
+  }
   var hint: String {
     [
       "Follow the hairline while both ends of the filmstrip stay visible.",
@@ -35,6 +72,18 @@ enum TimelineDesign: Int, CaseIterable, Identifiable {
       "Review footage without taking the picture out of view.",
       "Alternate shots between lanes to separate adjacent handles.",
       "Check the two frames on either side of the hairline.",
+      "Keep a large program monitor beside the skim and both neighboring shots.",
+      "Compare two shots at the same size. Drag their seam to change the balance.",
+      "Drag the floating reference to a clear corner of the picture.",
+      "Inspect the neighboring OUT and IN frames around the current picture.",
+      "Move the comparison divider across the two frames.",
+      "Use the shelf below the picture to check either side of the shot.",
+      "Drag the vertical frame over the original. Tap the crop to check the original or the reference.",
+      "Choose a reference from the contact sheet. A skim temporarily takes its place.",
+      "Drag the focus box. Tap the magnified view to compare the original or the reference.",
+      "Bring a neighboring card to the front to inspect its boundary frame.",
+      "Compare two wide frames aligned vertically. Tap the lower frame to jump there.",
+      "Maximize the main picture and tuck the comparison into a corner.",
     ][id]
   }
 }
@@ -139,7 +188,8 @@ struct ClipDrag: Equatable {
   func map(_ studio: Studio, _ d: TimelineDesign, width: CGFloat) -> TimelineMap {
     TimelineMap(
       viewport: viewport,
-      lens: TimeLens(width: max(1, width), focus: focus, strength: strength, profile: d.id),
+      lens: TimeLens(
+        width: max(1, width), focus: focus, strength: strength, profile: d.timeProfile),
       frames: max(1, Int((studio.duration * Studio.fps).rounded())))
   }
   func setUp(
@@ -153,7 +203,9 @@ struct ClipDrag: Equatable {
       studio.select(i)
     }
     let anchor = studio.time / studio.duration
-    let magnification = width < 650 ? max(2.45, d.scale * 1.4) : d.scale
+    let magnification =
+      width < 650
+      ? (d.isPaired ? min(2.4, max(1.8, d.scale * 1.3)) : max(2.45, d.scale * 1.4)) : d.scale
     viewport = TimeViewport()
     viewport.magnify(magnification, at: anchor)
     let i = studio.clips.firstIndex(where: { $0.art == d.review }) ?? studio.selected

@@ -6,10 +6,17 @@ struct RailLayout {
   let design: TimelineDesign
   let width: CGFloat
   let height: CGFloat
+  var layerOverride: Bool? = nil
+  var soundOverride: Bool? = nil
+  var layered: Bool { layerOverride ?? design.startsLayered }
+  var sound: Bool { soundOverride ?? design.startsWithSound }
   var phone: Bool { width < 650 }
-  var ruler: CGFloat { design == .theatre ? 21 : 32 }
+  var ruler: CGFloat { design.isPaired ? (height < 115 ? 22 : 27) : (design == .theatre ? 21 : 32) }
   var lane: CGFloat {
-    switch design {
+    if design.isPaired {
+      return sound ? min(height * 0.27, design == .balance ? 57 : (layered ? 31 : 40)) : 0
+    }
+    return switch design {
     case .glide: 52
     case .tide: max(60, (height - ruler) * 0.62)
     case .slate: 36
@@ -21,13 +28,16 @@ struct RailLayout {
   }
   var imageH: CGFloat {
     let h = height - ruler - lane
-    return max(12, design == .stagger ? (h - 8) / 2 : h)
+    return max(12, layered ? (h - 8) / 2 : h)
   }
   func top(_ i: Int) -> CGFloat {
-    ruler + (design == .stagger && i % 2 == 1 ? imageH + 8 : 0)
+    ruler + (layered && i % 2 == 1 ? imageH + 8 : 0)
   }
   var minimum: CGFloat {
-    min(
+    if design.isPaired {
+      return min(phone ? 71 : 115, max(phone ? 43 : 54, imageH * (layered ? 1.5 : 1.12)))
+    }
+    return min(
       phone ? 67 : 107,
       max(
         phone ? 43 : 60, imageH * [0.94, 1.03, 0.91, 1.25, 0.99, 1.22, 1.32, 1.23, 1.04][design.id])
@@ -102,7 +112,7 @@ extension ShotSpan {
   }
 }
 
-private struct Miniature: View, Equatable {
+struct Miniature: View, Equatable {
   let art: Int
   let frame: Int
   @MainActor static let cache: NSCache<NSNumber, ImageBox> = {
@@ -301,7 +311,15 @@ struct FrameRail: View {
     let head = map.x(Double(studio.playheadFrame) + 0.5)
     ZStack(alignment: .topLeading) {
       Ticks(map: map, d: d, head: head).frame(width: w, height: layout.ruler)
-      if d == .stagger { bridges(spans) }
+      if layout.layered {
+        if d.isPaired {
+          ForEach(0..<2, id: \.self) { lane in
+            RoundedRectangle(cornerRadius: 6).fill(d.ink.opacity(0.037))
+              .frame(width: w, height: layout.imageH).offset(y: layout.top(lane))
+          }
+        }
+        bridges(spans)
+      }
       ForEach(spans) { s in
         FilmClip(
           d: d, span: s, layout: layout, map: map, keys: skim.keys[s.clip.art] ?? [],
@@ -317,7 +335,7 @@ struct FrameRail: View {
             .offset(x: max(0, s.left) + 5, y: h - 28)
         }
       }
-      if [.glide, .navigator, .tide].contains(d) {
+      if layout.sound || [.glide, .navigator, .tide].contains(d) {
         SoundLane(map: map, d: d, shots: spans).frame(width: w, height: layout.lane - 6).offset(
           y: h - layout.lane + 6)
       }

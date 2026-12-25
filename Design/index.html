@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="dark">
-<title>EdiJoon · Timeline studies</title>
+<title>EdiJoon · New timelines</title>
 <style>
   :root {
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
@@ -50,7 +50,7 @@
     transition: color .16s, background .16s, transform .22s var(--ease);
   }
   button:active { transform: scale(.97) }
-  button:focus-visible, .jump:focus-within, .viewport:focus-visible, a:focus-visible {
+  button:focus-visible, .jump:focus-within, .brand:focus-within, .viewport:focus-visible, a:focus-visible {
     outline: 2px solid var(--accent); outline-offset: 3px;
   }
   svg { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round }
@@ -63,12 +63,17 @@
     border-bottom: 1px solid #ffffff0d;
   }
   .brand, .tools, .modes, .caption, .jump, .gesture, .counter { display: flex; align-items: center }
-  .brand { gap: 10px; font-size: 19px; font-weight: 650; letter-spacing: -.8px }
-  .brand svg { width: 26px; height: 26px; fill: var(--accent); stroke: none }
-  .brand small {
-    padding-left: 15px; margin-left: 5px; border-left: 1px solid #ffffff28;
-    font-size: 13px; font-weight: 450; color: var(--muted); letter-spacing: -.1px;
+  .brand {
+    justify-self: start; position: relative; gap: 8px; height: 38px; border-radius: 8px;
+    font-size: 19px; font-weight: 650; letter-spacing: -.8px; white-space: nowrap;
   }
+  .brand svg:first-child { width: 26px; height: 26px; fill: var(--accent); stroke: none }
+  .brand small {
+    padding-left: 13px; margin-left: 5px; border-left: 1px solid #ffffff28;
+    font-size: 13px; font-weight: 500; color: #c0c3ca; letter-spacing: -.1px;
+  }
+  .brand .chevron { width: 15px; height: 15px; color: var(--muted); margin-left: -3px }
+  .brand:hover small, .brand:hover .chevron { color: var(--accent) }
   .context { display: flex; align-items: center; align-self: stretch; gap: clamp(14px,2vw,34px) }
   #review {
     gap: 9px; min-height: 36px; color: var(--muted);
@@ -182,7 +187,7 @@
   .zoomed .viewport:active { cursor: grabbing }
   .zoomed .shot { width: min(200cqw, calc(200cqh * var(--ratio))); max-width: none; max-height: none; border-radius: 0; box-shadow: none }
   .focused .bar { position: fixed; z-index: 3; top: 12px; right: 12px; height: auto; display: flex; padding: 3px; border-radius: 11px; box-shadow: 0 1px 12px #0004 }
-  .focused .brand, .focused .devices, .focused .modes, .focused .caption, .focused #help { display: none }
+  .focused .brand, .focused .devices, .focused .modes, .focused .caption, .focused #help, .focused #watch { display: none }
   .focused .context { padding-left: 8px }
   .focused.archive .context { display: none }
   .focused main { height: 100vh; height: 100dvh; min-height: 220px }
@@ -192,6 +197,12 @@
     overflow-y: auto; padding: clamp(20px,4vh,46px) var(--edge) 6vh; display: grid;
     grid-template-columns: repeat(3,minmax(0,1fr)); gap: 32px clamp(22px,2vw,44px);
     align-content: start; max-width: 2100px; width: 100%; margin: 0 auto;
+  }
+  @media (min-width: 1200px) {
+    [data-series="fusions"]:not([data-device="iphone"]) .grid {
+      grid-template-columns: repeat(4,minmax(0,1fr));
+      padding-block: clamp(24px,3.8vh,46px); gap: clamp(24px,3.8vh,42px) clamp(22px,1.9vw,42px);
+    }
   }
   .card { min-width: 0; flex-direction: column; align-items: stretch; gap: 14px; text-align: left }
   .card:focus-visible { outline-offset: 8px }
@@ -235,10 +246,16 @@
   dialog .about { display: block; line-height: 1.5; color: #bfc2ca; margin-bottom: 6px }
   dialog a { color: var(--accent); display: inline-block; margin-top: 12px }
   kbd { display: inline-block; color: #fff; background: #ffffff0b; border: 1px solid #ffffff21; border-radius: 5px; padding: 3px 6px; font: 12px ui-monospace, monospace }
-  @media (max-width: 1150px) {
-    .brand small { display: none }
+  @media (min-width: 941px) and (max-width: 1365px) {
+    .bar { column-gap: 14px }
+  }
+  @media (max-width: 1279px) {
+    .brand span { display: none }
+    .brand small { margin: 0; padding: 0; border: 0 }
     .modes button { padding: 0 11px }
-    :root { --phones: 5 }
+  }
+  @media (max-width: 1150px) {
+    :root { --phones: 4 }
   }
   @media (max-width: 1050px) {
     .caption { display: grid; grid-template-columns: 1fr auto; gap: 6px; padding: 18px 0 22px }
@@ -255,7 +272,7 @@
     .tools { gap: 0 }
   }
   @media (max-width: 940px) {
-    :root { --bar-height: 96px; --phones: 4 }
+    :root { --bar-height: 96px }
     .bar { grid-template-columns: 1fr auto 1fr; grid-template-rows: 52px 43px }
     .context { grid-row: 2; grid-column: 1/-1; justify-content: center; min-width: 0 }
     .devices { width: min(330px,100%); flex-shrink: 1; min-width: 0 }
@@ -278,8 +295,8 @@
   }
   @media (max-width: 570px) {
     :root { --phones: 2 }
-    .brand span, [data-device="iphone"] .card-label svg { display: none }
-    .brand svg { width: 24px }
+    .brand small, [data-device="iphone"] .card-label svg { display: none }
+    .brand svg:first-child { width: 24px }
     .bar { grid-template-columns: 1fr auto auto }
     .tool { width: 31px }
     #review { gap: 6px }
@@ -298,6 +315,11 @@
     .devices svg { display: none }
     .bar { column-gap: 7px }
     .modes button { width: 36px }
+  }
+  @media (max-width: 359px) {
+    .modes button { width: 31px }
+    .tool { width: 28px }
+    .brand { gap: 4px }
   }
   @media (max-height: 650px) and (min-width: 941px) {
     :root { --bar-height: 52px }
@@ -339,12 +361,18 @@
   </defs>
 </svg>
 <header class="bar">
-  <div class="brand" title="These are screenshots. Open the native EdiJoon prototype to try the editing gestures.">
+  <label class="brand" title="Choose a collection">
     <svg aria-hidden="true" viewBox="0 0 32 32">
       <path d="M8 3h22l-4.8 6H3.2zm-4.8 10h20l-4.8 6H3.2zm0 10H27l-4.8 6h-19z"/>
     </svg>
-    <span>EdiJoon</span><small>Timeline studies</small>
-  </div>
+    <span>EdiJoon</span><small>New timelines</small>
+    <svg class="chevron" aria-hidden="true"><use href="#down"/></svg>
+    <select id="collection" aria-label="Choose a collection">
+      <option value="fusions">New timelines · 12 designs</option>
+      <option value="timelines">First timelines · 9 designs</option>
+      <option value="archive">Workspaces · 12 designs</option>
+    </select>
+  </label>
   <div class="context">
     <nav class="devices" aria-label="Device">
       <button data-platform="mac" aria-pressed="true" title="Mac (1)"><svg aria-hidden="true"><use href="#mac"/></svg>Mac</button>
@@ -362,7 +390,7 @@
     <button data-mode="compare" aria-label="Compare" aria-pressed="false" title="Compare (C)"><svg aria-hidden="true"><use href="#compare"/></svg><span>Compare</span></button>
   </nav>
   <div class="tools">
-    <button class="tool" id="watch" aria-label="Watch the Glide demo" title="Watch the Glide demo (D)"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M10 8.5 15.5 12 10 15.5Z" fill="currentColor" stroke="none"/></svg><span>Watch demo</span></button>
+    <button class="tool" id="watch" aria-label="Watch the Tandem demo" title="Watch the Tandem demo (D)"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M10 8.5 15.5 12 10 15.5Z" fill="currentColor" stroke="none"/></svg><span>Watch demo</span></button>
     <button class="tool" id="help" aria-label="Keyboard shortcuts" title="Keyboard shortcuts (?)"><svg aria-hidden="true"><use href="#question"/></svg></button>
     <button class="tool" id="zoom" aria-label="Zoom in" aria-pressed="false" title="Zoom in (Z)"><svg aria-hidden="true"><use href="#plus"/></svg></button>
     <button class="tool" id="focus" aria-label="Expand" aria-pressed="false" title="Expand (F)"><svg aria-hidden="true"><use href="#expand"/></svg></button>
@@ -403,7 +431,7 @@
   <p>First or last design <span><kbd>Home</kbd> <kbd>End</kbd></span></p>
   <p>Mac, iPad or iPhone <span><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd></span></p>
   <p id="review-help">Rest or skim <kbd>R</kbd></p>
-  <p id="demo-help">Watch Glide <kbd>D</kbd></p>
+  <p id="demo-help">Watch demo <kbd>D</kbd></p>
   <p>Single view <kbd>S</kbd></p>
   <p>Grid <kbd>G</kbd></p>
   <p>Compare <kbd>C</kbd></p>
@@ -412,24 +440,43 @@
   <p>Expand or restore <kbd>F</kbd></p>
   <p>Go back <kbd>Esc</kbd></p>
   <p>Keyboard shortcuts <kbd>?</kbd></p>
-  <a id="other-studies" href="?archive">View the original design studies</a>
+  <a id="other-studies" href="?timelines">View the first nine timelines</a>
 </dialog>
 <dialog id="demo" aria-labelledby="demo-title">
   <button class="tool" aria-label="Close demo" autofocus><svg aria-hidden="true"><use href="#close"/></svg></button>
-  <h1 id="demo-title">Glide · Precision skimming</h1>
-  <video controls playsinline preload="none" aria-describedby="demo-note" src="./Glide.mp4"></video>
-  <p id="demo-note">The first skim leaves the red playhead on the balloon. The second ends with a click, moving the playhead to the whale.</p>
+  <h1 id="demo-title">Tandem · Precision skimming</h1>
+  <video controls playsinline preload="none" aria-describedby="demo-note"></video>
+  <p id="demo-note">Compare the parked frame with the frame under the hairline. The small preview shows one frame before and after it.</p>
 </dialog>
 <script>
 (async () => {
   const $ = (selector, root = document) => root.querySelector(selector);
-  const archive = new URLSearchParams(location.search).has('archive');
-  const series = archive ? 'Design studies' : 'Timeline studies';
-  const data = archive ? 'concepts.js' : 'timelines.js';
-  const folder = archive ? 'shots' : 'timelines';
+  const query = new URLSearchParams(location.search);
+  const archive = query.has('archive');
+  const original = !archive && query.has('timelines');
+  const key = archive ? 'archive' : original ? 'timelines' : 'fusions';
+  const collection = $('#collection');
+  document.body.dataset.series = collection.value = key;
+  const series = collection.selectedOptions[0].textContent.split(' · ')[0];
+  $('.brand small').textContent = series;
+  collection.onchange = () => {
+    const next = collection.value;
+    // Restore the current label when navigating back via the browser cache.
+    collection.value = key;
+    location.href = next === 'fusions' ? './index.html' : '?' + next;
+  };
+  const data = archive ? 'concepts.js' : key + '.js';
+  const folder = archive ? 'shots' : key;
   const review = $('#review');
   const demo = $('#demo'), movie = $('video', demo);
   const watch = $('#watch');
+  if (!archive) movie.src = original ? './Glide.mp4' : './Tandem.mp4';
+  if (original) {
+    watch.title = 'Watch the Glide demo (D)';
+    watch.setAttribute('aria-label', 'Watch the Glide demo');
+    $('#demo-title').textContent = 'Glide · Precision skimming';
+    $('#demo-note').textContent = 'The first skim leaves the red playhead on the balloon. The second ends with a click, moving the playhead to the whale.';
+  }
   watch.onclick = () => {
     demo.showModal();
     movie.currentTime = 0;
@@ -440,11 +487,12 @@
   let skimming = !archive;
   if (archive) {
     document.body.classList.add('archive');
-    $('.brand small').textContent = series;
     review.hidden = $('#review-help').hidden = true;
     watch.hidden = $('#demo-help').hidden = true;
+  }
+  if (original || archive) {
     $('#other-studies').href = './index.html';
-    $('#other-studies').textContent = 'View the timeline studies';
+    $('#other-studies').textContent = 'View the twelve new timelines';
   }
   const concepts = await new Promise(resolve => {
     const script = document.createElement('script');
