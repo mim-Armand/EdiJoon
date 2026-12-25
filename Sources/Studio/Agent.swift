@@ -100,7 +100,15 @@ struct AgentReview: View {
         }
         if let index = targetIndex {
           let target = studio.clips[index]
-          Shot(target.art).frame(height: 144).clipShape(.rect(cornerRadius: 16))
+          Group {
+            if studio.motion {
+              MotionFrame(
+                art: target.art,
+                frame: Int((target.sourceStart * Studio.fps).rounded()) + target.frames / 2)
+            } else {
+              Shot(target.art)
+            }
+          }.frame(height: 144).clipShape(.rect(cornerRadius: 16))
           VStack(alignment: .leading, spacing: 4) {
             Text(target.title).font(.title.bold())
             Text(

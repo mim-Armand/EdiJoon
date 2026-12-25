@@ -7,7 +7,9 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		016E24D31E912B40F67BD2EB /* TimelineInput.swift in Sources */ = {isa = PBXBuildFile; fileRef = 556BEF3F8FB06E4CCF818D8D /* TimelineInput.swift */; };
 		05A7F8EAB03B931A5F19E240 /* 0.png in Resources */ = {isa = PBXBuildFile; fileRef = 0C04F512FAD87264CF1141CA /* 0.png */; };
+		1177B3839E4C65A561F45EF8 /* TimelineMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 49A7F2E03073F1C7654F3D1F /* TimelineMonitor.swift */; };
 		15CDDC1765931AB23FF99C6C /* 1.png in Resources */ = {isa = PBXBuildFile; fileRef = C8835FFEEAE128D72D9A0493 /* 1.png */; };
 		1DE3537CB2B57A8A9A7C2031 /* Alternate.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB624013707A15AC24EC8B7D /* Alternate.swift */; };
 		250C1BD2C629B818F59F1E49 /* Timeline.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF372C9D55C98955C423B5AD /* Timeline.swift */; };
@@ -17,46 +19,69 @@
 		40FD7C76C2FC54F7A9620970 /* 2.png in Resources */ = {isa = PBXBuildFile; fileRef = 212B4BB9753420D09654122F /* 2.png */; };
 		45512D2EC4BEF15240ABE927 /* Workspaces.swift in Sources */ = {isa = PBXBuildFile; fileRef = 502C0EFC625FEA83CEEC4357 /* Workspaces.swift */; };
 		45C18457A43B1BD8548B9C85 /* App.swift in Sources */ = {isa = PBXBuildFile; fileRef = 752E5B84F22CCC24282AEEE1 /* App.swift */; };
+		4DE3A6A1A8ADDB96F040B566 /* MotionReel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3F0BA53201F12457CC2C35BA /* MotionReel.swift */; };
+		53072CB1A92FFC9275EF606E /* TimelineMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 49A7F2E03073F1C7654F3D1F /* TimelineMonitor.swift */; };
 		56607DE7DDE8A09D0C9B3BAF /* Agent.swift in Sources */ = {isa = PBXBuildFile; fileRef = 44AE85A24BAA458927745EE0 /* Agent.swift */; };
+		591065EA3E13430AAD212A90 /* Skimmer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4710B9EDB64E06D7B03738C8 /* Skimmer.swift */; };
 		5A2A4F455A2452FC2C8C861F /* Components.swift in Sources */ = {isa = PBXBuildFile; fileRef = 25CC3E08751DB52F9ECDAB0B /* Components.swift */; };
 		6D8ECCC5118E60C75B3C026E /* 5.png in Resources */ = {isa = PBXBuildFile; fileRef = 141854485A65C146A90AACF6 /* 5.png */; };
+		6FBEEA53D3FEECC189B0460B /* Skimmer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4710B9EDB64E06D7B03738C8 /* Skimmer.swift */; };
 		70DB36DC09591DEF4EE1553F /* Components.swift in Sources */ = {isa = PBXBuildFile; fileRef = 25CC3E08751DB52F9ECDAB0B /* Components.swift */; };
 		7197B0B4A96B2FF9481E99B4 /* Capture.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0C46B4A87AECFA7224B58510 /* Capture.swift */; };
 		7D5B9535D6AB80FE2AF3453D /* Timeline.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF372C9D55C98955C423B5AD /* Timeline.swift */; };
 		8378F551E92A642CB78C4DA3 /* Finishing.swift in Sources */ = {isa = PBXBuildFile; fileRef = 79ACAC0807C31861903C5319 /* Finishing.swift */; };
+		85C3B35195B37096C7EC5C22 /* TimelineInput.swift in Sources */ = {isa = PBXBuildFile; fileRef = 556BEF3F8FB06E4CCF818D8D /* TimelineInput.swift */; };
 		8899AD7A452237825006BEF2 /* 3.png in Resources */ = {isa = PBXBuildFile; fileRef = B531101F3E818B516CC971DD /* 3.png */; };
+		89713A6A0A0D85ED588685DD /* TimelineRoom.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3076611C26288343384E0FAD /* TimelineRoom.swift */; };
 		8EE61609AF3D487DE5A015DA /* 4.png in Resources */ = {isa = PBXBuildFile; fileRef = 594F61E18D716E62E22CEDAC /* 4.png */; };
 		96DC4DC72A1EB3557D0943DB /* 0.png in Resources */ = {isa = PBXBuildFile; fileRef = 0C04F512FAD87264CF1141CA /* 0.png */; };
 		973DFBB0C1BD2B12D405B17E /* Agent.swift in Sources */ = {isa = PBXBuildFile; fileRef = 44AE85A24BAA458927745EE0 /* Agent.swift */; };
+		98A8CE370507A09CBC36CE55 /* TimelineRoom.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3076611C26288343384E0FAD /* TimelineRoom.swift */; };
+		9D4BBF64EB7FC33F191B80F3 /* FrameRail.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9DA35BD9A54CBD5B8CECE727 /* FrameRail.swift */; };
 		A3BEACD80D84D27193D859EA /* Workspaces.swift in Sources */ = {isa = PBXBuildFile; fileRef = 502C0EFC625FEA83CEEC4357 /* Workspaces.swift */; };
+		A63F8259D0131810A43F13CD /* TimeLens.swift in Sources */ = {isa = PBXBuildFile; fileRef = A29D08CB548656C3EF02D5F6 /* TimeLens.swift */; };
 		B4F82CB7497B6964E8E42563 /* Studio.swift in Sources */ = {isa = PBXBuildFile; fileRef = FEACA769BFF7D6E75120C78A /* Studio.swift */; };
+		B5B0DEFD3499C28E5BF21180 /* FrameRail.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9DA35BD9A54CBD5B8CECE727 /* FrameRail.swift */; };
 		BA9A35A2B00FFFDEBE5B1419 /* 4.png in Resources */ = {isa = PBXBuildFile; fileRef = 594F61E18D716E62E22CEDAC /* 4.png */; };
 		BF95AA7F095C6CB3A7BCD3FE /* Studio.swift in Sources */ = {isa = PBXBuildFile; fileRef = FEACA769BFF7D6E75120C78A /* Studio.swift */; };
+		C204686EF8406C4311258465 /* TimeLens.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 000E619BC2AFF160E3C7402D /* TimeLens.cpp */; };
 		C3176CAD6BEE6966898813BD /* CutCore.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 6FDBF297EBE8C6D6C2B79680 /* CutCore.cpp */; };
 		D010797C01CDF24FAAE4711F /* 3.png in Resources */ = {isa = PBXBuildFile; fileRef = B531101F3E818B516CC971DD /* 3.png */; };
+		D9165DB0063011F11999E112 /* MotionReel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3F0BA53201F12457CC2C35BA /* MotionReel.swift */; };
 		D9C8D5B7A9271AFE450A195E /* 1.png in Resources */ = {isa = PBXBuildFile; fileRef = C8835FFEEAE128D72D9A0493 /* 1.png */; };
 		E2522C4A154D579CBCB69DCD /* Alternate.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB624013707A15AC24EC8B7D /* Alternate.swift */; };
 		E671921D74363945BA7EDECC /* Finishing.swift in Sources */ = {isa = PBXBuildFile; fileRef = 79ACAC0807C31861903C5319 /* Finishing.swift */; };
+		E995B007BDECB274CC49CBC7 /* TimeLens.swift in Sources */ = {isa = PBXBuildFile; fileRef = A29D08CB548656C3EF02D5F6 /* TimeLens.swift */; };
+		EAB3996B6E6DE7F369905106 /* TimeLens.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 000E619BC2AFF160E3C7402D /* TimeLens.cpp */; };
 		F55BB0DB4A2526D98709238C /* Capture.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0C46B4A87AECFA7224B58510 /* Capture.swift */; };
 		F79D56DE7A88ADE5D7E22B47 /* 2.png in Resources */ = {isa = PBXBuildFile; fileRef = 212B4BB9753420D09654122F /* 2.png */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		000E619BC2AFF160E3C7402D /* TimeLens.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = TimeLens.cpp; sourceTree = "<group>"; };
 		0C04F512FAD87264CF1141CA /* 0.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = 0.png; sourceTree = "<group>"; };
 		0C46B4A87AECFA7224B58510 /* Capture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Capture.swift; sourceTree = "<group>"; };
 		141854485A65C146A90AACF6 /* 5.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = 5.png; sourceTree = "<group>"; };
 		20E353F3DD3124AA204D151B /* module.modulemap */ = {isa = PBXFileReference; lastKnownFileType = "sourcecode.module-map"; path = module.modulemap; sourceTree = "<group>"; };
 		212B4BB9753420D09654122F /* 2.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = 2.png; sourceTree = "<group>"; };
 		25CC3E08751DB52F9ECDAB0B /* Components.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Components.swift; sourceTree = "<group>"; };
+		2DFE472A76D2F70381E3F933 /* TimeLens.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = TimeLens.h; sourceTree = "<group>"; };
+		3076611C26288343384E0FAD /* TimelineRoom.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TimelineRoom.swift; sourceTree = "<group>"; };
+		3F0BA53201F12457CC2C35BA /* MotionReel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MotionReel.swift; sourceTree = "<group>"; };
 		430E60216DFF1A921CFA4FC8 /* CutCore.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = CutCore.h; sourceTree = "<group>"; };
 		44612BCE4A4DBB2B20EE9A5C /* EdiJoon.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = EdiJoon.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		44AE85A24BAA458927745EE0 /* Agent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Agent.swift; sourceTree = "<group>"; };
 		44CA7461EFE5CF9560B82731 /* EdiJoon.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = EdiJoon.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		4710B9EDB64E06D7B03738C8 /* Skimmer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Skimmer.swift; sourceTree = "<group>"; };
+		49A7F2E03073F1C7654F3D1F /* TimelineMonitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TimelineMonitor.swift; sourceTree = "<group>"; };
 		502C0EFC625FEA83CEEC4357 /* Workspaces.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Workspaces.swift; sourceTree = "<group>"; };
+		556BEF3F8FB06E4CCF818D8D /* TimelineInput.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TimelineInput.swift; sourceTree = "<group>"; };
 		594F61E18D716E62E22CEDAC /* 4.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = 4.png; sourceTree = "<group>"; };
 		6FDBF297EBE8C6D6C2B79680 /* CutCore.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = CutCore.cpp; sourceTree = "<group>"; };
 		752E5B84F22CCC24282AEEE1 /* App.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = App.swift; sourceTree = "<group>"; };
 		79ACAC0807C31861903C5319 /* Finishing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Finishing.swift; sourceTree = "<group>"; };
+		9DA35BD9A54CBD5B8CECE727 /* FrameRail.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FrameRail.swift; sourceTree = "<group>"; };
+		A29D08CB548656C3EF02D5F6 /* TimeLens.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TimeLens.swift; sourceTree = "<group>"; };
 		AB624013707A15AC24EC8B7D /* Alternate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Alternate.swift; sourceTree = "<group>"; };
 		B531101F3E818B516CC971DD /* 3.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = 3.png; sourceTree = "<group>"; };
 		BF372C9D55C98955C423B5AD /* Timeline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Timeline.swift; sourceTree = "<group>"; };
@@ -91,6 +116,7 @@
 			isa = PBXGroup;
 			children = (
 				6FDBF297EBE8C6D6C2B79680 /* CutCore.cpp */,
+				000E619BC2AFF160E3C7402D /* TimeLens.cpp */,
 				83F4FB2050982A7B9A2F2935 /* include */,
 			);
 			name = CutCore;
@@ -106,8 +132,15 @@
 				0C46B4A87AECFA7224B58510 /* Capture.swift */,
 				25CC3E08751DB52F9ECDAB0B /* Components.swift */,
 				79ACAC0807C31861903C5319 /* Finishing.swift */,
+				9DA35BD9A54CBD5B8CECE727 /* FrameRail.swift */,
+				3F0BA53201F12457CC2C35BA /* MotionReel.swift */,
+				4710B9EDB64E06D7B03738C8 /* Skimmer.swift */,
 				FEACA769BFF7D6E75120C78A /* Studio.swift */,
+				A29D08CB548656C3EF02D5F6 /* TimeLens.swift */,
 				BF372C9D55C98955C423B5AD /* Timeline.swift */,
+				556BEF3F8FB06E4CCF818D8D /* TimelineInput.swift */,
+				49A7F2E03073F1C7654F3D1F /* TimelineMonitor.swift */,
+				3076611C26288343384E0FAD /* TimelineRoom.swift */,
 				502C0EFC625FEA83CEEC4357 /* Workspaces.swift */,
 				4F8A811AD749D6DCFAD1D6EA /* Art */,
 			);
@@ -129,6 +162,7 @@
 			children = (
 				430E60216DFF1A921CFA4FC8 /* CutCore.h */,
 				20E353F3DD3124AA204D151B /* module.modulemap */,
+				2DFE472A76D2F70381E3F933 /* TimeLens.h */,
 			);
 			path = include;
 			sourceTree = "<group>";
@@ -244,8 +278,16 @@
 				5A2A4F455A2452FC2C8C861F /* Components.swift in Sources */,
 				C3176CAD6BEE6966898813BD /* CutCore.cpp in Sources */,
 				E671921D74363945BA7EDECC /* Finishing.swift in Sources */,
+				B5B0DEFD3499C28E5BF21180 /* FrameRail.swift in Sources */,
+				D9165DB0063011F11999E112 /* MotionReel.swift in Sources */,
+				6FBEEA53D3FEECC189B0460B /* Skimmer.swift in Sources */,
 				BF95AA7F095C6CB3A7BCD3FE /* Studio.swift in Sources */,
+				EAB3996B6E6DE7F369905106 /* TimeLens.cpp in Sources */,
+				A63F8259D0131810A43F13CD /* TimeLens.swift in Sources */,
 				250C1BD2C629B818F59F1E49 /* Timeline.swift in Sources */,
+				016E24D31E912B40F67BD2EB /* TimelineInput.swift in Sources */,
+				1177B3839E4C65A561F45EF8 /* TimelineMonitor.swift in Sources */,
+				98A8CE370507A09CBC36CE55 /* TimelineRoom.swift in Sources */,
 				45512D2EC4BEF15240ABE927 /* Workspaces.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -261,8 +303,16 @@
 				70DB36DC09591DEF4EE1553F /* Components.swift in Sources */,
 				2774B426554A85FE11DC5526 /* CutCore.cpp in Sources */,
 				8378F551E92A642CB78C4DA3 /* Finishing.swift in Sources */,
+				9D4BBF64EB7FC33F191B80F3 /* FrameRail.swift in Sources */,
+				4DE3A6A1A8ADDB96F040B566 /* MotionReel.swift in Sources */,
+				591065EA3E13430AAD212A90 /* Skimmer.swift in Sources */,
 				B4F82CB7497B6964E8E42563 /* Studio.swift in Sources */,
+				C204686EF8406C4311258465 /* TimeLens.cpp in Sources */,
+				E995B007BDECB274CC49CBC7 /* TimeLens.swift in Sources */,
 				7D5B9535D6AB80FE2AF3453D /* Timeline.swift in Sources */,
+				85C3B35195B37096C7EC5C22 /* TimelineInput.swift in Sources */,
+				53072CB1A92FFC9275EF606E /* TimelineMonitor.swift in Sources */,
+				89713A6A0A0D85ED588685DD /* TimelineRoom.swift in Sources */,
 				A3BEACD80D84D27193D859EA /* Workspaces.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -338,6 +388,7 @@
 				HEADER_SEARCH_PATHS = "$(SRCROOT)/Sources/CutCore/include";
 				INFOPLIST_KEY_CFBundleDisplayName = EdiJoon;
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -365,6 +416,7 @@
 				HEADER_SEARCH_PATHS = "$(SRCROOT)/Sources/CutCore/include";
 				INFOPLIST_KEY_CFBundleDisplayName = EdiJoon;
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -392,6 +444,7 @@
 				HEADER_SEARCH_PATHS = "$(SRCROOT)/Sources/CutCore/include";
 				INFOPLIST_KEY_CFBundleDisplayName = EdiJoon;
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -482,6 +535,7 @@
 				HEADER_SEARCH_PATHS = "$(SRCROOT)/Sources/CutCore/include";
 				INFOPLIST_KEY_CFBundleDisplayName = EdiJoon;
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",

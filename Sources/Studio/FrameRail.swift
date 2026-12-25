@@ -1,0 +1,402 @@
+import SwiftUI
+
+/// Coordinates are shared between the renderer and the hit targets, including
+/// the two alternating rows in Stagger. The scrub region includes the ruler.
+struct RailLayout {
+  let design: TimelineDesign
+  let width: CGFloat
+  let height: CGFloat
+  var phone: Bool { width < 650 }
+  var ruler: CGFloat { design == .theatre ? 21 : 32 }
+  var lane: CGFloat {
+    switch design {
+    case .glide: 52
+    case .tide: max(60, (height - ruler) * 0.62)
+    case .slate: 36
+    case .stagger: 12
+    case .shuttle: 42
+    case .navigator: 32
+    default: 0
+    }
+  }
+  var imageH: CGFloat {
+    let h = height - ruler - lane
+    return max(12, design == .stagger ? (h - 8) / 2 : h)
+  }
+  func top(_ i: Int) -> CGFloat {
+    ruler + (design == .stagger && i % 2 == 1 ? imageH + 8 : 0)
+  }
+  var minimum: CGFloat {
+    min(
+      phone ? 67 : 107,
+      max(
+        phone ? 43 : 60, imageH * [0.94, 1.03, 0.91, 1.25, 0.99, 1.22, 1.32, 1.23, 1.04][design.id])
+    )
+  }
+  func handle(_ s: ShotSpan) -> CGPoint {
+    .init(x: s.gripX(width), y: top(s.index) + 12)
+  }
+  func showsHandle(_ s: ShotSpan) -> Bool {
+    min(width, s.right) - max(0, s.left) >= 30
+  }
+  func isHandle(_ p: CGPoint, spans: [ShotSpan]) -> Bool {
+    spans.contains { s in
+      let h = handle(s)
+      return showsHandle(s) && p.x >= s.left && p.x < s.right && abs(p.x - h.x) <= 21
+        && abs(p.y - h.y) <= 16
+    }
+  }
+}
+
+struct Thumb: Identifiable {
+  let frame: Int
+  let rect: CGRect
+  var id: Int { frame }
+}
+
+extension ShotSpan {
+  // Use source times, not sample ranks. A marked frame can be anywhere in a
+  // clip, and a highly zoomed viewport may show only a few of its frames.
+  func thumbnails(
+    _ map: TimelineMap, minimum: CGFloat, playhead: Int, keys: Set<Int>, height: CGFloat
+  ) -> [Thumb] {
+    let points = keys.map { $0 - source }.sorted()
+    let sample = TimeLens.samples(
+      frames: clip.frames, width: width, minimum: minimum, current: playhead - start, keys: points)
+    guard !sample.isEmpty else { return [] }
+    var out: [Thumb] = []
+    let usable = max(1, width - 3)
+    func position(_ frame: Int) -> CGFloat {
+      map.x(Double(start + frame) + 0.5) - left - 1.5
+    }
+    // Subdivide especially wide gaps inside an active lens. Use the same
+    // temporal coordinates as the ticks, hairline and priority diamonds.
+    var displayed: [Int] = []
+    for v in sample {
+      if let previous = displayed.last, map.lens.strength > 0 {
+        let gap = position(v) - position(previous)
+        let count = min(v - previous, max(1, Int(gap / minimum)))
+        for j in 1..<count {
+          displayed.append(previous + (v - previous) * j / count)
+        }
+      }
+      displayed.append(v)
+    }
+    // A priority key one frame from a cut can push the endpoint entirely
+    // into the inter-clip gutter. Give the endpoints first claim on space.
+    let reserve = points.isEmpty ? 0 : min(minimum * 0.5, usable / CGFloat(displayed.count + 1))
+    var a: CGFloat = 0
+    for (i, v) in displayed.enumerated() {
+      let b: CGFloat
+      if i + 1 == displayed.count {
+        b = usable
+      } else {
+        let next = displayed[i + 1]
+        b = min(usable - reserve, max(reserve, a, (position(v) + position(next)) / 2))
+      }
+      defer { a = b }
+      guard b > a, a + left + 1.5 < map.width, b + left + 1.5 > 0 else { continue }
+      out.append(Thumb(frame: source + v, rect: CGRect(x: a, y: 0, width: b - a, height: height)))
+    }
+    return out
+  }
+}
+
+private struct Miniature: View, Equatable {
+  let art: Int
+  let frame: Int
+  @MainActor static let cache: NSCache<NSNumber, ImageBox> = {
+    let cache = NSCache<NSNumber, ImageBox>()
+    cache.countLimit = 256
+    return cache
+  }()
+  final class ImageBox: NSObject {
+    let image: CGImage
+    init(_ image: CGImage) { self.image = image }
+  }
+  @MainActor private func bitmap() -> CGImage? {
+    let key = NSNumber(value: art * 1000 + frame)
+    if let cached = Self.cache.object(forKey: key) { return cached.image }
+    let renderer = ImageRenderer(
+      content: MotionFrame(art: art, frame: frame).frame(width: 192, height: 108))
+    renderer.scale = 1.5
+    guard let image = renderer.cgImage else { return nil }
+    Self.cache.setObject(ImageBox(image), forKey: key)
+    return image
+  }
+  var body: some View {
+    GeometryReader { geo in
+      if let cg = bitmap() {
+        Image(decorative: cg, scale: 1).resizable().scaledToFill()
+          .frame(width: geo.size.width, height: geo.size.height).clipped()
+      }
+    }
+  }
+}
+
+private struct FilmClip: View {
+  let d: TimelineDesign
+  let span: ShotSpan
+  let layout: RailLayout
+  let map: TimelineMap
+  let keys: Set<Int>
+  let frame: Int
+  let active: Bool
+  var body: some View {
+    let w = max(1, span.width - 3)
+    let h = layout.imageH
+    let holes: CGFloat = d == .loupe ? 15 : 0
+    let thumbs = span.thumbnails(
+      map, minimum: layout.minimum, playhead: frame, keys: keys, height: h - 2 * holes)
+    let visible = min(layout.width, span.right) - max(0, span.left)
+    let origin = max(0, -span.left)
+    ZStack(alignment: .topLeading) {
+      ForEach(thumbs) { t in
+        Miniature(art: span.clip.art, frame: t.frame).equatable()
+          .frame(width: t.rect.width, height: t.rect.height)
+          .overlay(alignment: .leading) { Rectangle().fill(.black.opacity(0.3)).frame(width: 0.7) }
+          .offset(x: t.rect.minX, y: holes)
+      }
+      if d == .loupe {
+        Canvas { c, size in
+          let l = max(0, origin - 12)
+          for i in stride(
+            from: floor(l / 14) * 14 + 5, to: min(size.width - 6, origin + layout.width), by: 14)
+          {
+            for y in [CGFloat(4), size.height - 11] {
+              c.fill(
+                Path(roundedRect: CGRect(x: i, y: y, width: 7, height: 7), cornerRadius: 1.4),
+                with: .color(d.surface))
+            }
+          }
+        }
+      }
+      if visible > 82 && d != .slate && d != .theatre && d != .loupe && h > 53 {
+        Text(span.clip.title).font(.system(size: 11, weight: .semibold)).lineLimit(1)
+          .foregroundStyle(.white).padding(.horizontal, 6).frame(height: 19).background(
+            .black.opacity(0.62), in: .rect(cornerRadius: 4)
+          )
+          .offset(x: origin + 7, y: h - 26)
+      }
+      ForEach(keys.sorted(), id: \.self) { key in
+        let local = key - span.source
+        if local >= 0 && local < span.clip.frames {
+          Image(systemName: "diamond.fill").font(.system(size: 10)).foregroundStyle(.yellow)
+            .shadow(radius: 2).offset(
+              x: map.x(Double(span.start + local) + 0.5) - span.left - 5, y: 3)
+        }
+      }
+      if layout.showsHandle(span) {
+        HStack(spacing: 2) {
+          ForEach(0..<4, id: \.self) { _ in
+            Capsule().fill(.white.opacity(0.92)).frame(width: 1.5, height: 7)
+          }
+        }.frame(width: 26, height: 14).background(.black.opacity(0.69), in: .capsule)
+          .overlay(Capsule().stroke(.white.opacity(0.28), lineWidth: 0.6))
+          .offset(x: span.gripX(layout.width) - span.left - 13, y: 5)
+      }
+    }.frame(width: w, height: h, alignment: .topLeading).background(
+      d == .loupe ? Color(hex: 0x232321) : .black
+    )
+    .clipShape(.rect(cornerRadius: d.radius))
+    .overlay(
+      RoundedRectangle(cornerRadius: d.radius).strokeBorder(
+        active ? d.head : .clear, lineWidth: 2.3)
+    )
+    .opacity(active || d.light ? 1 : 0.88)
+    .offset(x: span.left + 1.5, y: layout.top(span.index))
+  }
+}
+
+private struct Ticks: View {
+  let map: TimelineMap
+  let d: TimelineDesign
+  let head: CGFloat
+  var body: some View {
+    Canvas { ctx, size in
+      let first = map.frame(at: 0)
+      let last = map.frame(at: size.width)
+      let density = size.width / CGFloat(max(1, last - first + 1))
+      let step = density < 1 ? 15 : density < 4 ? 5 : 1
+      var previous: CGFloat = -100
+      var oldTick: CGFloat = -10
+      for f in stride(from: first / step * step, through: last + 1, by: step) {
+        let x = map.x(Double(f))
+        let block = density > 14 ? 5 : 30
+        let major = f % block == 0
+        let labelX = x < 18 ? x + 15 : x
+        if x >= 0 && major && x >= previous + 56 && x <= size.width - 16 && abs(labelX - head) > 22
+        {
+          let value =
+            f % 30 == 0
+            ? String(format: "%02d:%02d", f / 1800, f / 30 % 60) : String(format: "+%02df", f % 30)
+          let label = Text(value).font(.system(size: 10, weight: .medium, design: .monospaced))
+            .foregroundColor(d.ink.opacity(0.78))
+          ctx.draw(label, at: .init(x: x, y: 6), anchor: x < 18 ? .leading : .center)
+          previous = x
+        }
+        if x - oldTick > 4 || major {
+          let h: CGFloat = major ? 9 : 4
+          ctx.fill(
+            Path(CGRect(x: x, y: size.height - h - 3, width: 1, height: h)),
+            with: .color(d.ink.opacity(major ? 0.52 : 0.28)))
+          oldTick = x
+        }
+      }
+    }.accessibilityHidden(true)
+  }
+}
+
+extension ShotSpan {
+  // Keep the same envelope through splits and trims of the six 5 s sources.
+  private static let envelopes = Studio.reel.indices.map { Studio.wave(600, seed: 11 + $0) }
+  var audioBins: ArraySlice<Double> {
+    Self.envelopes[clip.art][source * 4..<(source + clip.frames) * 4]
+  }
+}
+
+private struct SoundLane: View {
+  let map: TimelineMap
+  let d: TimelineDesign
+  let shots: [ShotSpan]
+  var body: some View {
+    Canvas { ctx, size in
+      for s in shots {
+        let l = max(0, s.left)
+        let r = min(size.width, s.right)
+        guard r > l else { continue }
+        let lane = CGRect(x: l + 1, y: 0, width: max(1, r - l - 2), height: size.height)
+        let color = d == .tide && s.index % 2 == 1 ? Color(hex: 0x8ca8ff) : d.focus
+        ctx.fill(Path(roundedRect: lane, cornerRadius: 5), with: .color(color.opacity(0.105)))
+        let bins = s.audioBins
+        var path = Path()
+        var last: CGFloat = -4
+        for (i, v) in bins.enumerated() {
+          let x = map.x(Double(s.start) + (Double(i) + 0.5) / 4)
+          guard x > l && x < r && x >= last + 1.65 else { continue }
+          let h = max(0.012, min(1, v * s.clip.gain)) * size.height * 0.45
+          path.move(to: .init(x: x, y: size.height / 2 - h))
+          path.addLine(to: .init(x: x, y: size.height / 2 + h))
+          last = x
+        }
+        ctx.stroke(
+          path, with: .color(color.opacity(0.94)),
+          style: StrokeStyle(lineWidth: 1.4, lineCap: .round))
+      }
+    }.accessibilityHidden(true)
+  }
+}
+
+struct FrameRail: View {
+  @ObservedObject var studio: Studio
+  @ObservedObject var skim: Skimmer
+  let d: TimelineDesign
+  let layout: RailLayout
+  let map: TimelineMap
+  let preview: ReelFrame?
+  var body: some View {
+    let spans = map.spans(studio.clips)
+    let w = layout.width
+    let h = layout.height
+    let head = map.x(Double(studio.playheadFrame) + 0.5)
+    ZStack(alignment: .topLeading) {
+      Ticks(map: map, d: d, head: head).frame(width: w, height: layout.ruler)
+      if d == .stagger { bridges(spans) }
+      ForEach(spans) { s in
+        FilmClip(
+          d: d, span: s, layout: layout, map: map, keys: skim.keys[s.clip.art] ?? [],
+          frame: studio.playheadFrame, active: s.index == studio.selected
+        )
+        .opacity(s.id == skim.drag?.id ? 0.28 : 1)
+        if d == .slate && min(w, s.right) - max(0, s.left) > 78 {
+          HStack(spacing: 6) {
+            Text(String(format: "%02d", s.index + 1)).foregroundStyle(d.focus)
+            Text(s.clip.title).lineLimit(1)
+          }.font(.system(size: 12, weight: .semibold))
+            .frame(width: max(1, min(w, s.right) - max(0, s.left) - 10), alignment: .leading)
+            .offset(x: max(0, s.left) + 5, y: h - 28)
+        }
+      }
+      if [.glide, .navigator, .tide].contains(d) {
+        SoundLane(map: map, d: d, shots: spans).frame(width: w, height: layout.lane - 6).offset(
+          y: h - layout.lane + 6)
+      }
+      if d == .shuttle { vernier(w, h) }
+      if head >= 0 && head <= w {
+        Rectangle().fill(d.head).frame(width: 2, height: h).offset(x: head - 1)
+        Image(systemName: "bookmark.fill").font(.system(size: 16)).foregroundStyle(d.head).offset(
+          x: head - 6, y: -1)
+      }
+      if preview != nil, let x = skim.pointer {
+        Rectangle().fill(d.focus).frame(width: 1, height: h)
+          .shadow(color: .black.opacity(0.7), radius: 1).offset(x: x - 0.5)
+        Circle().fill(d.focus).frame(width: 6, height: 6).offset(x: x - 3, y: h - 6)
+      }
+      if let drag = skim.drag, let target = spans.first(where: { $0.index == drag.target }) {
+        let x = drag.target > drag.origin ? target.right : target.left
+        Rectangle().fill(d.focus).frame(width: 4, height: h - layout.ruler).offset(
+          x: x - 2, y: layout.ruler)
+      }
+    }.frame(width: w, height: h, alignment: .topLeading).clipped().contentShape(.rect)
+      .overlay {
+        TimelineInput(moveTool: skim.moveTool, isHandle: { layout.isHandle($0, spans: spans) }) {
+          event in
+          skim.handle(event, studio: studio, design: d, size: .init(width: w, height: h))
+        }
+        .accessibilityElement().accessibilityLabel("Video timeline, " + studio.clip.title)
+        .accessibilityValue(stamp(studio.frameTime))
+        .accessibilityAdjustableAction {
+          studio.playing = false
+          skim.stop()
+          studio.seek(studio.frameTime + ($0 == .increment ? 1 : -1) / 30)
+        }
+        .accessibilityAction(named: "Move earlier") { studio.move(-1) }
+        .accessibilityAction(named: "Move later") { studio.move(1) }
+      }
+      .overlay(alignment: .topLeading) {
+        if let drag = skim.drag, let clip = studio.clips.first(where: { $0.id == drag.id }) {
+          Miniature(art: clip.art, frame: Int((clip.sourceStart * 30).rounded()) + clip.frames / 2)
+            .frame(width: 134, height: 76).clipShape(.rect(cornerRadius: 9))
+            .overlay(RoundedRectangle(cornerRadius: 9).stroke(d.focus, lineWidth: 2))
+            .overlay(alignment: .bottom) {
+              Text(clip.title).foregroundStyle(.white).font(.caption.bold()).padding(5).background(
+                .black.opacity(0.6), in: .capsule
+              ).padding(4)
+            }
+            .rotationEffect(.degrees(-4)).shadow(color: .black.opacity(0.4), radius: 12, y: 5)
+            .position(x: max(68, min(w - 68, drag.point.x)), y: drag.point.y - 44).allowsHitTesting(
+              false)
+        }
+      }
+  }
+  private func bridges(_ spans: [ShotSpan]) -> some View {
+    Canvas { ctx, size in
+      for s in spans {
+        let x = s.right
+        var p = Path()
+        let y = layout.top(s.index) + layout.imageH / 2
+        let end = layout.top(s.index + 1) + layout.imageH / 2
+        p.move(to: .init(x: x - 1, y: y))
+        p.addLine(to: .init(x: x, y: end))
+        ctx.stroke(
+          p, with: .color(d.focus.opacity(0.7)), style: StrokeStyle(lineWidth: 1.4, dash: [3, 3]))
+      }
+    }
+  }
+  private func vernier(_ w: CGFloat, _ h: CGFloat) -> some View {
+    Canvas { ctx, size in
+      let start = map.frame(at: 0)
+      let end = map.frame(at: w)
+      var previous: CGFloat = -3
+      for f in start...max(start, end) {
+        let x = map.x(Double(f))
+        if x - previous < 2.4 { continue }
+        let length: CGFloat = f % 15 == 0 ? 30 : f % 5 == 0 ? 18 : 8
+        ctx.fill(
+          Path(CGRect(x: x, y: h - length, width: 1, height: length)),
+          with: .color(d.focus.opacity(0.65)))
+        previous = x
+      }
+    }
+  }
+}
