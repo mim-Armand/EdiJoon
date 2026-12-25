@@ -170,6 +170,16 @@ Scripts/build.sh render
 
 Set `EDIJOON_SCRATCH` to a reusable absolute build directory if desired. The bundle command produces a locally signed Mac prototype. The iOS command builds for Simulator. The render command writes Tandem screenshots to Design/Tandem. Local checks do not use GitHub Actions.
 
+### iPhone and iPad signing
+
+Sign in to your Apple Developer account in Xcode. Create the git-ignored file `Resources/Signing.local.xcconfig` with your team ID in place of the placeholder.
+
+```xcconfig
+DEVELOPMENT_TEAM[sdk=iphoneos*] = YOUR_TEAM_ID
+```
+
+Open `EdiJoon.xcodeproj`, select `EdiJoon_iOS` and choose a connected device to run the app. To prepare a TestFlight build, increase `CURRENT_PROJECT_VERSION` in `project.yml` for each subsequent upload, regenerate with `xcodegen generate`, select Any iOS Device and choose Product → Archive. In Organizer, choose Distribute App → TestFlight Internal Only. Signing certificates and keys stay in your keychain.
+
 ### App icon artwork
 
 The [four transparent portraits](Sources/Studio/Art) are shared by the editor and the [icon generator](Scripts/MakeIcons.swift). The generated [icon catalog](Resources/Icons.xcassets) is checked in. To refresh it after changing the art, run these commands from the project root with `EDIJOON_SCRATCH` set to your build directory.

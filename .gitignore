@@ -7,3 +7,4 @@ xcuserdata/
 *.app/
 
 .local-drafts/
+Resources/Signing.local.xcconfig

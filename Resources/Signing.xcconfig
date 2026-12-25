@@ -1,0 +1,3 @@
+// Keep team selection local to each developer's checkout.
+CODE_SIGN_STYLE[sdk=iphoneos*] = Automatic
+#include? "Signing.local.xcconfig"
