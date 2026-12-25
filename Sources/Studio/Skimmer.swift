@@ -384,6 +384,10 @@ struct LayerDrop: Equatable {
     stop()
     clearRange()
     moveTool = false
+    guard !studio.clips.isEmpty, studio.duration > 0 else {
+      viewport = TimeViewport()
+      return
+    }
     let demo = selectSample && studio.revision == 0
     if demo, let i = studio.clips.firstIndex(where: { $0.art == d.first }) {
       studio.select(i)
@@ -407,7 +411,7 @@ struct LayerDrop: Equatable {
     }
   }
   func follow(_ studio: Studio) {
-    guard pointer == nil, drag == nil, !selection.active else { return }
+    guard studio.duration > 0, pointer == nil, drag == nil, !selection.active else { return }
     let centerFrame = (Double(studio.playheadFrame) + 0.5) / (studio.duration * studio.rate.fps)
     if centerFrame < viewport.offset || centerFrame >= viewport.offset + 1 / viewport.zoom {
       center(centerFrame)

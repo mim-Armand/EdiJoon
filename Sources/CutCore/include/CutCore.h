@@ -25,6 +25,9 @@ EJCut * _Nullable EJCutCreate(const EJSegment * _Nonnull clips, ptrdiff_t count)
 // Start end-to-end, alternating between the top (1) and base (0) layers.
 // Edits on a layered cut preserve all unrelated positions, including gaps.
 EJCut * _Nullable EJCutCreateLayered(const EJSegment * _Nonnull clips, ptrdiff_t count);
+// Start with no clips or history. Reset advances the revision so pending edits expire.
+EJCut * _Nullable EJCutCreateEmpty(bool layered);
+bool EJCutStartEmpty(EJCut * _Nonnull cut, uint64_t rev);
 void EJCutDestroy(EJCut * _Nonnull cut);
 ptrdiff_t EJCutCount(const EJCut * _Nonnull cut);
 int64_t EJCutFrames(const EJCut * _Nonnull cut);
@@ -89,7 +92,8 @@ EJFormat EJCutFormat(const EJCut * _Nonnull cut);
 bool EJCutRestore(EJCut * _Nonnull cut, uint64_t rev, const EJPlacement * _Nonnull clips,
                   ptrdiff_t count, EJFormat format, int64_t frameLimit);
 // Append a batch to independent layer ends, optionally replacing the sample
-// reel. Importing any number of files is one undoable operation.
+// reel. The first batch on an empty timeline starts history. All other
+// imports are undoable as one operation per batch.
 bool EJCutImport(EJCut * _Nonnull cut, uint64_t rev, const EJImport * _Nonnull items,
                  ptrdiff_t count, bool replace, int64_t frameLimit, EJFormat format,
                  const int64_t * _Nullable rescaledLengths, ptrdiff_t rescaledCount);

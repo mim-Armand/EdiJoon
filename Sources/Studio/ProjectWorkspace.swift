@@ -9,7 +9,7 @@ extension UTType {
 }
 
 enum ProjectAction: Equatable {
-  case new, open, recents, save, saveAs, portable, export, settings
+  case welcome, new, sample, open, recents, save, saveAs, portable, export, settings
   case recent(RecentProjects.Entry)
 }
 
@@ -28,8 +28,15 @@ extension URL {
       self == .project ? [.ediJoonProject, .ediJoonBundle] : [.movie, .audio]
     }
   }
+  enum Screen: Equatable { case welcome, empty, timeline }
+  @Published private var newProject = false
+  func screen(for studio: Studio) -> Screen {
+    if !studio.clips.isEmpty { return .timeline }
+    return newProject ? .empty : .welcome
+  }
+
   enum Switch {
-    case new
+    case welcome, new, sample
     case open(URL)
     case recent(RecentProjects.Entry)
     case finish(() -> Void)
@@ -161,18 +168,28 @@ extension URL {
     case .open(let url):
       opening = url
       load(studio: studio, skim: skim)
-    case .new:
-      let sample = Studio(motion: true, independent: true)
-      do {
-        try studio.restore(sample.snapshotForSaving())
-        skim.keys = [:]
-        savedMarks = [:]
-        url = nil
-        isDraft = false
-        manifest = nil
-        autosaveIssue = nil
-        savedRevision = studio.revision
-      } catch { self.error = error.localizedDescription }
+    case .welcome, .new, .sample:
+      if case .sample = action {
+        do {
+          let sample = Studio(motion: true, independent: true)
+          try studio.restore(sample.snapshotForSaving())
+        } catch {
+          self.error = error.localizedDescription
+          return
+        }
+      } else if !studio.startEmptyProject() {
+        error = WorkspaceError.changed.localizedDescription
+        return
+      }
+      if case .new = action { newProject = true } else { newProject = false }
+      skim.keys = [:]
+      savedMarks = [:]
+      url = nil
+      opening = nil
+      isDraft = false
+      manifest = nil
+      autosaveIssue = nil
+      savedRevision = studio.revision
     case .finish(let finish): finish()
     case nil: break
     }
@@ -200,6 +217,7 @@ extension URL {
       try Task.checkCancellation()
       guard version == studio.revision else { throw WorkspaceError.changed }
       try studio.restore(snapshot)
+      newProject = false
       skim.keys = snapshot.marks
       savedMarks = snapshot.marks
       url = source
@@ -217,7 +235,7 @@ extension URL {
   }
 
   func save(_ studio: Studio, skim: Skimmer, asCopy: Bool, then continuation: Switch? = nil) {
-    guard !busy else { return }
+    guard !studio.clips.isEmpty, !busy else { return }
     let bundle = portable
     let suggested = (name ?? "Untitled") + (bundle ? ".edijoonbundle" : ".edijoon")
     var destination = asCopy || isDraft ? nil : url
@@ -584,7 +602,8 @@ extension ProjectWorkspace {
   /// Start a checkpoint before a long export, project switch or app suspension.
   /// Explicit operations wait for it, while normal editing can continue.
   private func checkpoint(_ studio: Studio, skim: Skimmer) {
-    guard enabled, autosaveIssue == nil, !confirmSwitch, !busy, writer == nil,
+    guard !studio.clips.isEmpty, enabled, autosaveIssue == nil, !confirmSwitch, !busy,
+      writer == nil,
       dirty(studio, skim)
     else { return }
     firstEdit = nil

@@ -166,7 +166,7 @@ import Testing
     let draft = try #require(workspace.recents.entries.first)
     let saved = try await workspace.recents.resolve(draft)
     #expect(try await ProjectFile.read(saved).clips[0].gain == 0.6)
-    #expect(studio.clips[0].gain == 1)
+    #expect(studio.clips.isEmpty && workspace.screen(for: studio) == .empty)
   }
 }
 
@@ -222,5 +222,78 @@ import Testing
       studio.clips, format: studio.format,
       to: root.appendingPathComponent("From second.mov")
     ) { _ in }
+  }
+}
+
+@Test @MainActor func welcomeCreatesNoFilesAndSampleIsOptIn() async throws {
+  try await editingSession { _, skim, workspace, _, _ in
+    let studio = Studio(motion: true, independent: true, empty: true)
+    #expect(workspace.screen(for: studio) == .welcome)
+    #expect(!workspace.dirty(studio, skim))
+    workspace.request(.new, studio: studio, skim: skim)
+    #expect(workspace.screen(for: studio) == .empty)
+    #expect(!studio.canUndo && !studio.canRedo)
+    workspace.edited(studio, skim: skim)
+    await workspace.flush(studio, skim: skim)
+    workspace.request(.welcome, studio: studio, skim: skim)
+    #expect(workspace.screen(for: studio) == .welcome)
+    #expect(!FileManager.default.fileExists(atPath: workspace.draftFolder.path))
+    workspace.request(.sample, studio: studio, skim: skim)
+    #expect(workspace.screen(for: studio) == .timeline)
+    #expect(!studio.imported && !studio.clips.isEmpty && !studio.canUndo)
+    #expect(workspace.recents.entries.isEmpty)
+    workspace.configureAutosave(false, studio: studio, skim: skim)
+    studio.volume(0.45)
+    workspace.request(.welcome, studio: studio, skim: skim)
+    #expect(workspace.confirmSwitch && workspace.screen(for: studio) == .timeline)
+    workspace.cancelSwitch()
+    workspace.confirmSwitch = false
+    #expect(workspace.dirty(studio, skim))
+  }
+}
+
+@Test @MainActor func welcomeCheckpointsAndReopensFromGalleryOrDrafts() async throws {
+  try await editingSession { _, skim, workspace, _, _ in
+    let studio = Studio(motion: true, independent: true, empty: true)
+    workspace.request(.new, studio: studio, skim: skim)
+    try studio.importMedia([try await MediaFixtures.audio()])
+    #expect(workspace.screen(for: studio) == .timeline)
+    studio.volume(0.37)
+    skim.keys = [studio.clips[0].art: [1]]
+    workspace.request(.welcome, studio: studio, skim: skim)
+    try await waitUntil { !workspace.busy && !workspace.autosaving }
+    #expect(workspace.screen(for: studio) == .welcome)
+    #expect(!workspace.dirty(studio, skim) && skim.keys.isEmpty && workspace.url == nil)
+    let item = try #require(workspace.recents.entries.first)
+    workspace.request(.recent(item), studio: studio, skim: skim)
+    try await waitUntil { !workspace.busy }
+    #expect(workspace.screen(for: studio) == .timeline && workspace.isDraft)
+    #expect(studio.clips.first?.gain == 0.37 && !skim.keys.isEmpty)
+    workspace.request(.welcome, studio: studio, skim: skim)
+    workspace.recents.clear()
+    let drafts = try await LocalDraft.list(in: workspace.draftFolder)
+    let draft = try #require(drafts.first)
+    workspace.request(.open(draft.url), studio: studio, skim: skim)
+    try await waitUntil { !workspace.busy }
+    #expect(workspace.screen(for: studio) == .timeline && workspace.isDraft)
+    #expect(studio.clips.first?.gain == 0.37)
+  }
+}
+
+@Test @MainActor func failedOpenLeavesWelcomeReadyToRetry() async throws {
+  try await editingSession { _, skim, workspace, root, _ in
+    let studio = Studio(motion: true, independent: true, empty: true)
+    let url = root.appendingPathComponent("Direct.edijoon")
+    workspace.request(.open(url), studio: studio, skim: skim)
+    try await waitUntil { !workspace.busy }
+    #expect(workspace.error != nil && workspace.screen(for: studio) == .welcome)
+    #expect(workspace.recents.entries.isEmpty)
+    workspace.error = nil
+    let original = Studio(motion: true, independent: true)
+    try await ProjectStorage.save(ProjectFile.encode(original.snapshotForSaving()), to: url)
+    workspace.request(.open(url), studio: studio, skim: skim)
+    try await waitUntil { !workspace.busy }
+    #expect(workspace.error == nil && workspace.screen(for: studio) == .timeline)
+    #expect(workspace.recents.entries.first?.title == "Direct")
   }
 }

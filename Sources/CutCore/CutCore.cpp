@@ -74,6 +74,19 @@ struct EJCut {
     uint64_t revision = 0;
     uint64_t lastID = 0;
 
+    explicit EJCut(bool layered, Sequence initial = {}) : layered(layered) {
+        history.reserve(historyLimit + 2);
+        history.push_back(std::move(initial));
+    }
+
+    void beginProject(Sequence initial, uint64_t serial) {
+        history.resize(1);
+        history.front() = std::move(initial);
+        lastID = serial;
+        cursor = 0;
+        ++revision;
+    }
+
     const Sequence &clips() const { return history[cursor]; }
     bool accepts(uint64_t requested) const { return requested == revision && revision != UINT64_MAX; }
 
@@ -86,7 +99,9 @@ struct EJCut {
             if (!layered && !pack(next, false)) return false;
             // Capacity was reserved at creation, so commit cannot allocate or
             // discard a redo path on failure.
-            history.erase(history.begin() + cursor + 1, history.end());
+            // The first import establishes the new project's undo baseline.
+            if (clips().empty()) history.clear();
+            else history.erase(history.begin() + cursor + 1, history.end());
             history.push_back(std::move(next));
             if (history.size() > historyLimit + 1) history.erase(history.begin());
             cursor = history.size() - 1;
@@ -145,10 +160,7 @@ struct EJCut {
 static EJCut *createCut(const EJSegment *clips, ptrdiff_t count, bool layered) {
     if (count < 1 || size_t(count) > segmentLimit) return nullptr;
     try {
-        auto cut = std::make_unique<EJCut>();
-        cut->layered = layered;
-        cut->history.reserve(historyLimit + 2);
-        cut->history.emplace_back(clips, clips + count);
+        auto cut = std::make_unique<EJCut>(layered, Sequence(clips, clips + count));
         if (!pack(cut->history.front(), layered)) return nullptr;
         std::unordered_set<uint64_t> seen;
         for (const auto &clip : cut->clips()) {
@@ -166,6 +178,17 @@ EJCut *EJCutCreate(const EJSegment *clips, ptrdiff_t count) {
 
 EJCut *EJCutCreateLayered(const EJSegment *clips, ptrdiff_t count) {
     return createCut(clips, count, true);
+}
+
+EJCut *EJCutCreateEmpty(bool layered) {
+    try { return new EJCut(layered); }
+    catch (...) { return nullptr; }
+}
+
+bool EJCutStartEmpty(EJCut *cut, uint64_t rev) {
+    if (!cut->accepts(rev)) return false;
+    cut->beginProject({}, 0);
+    return true;
 }
 
 void EJCutDestroy(EJCut *cut) { delete cut; }
@@ -435,11 +458,7 @@ bool EJCutRestore(EJCut *cut, uint64_t rev, const EJPlacement *clips, ptrdiff_t 
             serial = std::max(serial, s.id);
         }
         if (!validPositions(loaded, frameLimit)) return false;
-        cut->history.resize(1);
-        cut->history.front() = std::move(loaded);
-        cut->lastID = serial;
-        cut->cursor = 0;
-        ++cut->revision;
+        cut->beginProject(std::move(loaded), serial);
         return true;
     } catch (...) { return false; }
 }

@@ -170,9 +170,18 @@ final class Studio: ObservableObject {
   @Published var notice: String?
   @Published private(set) var clipboard: RangeFragment?
 
-  init(motion: Bool = false, independent: Bool = false) {
+  init(motion: Bool = false, independent: Bool = false, empty: Bool = false) {
     self.motion = motion
     self.independent = independent
+    if empty {
+      timeline = EJCutCreateEmpty(independent)!
+      clips = []
+      program = []
+      lookup = TimelineIndex([])
+      selected = -1
+      time = 0
+      return
+    }
     let lengths: [Int64] = [105, 150, 90, 135, 75, 135]
     let initial = Self.titles.indices.map { i in
       EJSegment(
@@ -193,6 +202,22 @@ final class Studio: ObservableObject {
   deinit {
     dismissal?.cancel()
     EJCutDestroy(timeline)
+  }
+
+  @discardableResult func startEmptyProject() -> Bool {
+    guard EJCutStartEmpty(timeline, revision) else { return false }
+    dismissal?.cancel()
+    dismissal = nil
+    notice = nil
+    sheet = false
+    playing = false
+    projectID = UUID()
+    clipboard = nil
+    sources.removeAll()
+    nextSourceID = Self.reel.count
+    clips = []
+    seek(0)
+    return true
   }
 
   private static func read(_ cut: OpaquePointer, motion: Bool, sources: [Int: MediaSource] = [:])
@@ -282,7 +307,7 @@ final class Studio: ObservableObject {
   // frame containing that instant, even when playback stops at the end.
   var playheadFrame: Int {
     let frame = Int((time * rate.fps + 1e-7).rounded(.down))
-    return min(max(0, frame), totalFrames - 1)
+    return max(0, min(frame, totalFrames - 1))
   }
   var frameTime: Double { Double(playheadFrame) / rate.fps }
 
@@ -464,7 +489,7 @@ final class Studio: ObservableObject {
     }
   }
 
-  func agent() { sheet = true }
+  func agent() { if !clips.isEmpty { sheet = true } }
 
   /// A display-only envelope for the prototype's illustrated tracks.
   static func wave(_ count: Int, seed: Int) -> [Double] {

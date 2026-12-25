@@ -94,7 +94,10 @@ enum ProjectFile {
         bookmarkDataIsStale: &stale)
     }
 
-    func open(in folder: URL?, id: Int, replacement: URL?, rate: FrameRate, package: FileAccess?)
+    func open(
+      in folder: URL?, id: Int, replacement: URL?, rate: FrameRate, package: FileAccess?,
+      preview: Bool = false
+    )
       async throws
       -> MediaSource
     {
@@ -114,6 +117,7 @@ enum ProjectFile {
         try Task.checkCancellation()
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        if preview && !ProjectFile.availableForPreview(url) { continue }
         guard
           let info = try? url.resourceValues(
             forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey, .volumeIsLocalKey]),
@@ -394,6 +398,67 @@ enum ProjectFile {
 
   static func read(_ url: URL, replacements: [Int: URL] = [:]) async throws -> ProjectSnapshot {
     try await readVersioned(url, replacements: replacements).snapshot
+  }
+
+  // A tile must never request a cloud download just because it scrolled into view.
+  private static func availableForPreview(_ url: URL) -> Bool {
+    guard
+      let info = try? url.resourceValues(forKeys: [
+        .volumeIsLocalKey, .ubiquitousItemDownloadingStatusKey,
+      ])
+    else { return false }
+    return info.volumeIsLocal != false && info.ubiquitousItemDownloadingStatus != .notDownloaded
+  }
+
+  /// Validate the same manifest as Open Project, but resolve just one recording.
+  /// Prefer a visible picture to sound, the nearest cut across a gap, and V2
+  /// over V1 at a shared frame. A missing source can still show the duration.
+  static func thumbnailInput(_ url: URL) async throws -> ProjectThumbnail.Input {
+    try Task.checkCancellation()
+    guard isLocal(url) else { throw Failure.invalid }
+    let access = FileAccess(url)
+    defer { withExtendedLifetime(access) {} }
+    guard availableForPreview(url) else { throw Failure.invalid }
+    let portable = PortableProject.isPackage(url)
+    if portable { try PortableProject.validateLayout(url) }
+    let manifest = manifestURL(url)
+    guard !portable || availableForPreview(manifest) else { throw Failure.invalid }
+    let archive = try decode(manifestData(manifest), portable: portable)
+    try Task.checkCancellation()
+    let rate = archive.format?.rate ?? .standard
+    let sample = archive.media.isEmpty
+    func nearest(_ edit: Edit) -> Int {
+      min(max(archive.playhead, edit.position), edit.position + edit.frames - 1)
+    }
+    func rank(_ edit: Edit) -> (Int, Int, Int) {
+      let video = sample || archive.media[edit.source - firstSource].video != nil
+      return (video ? 0 : 1, abs(nearest(edit) - archive.playhead), -edit.layer)
+    }
+    guard let edit = archive.clips.min(by: { rank($0) < rank($1) }),
+      let end = archive.clips.map({ $0.position + $0.frames }).max()
+    else { throw Failure.invalid }
+    var kind = ProjectThumbnail.Kind.sample
+    var media: MediaSource?
+    if !sample {
+      let reference = archive.media[edit.source - firstSource]
+      kind = reference.video == nil ? .audio : .video
+      let matches = archive.media.lazy.filter {
+        $0.name.lowercased() == reference.name.lowercased()
+      }
+      let sibling = matches.prefix(2).count == 1 ? url.deletingLastPathComponent() : nil
+      do {
+        media = try await reference.open(
+          in: portable ? url : sibling, id: edit.source, replacement: nil, rate: rate,
+          package: portable ? access : nil, preview: true)
+      } catch is MissingMedia {
+        try Task.checkCancellation()
+      }
+    }
+    return ProjectThumbnail.Input(
+      kind: kind, duration: Double(end) / rate.fps, art: edit.source,
+      frame: edit.start + nearest(edit) - edit.position,
+      range: edit.start..<(edit.start + edit.frames),
+      rate: rate, look: VideoLook(rawValue: edit.look) ?? .original, media: media)
   }
 
   static func readVersioned(_ url: URL, replacements: [Int: URL] = [:]) async throws
