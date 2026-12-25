@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="dark">
-<title>EdiJoon · Design studies</title>
+<title>EdiJoon · Timeline studies</title>
 <style>
   :root {
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
@@ -69,6 +69,23 @@
     padding-left: 15px; margin-left: 5px; border-left: 1px solid #ffffff28;
     font-size: 13px; font-weight: 450; color: var(--muted); letter-spacing: -.1px;
   }
+  .context { display: flex; align-items: center; align-self: stretch; gap: clamp(14px,2vw,34px) }
+  #review {
+    gap: 9px; min-height: 36px; color: var(--muted);
+    font-size: 13px; font-weight: 540; letter-spacing: -.1px;
+  }
+  #review span { transition: color .2s }
+  #review[aria-checked="false"] span:first-child,
+  #review[aria-checked="true"] span:last-child { color: var(--accent) }
+  #review i {
+    display: block; width: 34px; height: 20px; border-radius: 20px;
+    background: #273a37; box-shadow: inset 0 0 0 1px #9ae6ce3b;
+  }
+  #review i::after {
+    content: ""; display: block; width: 14px; height: 14px; margin: 3px;
+    background: var(--accent); border-radius: 50%; transition: transform .24s var(--ease);
+  }
+  #review[aria-checked="true"] i::after { transform: translateX(14px) }
   .devices {
     display: grid; grid-template-columns: repeat(3, 1fr); position: relative;
     align-self: stretch; width: 270px; align-items: center; justify-self: center;
@@ -156,6 +173,8 @@
   .zoomed .shot { width: min(200cqw, calc(200cqh * var(--ratio))); max-width: none; max-height: none; border-radius: 0; box-shadow: none }
   .focused .bar { position: fixed; z-index: 3; top: 12px; right: 12px; height: auto; display: flex; padding: 3px; border-radius: 11px; box-shadow: 0 1px 12px #0004 }
   .focused .brand, .focused .devices, .focused .modes, .focused .caption, .focused #help { display: none }
+  .focused .context { padding-left: 8px }
+  .focused.archive .context { display: none }
   .focused main { height: 100vh; height: 100dvh; min-height: 220px }
   .focused .display { max-width: none; padding: 0; gap: 8px }
   .focused .viewport, .focused .shot { border-radius: 0; padding: 0; box-shadow: none }
@@ -203,6 +222,8 @@
   dialog h1 { font-weight: 600; font-size: 19px; letter-spacing: -.5px; line-height: 36px; margin-bottom: 14px }
   dialog button { float: right; margin-right: -8px }
   dialog p { display: flex; align-items: center; justify-content: space-between; gap: 18px; padding: 8px 0; color: #d3d5db }
+  dialog .about { display: block; line-height: 1.5; color: #bfc2ca; margin-bottom: 6px }
+  dialog a { color: var(--accent); display: inline-block; margin-top: 12px }
   kbd { display: inline-block; color: #fff; background: #ffffff0b; border: 1px solid #ffffff21; border-radius: 5px; padding: 3px 6px; font: 12px ui-monospace, monospace }
   @media (max-width: 1150px) {
     .brand small { display: none }
@@ -217,17 +238,21 @@
     .comparing .counter span, .comparing .counter em { display: none }
     .comparing .notes { font-size: 13px }
   }
-  @media (max-width: 940px) {
+  @media (max-width: 1100px) {
     .modes button { width: 40px; height: 32px; padding: 0 }
     .modes button span { display: none }
     .modes svg { width: 18px; height: 18px }
     .tools { gap: 0 }
-    :root { --phones: 4 }
+  }
+  @media (max-width: 940px) {
+    :root { --bar-height: 96px; --phones: 4 }
+    .bar { grid-template-columns: 1fr auto 1fr; grid-template-rows: 52px 43px }
+    .context { grid-row: 2; grid-column: 1/-1; justify-content: center; min-width: 0 }
+    .devices { width: min(330px,100%); flex-shrink: 1; min-width: 0 }
+    .devices button { min-width: 0 }
   }
   @media (max-width: 780px) {
-    :root { --bar-height: 96px; --phones: 3 }
-    .bar { grid-template-columns: 1fr auto 1fr; grid-template-rows: 52px 43px }
-    .devices { grid-row: 2; grid-column: 1/-1; width: min(330px,100%) }
+    :root { --phones: 3 }
     .grid { grid-template-columns: repeat(2,minmax(0,1fr)) }
     .comparing .display { grid-template-columns: 1fr; grid-template-rows: repeat(2,minmax(0,1fr)); gap: 4px }
     .comparing .caption { min-height: 0; padding: 10px 0 14px }
@@ -243,8 +268,13 @@
   }
   @media (max-width: 570px) {
     :root { --phones: 2 }
-    .brand span, #help, [data-device="iphone"] .card-label svg { display: none }
+    .brand span, [data-device="iphone"] .card-label svg { display: none }
     .brand svg { width: 24px }
+    .bar { grid-template-columns: 1fr auto auto }
+    .tool { width: 31px }
+    #review { gap: 6px }
+    .devices button { font-size: 12px; gap: 4px }
+    .devices svg { width: 15px }
     .info { display: block }
     .counter { margin-bottom: 4px }
     .caption { gap: 12px; padding: 16px 0 24px }
@@ -254,7 +284,12 @@
     .grid { grid-template-columns: 1fr; gap: 26px }
     .card { gap: 11px }
   }
-  @media (max-height: 650px) and (min-width: 781px) {
+  @media (max-width: 413px) {
+    .devices svg { display: none }
+    .bar { column-gap: 7px }
+    .modes button { width: 36px }
+  }
+  @media (max-height: 650px) and (min-width: 941px) {
     :root { --bar-height: 52px }
     .caption { min-height: 0; padding: 10px 0 14px }
     .summary { font-size: 13px }
@@ -266,7 +301,8 @@
     @keyframes reveal { from { opacity: 0; transform: translateY(5px) scale(.994) } to { opacity: 1; transform: none } }
   }
   @media (prefers-reduced-motion: reduce) {
-    *, *::before, *::after { animation: none !important; transition: none !important; transform: none !important }
+    *, *::before, *::after { animation: none !important; transition: none !important }
+    button:active, .card:hover .poster { transform: none }
   }
 </style>
 </head>
@@ -293,17 +329,23 @@
   </defs>
 </svg>
 <header class="bar">
-  <div class="brand" aria-label="EdiJoon Design studies">
+  <div class="brand" title="These are screenshots. Open the native EdiJoon prototype to try the editing gestures.">
     <svg aria-hidden="true" viewBox="0 0 32 32">
       <path d="M8 3h22l-4.8 6H3.2zm-4.8 10h20l-4.8 6H3.2zm0 10H27l-4.8 6h-19z"/>
     </svg>
-    <span>EdiJoon</span><small>Design studies</small>
+    <span>EdiJoon</span><small>Timeline studies</small>
   </div>
-  <nav class="devices" aria-label="Device">
-    <button data-platform="mac" aria-pressed="true" title="Mac (1)"><svg aria-hidden="true"><use href="#mac"/></svg>Mac</button>
-    <button data-platform="ipad" aria-pressed="false" title="iPad (2)"><svg aria-hidden="true"><use href="#ipad"/></svg>iPad</button>
-    <button data-platform="iphone" aria-pressed="false" title="iPhone (3)"><svg aria-hidden="true"><use href="#iphone"/></svg>iPhone</button>
-  </nav>
+  <div class="context">
+    <nav class="devices" aria-label="Device">
+      <button data-platform="mac" aria-pressed="true" title="Mac (1)"><svg aria-hidden="true"><use href="#mac"/></svg>Mac</button>
+      <button data-platform="ipad" aria-pressed="false" title="iPad (2)"><svg aria-hidden="true"><use href="#ipad"/></svg>iPad</button>
+      <button data-platform="iphone" aria-pressed="false" title="iPhone (3)"><svg aria-hidden="true"><use href="#iphone"/></svg>iPhone</button>
+    </nav>
+    <button id="review" role="switch" aria-label="Show skim previews" aria-checked="true" aria-keyshortcuts="R"
+            title="Switch screenshots between rest and skim (R). Try the gestures in the native app.">
+      <span>Rest</span><i aria-hidden="true"></i><span>Skim</span>
+    </button>
+  </div>
   <nav class="modes" aria-label="Viewing mode">
     <button data-mode="single" aria-label="Single" aria-pressed="true" title="Single (S)"><svg aria-hidden="true"><use href="#single"/></svg><span>Single</span></button>
     <button data-mode="grid" aria-label="Grid" aria-pressed="false" title="All designs (G)"><svg aria-hidden="true"><use href="#grid"/></svg><span>Grid</span></button>
@@ -345,9 +387,11 @@
 <dialog aria-labelledby="shortcut-title">
   <button class="tool" aria-label="Close keyboard shortcuts" autofocus><svg aria-hidden="true"><use href="#close"/></svg></button>
   <h1 id="shortcut-title">Keyboard shortcuts</h1>
+  <p class="about">Compare screenshots here. Open the native EdiJoon prototype to try editing gestures.</p>
   <p>Previous or next design <span><kbd>←</kbd> <kbd>→</kbd></span></p>
   <p>First or last design <span><kbd>Home</kbd> <kbd>End</kbd></span></p>
   <p>Mac, iPad or iPhone <span><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd></span></p>
+  <p id="review-help">Rest or skim <kbd>R</kbd></p>
   <p>Single view <kbd>S</kbd></p>
   <p>Grid <kbd>G</kbd></p>
   <p>Compare <kbd>C</kbd></p>
@@ -356,22 +400,42 @@
   <p>Expand or restore <kbd>F</kbd></p>
   <p>Go back <kbd>Esc</kbd></p>
   <p>Keyboard shortcuts <kbd>?</kbd></p>
+  <a id="other-studies" href="?archive">View the original design studies</a>
 </dialog>
-<script src="./concepts.js"></script>
 <script>
-(() => {
-  const concepts = window.concepts;
+(async () => {
   const $ = (selector, root = document) => root.querySelector(selector);
+  const archive = new URLSearchParams(location.search).has('archive');
+  const series = archive ? 'Design studies' : 'Timeline studies';
+  const data = archive ? 'concepts.js' : 'timelines.js';
+  const folder = archive ? 'shots' : 'timelines';
+  const review = $('#review');
+  let skimming = !archive;
+  if (archive) {
+    document.body.classList.add('archive');
+    $('.brand small').textContent = series;
+    review.hidden = $('#review-help').hidden = true;
+    $('#other-studies').href = './index.html';
+    $('#other-studies').textContent = 'View the timeline studies';
+  }
+  const concepts = await new Promise(resolve => {
+    const script = document.createElement('script');
+    script.src = './' + data;
+    script.onload = () => resolve(window.concepts);
+    script.onerror = () => resolve(null);
+    document.head.append(script);
+  });
   if (!Array.isArray(concepts) || !concepts.length) {
-    $('main').textContent = 'Open this page with concepts.js and the shots folder alongside it.';
+    $('main').textContent = 'Open this page with ' + data + ' and the ' + folder + ' folder alongside it.';
     $('.bar').hidden = true;
     return;
   }
+
   const count = concepts.length;
   const number = i => String(i + 1).padStart(2, '0');
   const devices = [...document.querySelectorAll('[data-platform]')];
   let device = devices[0];
-  const source = i => './shots/' + (device.dataset.platform === 'mac' ? '' : device.dataset.platform + '/') + number(i) + '.png';
+  const source = i => './' + folder + '/' + (device.dataset.platform === 'mac' ? '' : device.dataset.platform + '/') + number(i) + (skimming ? '-review' : '') + '.png';
   const title = i => number(i) + '  ' + concepts[i].name;
   const display = $('.display'), grid = $('.grid'), help = $('dialog');
   const zoom = $('#zoom'), expand = $('#focus');
@@ -385,16 +449,37 @@
     image.draggable = false;
     image.onload = () => {
       image.style.setProperty('--ratio', image.naturalWidth / image.naturalHeight);
+      if (image.dataset.switching) {
+        delete image.dataset.switching;
+        if (image.animate && matchMedia('(prefers-reduced-motion: no-preference)').matches) {
+          image.animate([{opacity: .68}, {opacity: 1}], {duration: 210, easing: 'ease-out'});
+        }
+      }
       if (zoomed && image.classList.contains('shot')) panAll();
     };
     image.onerror = () => {
       const message = document.createElement('span');
       message.className = 'error';
-      message.textContent = 'Missing preview · ' + number(index) + '.png';
+      message.textContent = 'Missing preview · ' + image.getAttribute('src');
       image.replaceWith(message);
     };
     image.src = source(index);
     return image;
+  }
+
+  // Keep the previous frame on screen while the new still decodes. Reusing
+  // the same element also keeps the zoomed viewport and scroll position.
+  function showShot(slot, index, alt, switching) {
+    const current = $('img', slot);
+    if (switching && current) {
+      current.dataset.switching = 'true';
+      current.alt = alt;
+      current.src = source(index);
+    } else {
+      const image = createShot(index, alt);
+      if (slot.classList.contains('viewport')) image.className = 'shot';
+      slot.replaceChildren(image);
+    }
   }
 
   function activate(side) {
@@ -476,7 +561,7 @@
     return pane;
   });
 
-  function render() {
+  function render(switching = false) {
     const comparing = mode === 'compare';
     const all = mode === 'grid';
     document.body.classList.toggle('comparing', comparing);
@@ -486,7 +571,7 @@
     cards.forEach((card, i) => {
       card.setAttribute('aria-current', i === indices[0]);
       if (all && card.dataset.file !== source(i)) {
-        $('.poster', card).replaceChildren(createShot(i, ''));
+        showShot($('.poster', card), i, '', switching);
         card.dataset.file = source(i);
       }
     });
@@ -498,9 +583,7 @@
       $('select', pane).value = i;
       if (pane.dataset.file === source(i)) return;
       pane.dataset.file = source(i);
-      const image = createShot(i, design.name + ' on ' + device.textContent);
-      image.className = 'shot';
-      $('.viewport', pane).replaceChildren(image);
+      showShot($('.viewport', pane), i, design.name + ' on ' + device.textContent, switching);
       $('strong', pane).textContent = number(i);
       $('b', pane).textContent = design.name;
       $('.summary', pane).textContent = design.summary;
@@ -509,8 +592,9 @@
     });
     updateTools();
     const label = device.textContent + ' · ' + (all ? 'All designs' : (comparing ? indices.map(title).join(' and ') : title(indices[0])));
-    $('#announcement').textContent = label;
-    document.title = 'EdiJoon · ' + label;
+    const state = archive ? '' : skimming ? ' · Skim' : ' · Rest';
+    $('#announcement').textContent = label + state;
+    document.title = 'EdiJoon · ' + series + ' · ' + label + state;
   }
 
   function updateTools() {
@@ -592,6 +676,11 @@
 
   devices.forEach(button => button.onclick = () => chooseDevice(button));
   modes.forEach(button => button.onclick = () => changeMode(button.dataset.mode));
+  review.onclick = () => {
+    skimming = !skimming;
+    review.setAttribute('aria-checked', skimming);
+    render(true);
+  };
   zoom.onclick = () => toggleZoom();
   expand.onclick = toggleExpand;
   $('#help').onclick = () => help.showModal();
@@ -612,6 +701,7 @@
     if (event.target.tagName === 'SELECT') return;
     if (key === '?') help.showModal();
     else if (['1','2','3'].includes(key)) chooseDevice(devices[Number(key) - 1]);
+    else if (key === 'r' && !archive && !event.repeat) review.click();
     else if (key === 's') changeMode('single', true);
     else if (key === 'g') changeMode('grid', true);
     else if (key === 'c') changeMode('compare', true);
