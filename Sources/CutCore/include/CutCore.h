@@ -29,6 +29,8 @@ void EJCutDestroy(EJCut * _Nonnull cut);
 ptrdiff_t EJCutCount(const EJCut * _Nonnull cut);
 int64_t EJCutFrames(const EJCut * _Nonnull cut);
 uint64_t EJCutRevision(const EJCut * _Nonnull cut);
+// Mark nonnegative source IDs referenced by the current cut or its undo/redo history.
+void EJCutMarkSources(const EJCut * _Nonnull cut, uint8_t * _Nonnull marks, ptrdiff_t count);
 bool EJCutRead(const EJCut * _Nonnull cut, ptrdiff_t index, EJSegment * _Nonnull segment);
 // Project position is independent of EJSegment.start, which addresses source media.
 // Both accessors return -1 for invalid indices. A sequential cut uses layer 0.
@@ -65,6 +67,16 @@ double EJCutUnmuteGain(const EJCut * _Nonnull cut, ptrdiff_t index);
 bool EJCutInsert(EJCut * _Nonnull cut, uint64_t rev, const EJSegment * _Nonnull segment,
                  int32_t effect, int32_t layer, int64_t position, double unmuteGain);
 
+typedef struct {
+    int32_t source;
+    int64_t frames;
+    int32_t layer;
+} EJImport;
+// Append a batch to independent layer ends, optionally replacing the sample
+// reel. Importing any number of files is one undoable operation.
+bool EJCutImport(EJCut * _Nonnull cut, uint64_t rev, const EJImport * _Nonnull items,
+                 ptrdiff_t count, bool replace, int64_t frameLimit);
+
 bool EJCutCanUndo(const EJCut * _Nonnull cut);
 bool EJCutCanRedo(const EJCut * _Nonnull cut);
 bool EJCutUndo(EJCut * _Nonnull cut, uint64_t rev);
@@ -72,6 +84,12 @@ bool EJCutRedo(EJCut * _Nonnull cut, uint64_t rev);
 
 // Deterministic, nonnegative display heights. No audio samples or playback.
 void EJCutDisplayBins(uint32_t seed, float * _Nonnull bins, ptrdiff_t count);
+
+// Fold a timestamped interleaved float PCM buffer into a zero-initialized
+// source envelope. Use the same binsPerSecond for every buffer of a track.
+void EJAccumulateAudioPeaks(const float * _Nonnull pcm, ptrdiff_t frames, ptrdiff_t channels,
+                            double startSeconds, double sampleRate, double binsPerSecond,
+                            float * _Nonnull peaks, ptrdiff_t count);
 
 #ifdef __cplusplus
 }

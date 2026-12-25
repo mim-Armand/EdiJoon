@@ -6,6 +6,20 @@ EdiJoon is an open-source video and audio editor prototype for Mac, iPad and iPh
 
 ![Tandem on iPhone with unfolded and folded tracks and selections](Design/TandemPortrait.png)
 
+## Try your own media
+
+1. Choose **Import** on Mac or **+** on iPhone and iPad. Select one or more local movies or audio files in Files or Finder. On Mac, you can also drop files into the window.
+2. The first import replaces the silent example. Later imports append video with linked sound on V1/A1, and standalone audio on A2. The two layers mix together. Undo restores the prior timeline in one step.
+3. Press **Play** or **Space**. Drag a selection to audition part of the edit. Check the waveform and try **Effects** to change the volume of a range.
+
+Edits last until you close the workspace. Keep the source files available. The app reads them in place and leaves originals untouched. Compatibility depends on the tracks and codecs AVFoundation can play and compose. Try H.264/AAC in MP4, MOV, or a PCM WAV file.
+
+Mac automation can start a fresh process with absolute paths.
+
+```sh
+./EdiJoon.app/Contents/MacOS/EdiJoon --import "$HOME/Movies/take.mov" "$HOME/Music/voice.wav"
+```
+
 ## Edit a selection
 
 Drag across a picture or waveform in either direction. Drag either gold handle to refine the first or last frame. Each handle stops at the other end or the edge of the shot. VoiceOver actions adjust individual boundaries by one frame.
@@ -31,10 +45,12 @@ The clipboard button appears after **Cut** or **Copy**. Paste at the playhead, c
 - **Inspect** a frame by hovering or holding a finger still. The lens magnifies nearby frames and the bubble shows the previous, current and next frames. Click or release inside the timeline to seek. Move away or lift outside to cancel.
 - **Pan** using the ruler, a gap, the picture overview or Option-drag. Pinch to zoom. Drag either end of the overview window to change its span. Double-tap the overview to fit the project.
 - **Move a whole shot** using its striped grip, a double-tap and drag, or the Move tool. V2 plays above V1. When both overlap, the reference viewer shows the lower clip unless a different frame is pinned or being previewed.
+- **Move standalone audio** with the Move tool or a double-tap and drag on the waveform. Each pair of video and audio rows shares placement space.
 - **Maximize** the playhead or reference by double-tapping or using its corner arrows. Tap OUT or IN to visit a nearby cut.
 
 | Mac shortcut | Action |
 | --- | --- |
+| ⌘I | Import media |
 | ⌘X, ⌘C, ⌘V, Delete | Cut, copy, paste at playhead, delete |
 | ⌘Z, ⇧⌘Z | Undo, redo |
 | L, W | Fold video, fold audio |
@@ -48,13 +64,15 @@ The clipboard button appears after **Cut** or **Copy**. Paste at the playhead, c
 
 ## Prototype scope
 
-*Passages* is a silent 23-second sample with six animated scenes drawn in SwiftUI. Waveforms illustrate the audio edits. The app has no media import, audio output, export, hosted AI or project storage. Relaunching restores the sample. The demo uses scripted gestures in the native prototype.
+*Passages* is the silent 23-second example with illustrated waveforms. Imported media uses decoded pictures and sound. The editor uses a 30 fps project grid and the first picture and audio tracks of each source. V1/A1 share one lane for placement, as do V2/A2. This prototype has no project saving, export or hosted AI. Relaunching restores the sample unless you pass files at launch.
+
+See the [media architecture and performance plan](Docs/MediaArchitecture.md) for playback, background work, Metal and CPU fallback, and measurement details.
 
 SwiftUI draws the workspace. AppKit and UIKit capture gestures. Cached thumbnails and waveform paths keep selection drags lightweight. The C++20 core stores edits in integer frames at 30 fps and commits range edits as single undoable operations.
 
 ## Collaborate with an agent
 
-Select **Joon** and share a JSON snapshot. A collaborator can return one proposed operation. Paste it into Joon, inspect the change and choose **Apply** or **Discard**. The quick suggestions are deterministic examples. No project information leaves the device automatically.
+Select **Joon** and share a JSON snapshot. A collaborator can return one proposed operation. Paste it into Joon, inspect the change and choose **Apply** or **Discard**. The quick suggestions are deterministic examples. The snapshot can include file names and track types. It omits source paths and media bytes. No project information leaves the device automatically.
 
 For example, on a fresh cut, this shortens the second shot by 24 frames. Copy the actual `projectID` and `revision` from the snapshot first.
 

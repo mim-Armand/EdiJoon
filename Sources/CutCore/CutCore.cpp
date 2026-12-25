@@ -167,6 +167,14 @@ EJCut *EJCutCreateLayered(const EJSegment *clips, ptrdiff_t count) {
 
 void EJCutDestroy(EJCut *cut) { delete cut; }
 ptrdiff_t EJCutCount(const EJCut *cut) { return cut->clips().size(); }
+
+void EJCutMarkSources(const EJCut *cut, uint8_t *marks, ptrdiff_t count) {
+    for (const auto &snapshot : cut->history) {
+        for (const auto &clip : snapshot) {
+            if (clip.source >= 0 && clip.source < count) marks[clip.source] = 1;
+        }
+    }
+}
 int64_t EJCutFrames(const EJCut *cut) {
     int64_t end = 0;
     for (const auto &clip : cut->clips()) end = std::max(end, clip.position + clip.frames);
@@ -318,6 +326,32 @@ bool EJCutInsert(EJCut *cut, uint64_t rev, const EJSegment *segment,
     return done;
 }
 
+bool EJCutImport(EJCut *cut, uint64_t rev, const EJImport *items,
+                 ptrdiff_t count, bool replace, int64_t frameLimit) {
+    if (!cut->layered || count < 1 || size_t(count) > segmentLimit ||
+        uint64_t(count) > UINT64_MAX - cut->lastID || frameLimit < 1) return false;
+    uint64_t serial = cut->lastID;
+    const bool done = cut->transact(rev, [&](Sequence &next) {
+        if (replace) next.clear();
+        if (next.size() + size_t(count) > segmentLimit) return false;
+        next.reserve(next.size() + size_t(count));
+        int64_t end[2] = {};
+        for (const auto &c : next) end[c.layer] = std::max(end[c.layer], c.position + c.frames);
+        for (ptrdiff_t i = 0; i < count; ++i) {
+            const auto &item = items[i];
+            if (item.source < 0 || item.layer < 0 || item.layer > 1 ||
+                !validRange(end[item.layer], item.frames, frameLimit)) return false;
+            auto &clip = next.emplace_back(EJSegment{++serial, item.source, item.frames, 0, item.frames, 1});
+            clip.layer = item.layer;
+            clip.position = end[item.layer];
+            end[item.layer] += item.frames;
+        }
+        return true;
+    });
+    if (done) cut->lastID = serial;
+    return done;
+}
+
 bool EJCutCanUndo(const EJCut *cut) { return cut->cursor > 0; }
 bool EJCutCanRedo(const EJCut *cut) { return cut->cursor + 1 < cut->history.size(); }
 
@@ -342,5 +376,36 @@ void EJCutDisplayBins(uint32_t seed, float *bins, ptrdiff_t count) {
         const double x = double(i) / double(count);
         const double envelope = 0.58 + 0.25 * std::sin(x * 21 + seed) + 0.17 * std::sin(x * 47);
         bins[i] = float(0.04 + envelope * (0.18 + 0.78 * double(state >> 16) / 65536.0));
+    }
+}
+
+void EJAccumulateAudioPeaks(const float *pcm, ptrdiff_t frames, ptrdiff_t channels,
+                            double startSeconds, double sampleRate, double binsPerSecond,
+                            float *peaks, ptrdiff_t count) {
+    if (channels <= 0 || frames <= 0 || frames > PTRDIFF_MAX / channels || count <= 0 ||
+        !(sampleRate > 0) || !(binsPerSecond > 0)) return;
+    const double start = startSeconds * binsPerSecond;
+    const double step = binsPerSecond / sampleRate;
+    if (!std::isfinite(start) || !std::isfinite(step) || step <= 0) return;
+
+    // One timestamp calculation per bin. Read all channels before advancing
+    // so out-of-phase stereo still has a visible waveform.
+    auto frameAt = [&](double bin) {
+        const auto frame = std::ceil((bin - start) / step);
+        if (frame >= double(frames)) return frames;
+        return ptrdiff_t(std::max(0.0, frame));
+    };
+    for (ptrdiff_t f = frameAt(0); f < frames;) {
+        const double position = start + f * step;
+        if (position >= count) break;
+        const auto bin = ptrdiff_t(std::max(0.0, position));
+        const auto end = std::max(f + 1, frameAt(double(bin) + 1));
+        float peak = peaks[bin];
+        for (auto i = f * channels; i < end * channels; ++i) {
+            const float magnitude = std::abs(pcm[i]);
+            if (std::isfinite(magnitude)) peak = std::max(peak, magnitude);
+        }
+        peaks[bin] = std::min(1.0f, peak);
+        f = end;
     }
 }

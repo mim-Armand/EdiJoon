@@ -9,6 +9,8 @@ struct ReviewBubble: View {
   let width: CGFloat
   let clips: [Clip]
   let skimLayer: Int?
+  var kind: TrackKind?
+  var lookup: TimelineIndex?
 
   var body: some View {
     let phone = width < 650
@@ -20,9 +22,11 @@ struct ReviewBubble: View {
         HStack(spacing: 2) {
           ForEach(-1...1, id: \.self) { offset in
             let frame =
-              offset == 0 ? f : ReelFrame(f.time + offset, in: clips, skimLayer: skimLayer)
-            MotionFrame(art: frame.art, frame: frame.frame)
-              .videoLook(frame.look)
+              offset == 0
+              ? f
+              : ReelFrame(
+                f.time + offset, in: clips, skimLayer: skimLayer, kind: kind, lookup: lookup)
+            MediaPicture(frame: frame)
               .opacity(offset == 0 ? 1 : 0.56)
               .overlay(alignment: .bottom) {
                 if offset != 0 {

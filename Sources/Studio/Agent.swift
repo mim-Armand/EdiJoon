@@ -19,7 +19,7 @@ struct Proposal: Codable, Equatable {
     switch action {
     case .trim, .split:
       return value >= 1 && value.rounded() == value && value < Double(clip.frames)
-    case .volume: return (0...2).contains(value) && value != clip.gain
+    case .volume: return clip.hasAudio && (0...2).contains(value) && value != clip.gain
     case .move:
       if let layer {
         guard let position = Int(exactly: value) else { return false }
@@ -34,14 +34,14 @@ struct Proposal: Codable, Equatable {
     }
   }
   var change: String { description(independent: false) }
-  func description(independent: Bool) -> String {
+  func description(independent: Bool, video: Bool = true) -> String {
     switch action {
     case .trim: "Trim \(value.formatted()) frames from the end"
     case .split: "Split \(value.formatted()) frames into the shot"
     case .volume: "Set gain to \(value.formatted(.percent))"
     case .move:
       if let layer {
-        "Move to \(layer == 0 ? "V1" : "V2") at project frame \(value.formatted())"
+        "Move to \(video ? "V" : "A")\(layer + 1) at project frame \(value.formatted())"
       } else if independent {
         value < 0 ? "Nudge one frame earlier" : "Nudge one frame later"
       } else {
@@ -112,6 +112,10 @@ extension Studio {
         "id": $0.id, "source": $0.art, "name": $0.title,
         "in": Int(($0.sourceStart * Self.fps).rounded()), "frames": $0.frames, "gain": $0.gain,
       ]
+      if $0.media != nil {
+        item["hasVideo"] = $0.hasVideo
+        item["hasAudio"] = $0.hasAudio
+      }
       if independent {
         item["position"] = $0.position
         item["look"] = $0.look.title
@@ -156,19 +160,21 @@ struct AgentReview: View {
         }
         if let index = targetIndex {
           let target = studio.clips[index]
-          MotionFrame(
-            art: target.art,
-            frame: Int((target.sourceStart * Studio.fps).rounded()) + target.frames / 2
+          MediaPicture(
+            frame: ReelFrame(
+              target.position + target.frames / 2, in: studio.clips, preferring: index,
+              lookup: studio.lookup)
           )
-          .videoLook(target.look).frame(height: 144).clipShape(.rect(cornerRadius: 16))
+          .frame(height: 144).clipShape(.rect(cornerRadius: 16))
           VStack(alignment: .leading, spacing: 4) {
             Text(target.title).font(.title.bold())
-            let label = studio.independent ? "V\(target.layer + 1)" : "Shot \(index + 1)"
+            let label = studio.independent ? target.track : "Shot \(index + 1)"
             let start = studio.start(index)
             Text("\(label)  ·  \(stamp(start)) – \(stamp(start + target.duration))")
               .font(.callout.monospacedDigit()).foregroundStyle(.secondary)
           }
-          Text(item.description(independent: studio.independent)).font(.headline)
+          Text(item.description(independent: studio.independent, video: target.hasVideo)).font(
+            .headline)
           if studio.hasSelection {
             HStack {
               ForEach(Proposal.Action.allCases, id: \.self) { kind in

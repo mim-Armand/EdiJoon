@@ -66,32 +66,42 @@ struct PictureRibbon: View, Equatable {
   let height: CGFloat
 
   var body: some View {
-    HStack(spacing: 0) {
-      ForEach(program) { run in
-        let frames = run.end - run.start
-        let length = width * CGFloat(frames) / CGFloat(total)
-        if let index = run.index {
-          let clip = clips[index]
-          let count = min(frames, max(1, Int((length / max(54, height * 2.4)).rounded())))
-          let first = Int((clip.sourceStart * Studio.fps).rounded()) + run.start - clip.position
-          HStack(spacing: 0) {
-            ForEach(0..<count, id: \.self) { i in
-              let frame = first + frames * (2 * i + 1) / (count * 2)
-              Miniature(art: clip.art, frame: frame).equatable().videoLook(clip.look)
+    if program.count == 1 && program.first?.index == nil {
+      let map = TimelineMap(
+        viewport: TimeViewport(), lens: TimeLens(width: width, focus: nil, strength: 0, profile: 0),
+        frames: total)
+      SoundLane(map: map, d: .tandem, shots: map.spans(clips), mixed: true)
+        .frame(width: width, height: height)
+    } else {
+      HStack(spacing: 0) {
+        ForEach(program) { run in
+          let frames = run.end - run.start
+          let length = width * CGFloat(frames) / CGFloat(total)
+          if let index = run.index, length >= 3 {
+            let clip = clips[index]
+            let count = min(frames, max(1, Int((length / max(54, height * 2.4)).rounded())))
+            let first = Int((clip.sourceStart * Studio.fps).rounded()) + run.start - clip.position
+            HStack(spacing: 0) {
+              ForEach(0..<count, id: \.self) { i in
+                let frame = first + frames * (2 * i + 1) / (count * 2)
+                Miniature(art: clip.art, frame: frame, media: clip.media).equatable().videoLook(
+                  clip.look
+                )
                 .frame(width: length / CGFloat(count), height: height)
+              }
             }
+            .frame(width: length, height: height)
+            .overlay(alignment: .leading) {
+              Rectangle().fill(.black.opacity(0.55)).frame(width: 1)
+            }
+          } else {
+            Color.black.frame(width: length, height: height)
           }
-          .frame(width: length, height: height)
-          .overlay(alignment: .leading) {
-            Rectangle().fill(.black.opacity(0.55)).frame(width: 1)
-          }
-        } else {
-          Color.black.frame(width: length, height: height)
         }
       }
+      .frame(width: width, height: height)
+      .background(.black)
     }
-    .frame(width: width, height: height)
-    .background(.black)
   }
 }
 

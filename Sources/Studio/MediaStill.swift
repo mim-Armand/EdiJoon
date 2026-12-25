@@ -1,0 +1,233 @@
+import AVFoundation
+import CoreImage
+import Metal
+import SwiftUI
+
+enum StillQuality: Int, Sendable {
+  case thumbnail, preview, viewer
+
+  var longestSide: Int {
+    switch self {
+    case .thumbnail: 288
+    case .preview: 720
+    case .viewer: 2560
+    }
+  }
+
+  var priority: TaskPriority { self == .thumbnail ? .utility : .userInitiated }
+}
+
+/// Decode at a bounded size, then downsample small previews once, before caching.
+/// CIContext is thread-safe. The lazy shared contexts keep shader compilation,
+/// device discovery and pixel conversion out of SwiftUI's layout path.
+struct StillRenderer: Sendable {
+  static let metal = MTLCreateSystemDefaultDevice().map {
+    CIContext(mtlDevice: $0, options: [.cacheIntermediates: false])
+  }
+  static let cpu = CIContext(options: [
+    .useSoftwareRenderer: true, .cacheIntermediates: false,
+  ])
+  let forceCPU: Bool
+
+  init(forceCPU: Bool = ProcessInfo.processInfo.environment["EDIJOON_FORCE_CPU"] == "1") {
+    self.forceCPU = forceCPU
+  }
+
+  func render(_ image: CGImage, quality: StillQuality, look: VideoLook = .original) -> CGImage {
+    let longest = max(image.width, image.height)
+    guard longest > quality.longestSide || look != .original else { return image }
+    let factor = min(1, CGFloat(quality.longestSide) / CGFloat(longest))
+    let width = max(1, (CGFloat(image.width) * factor).rounded())
+    let height = max(1, (CGFloat(image.height) * factor).rounded())
+    let transform = CGAffineTransform(
+      scaleX: width / CGFloat(image.width), y: height / CGFloat(image.height))
+    let scaled = CIImage(cgImage: image).transformed(by: transform, highQualityDownsample: true)
+    let bounds = CGRect(x: 0, y: 0, width: width, height: height)
+    func draw(_ context: CIContext) -> CGImage? {
+      context.createCGImage(
+        look.applying(to: scaled), from: bounds, format: .RGBA8,
+        colorSpace: CGColorSpace(name: CGColorSpace.sRGB), deferred: false)
+    }
+    if !forceCPU, let device = Self.metal, let output = draw(device) { return output }
+    return draw(Self.cpu) ?? image
+  }
+}
+
+/// Key by original media time so a trim, move or split reuses
+/// existing pixels. A re-import at the same URL gets a fresh source UUID.
+private struct StillKey: Hashable, Sendable {
+  let source: UUID
+  let frame: Int
+  let quality: StillQuality
+  let look: VideoLook
+  var cacheKey: NSString {
+    "\(source.uuidString):\(frame):\(quality.rawValue):\(look.rawValue)" as NSString
+  }
+  var time: CMTime { CMTime(value: Int64(frame), timescale: CMTimeScale(Studio.fps)) }
+}
+
+/// The actor owns scheduling and cache bookkeeping. AVFoundation decodes
+/// concurrent, ordered batches off the main actor, leaving a slot for scrubs
+/// even when a full filmstrip is being repopulated.
+actor StillFrames {
+  static let shared = StillFrames()
+  private let renderer: StillRenderer
+  private let cache = NSCache<NSString, CGImage>()
+  private struct Request {
+    let source: MediaSource
+    var listeners: [UUID: CheckedContinuation<CGImage?, Never>]
+    var batch: UUID?
+  }
+  private var requests: [StillKey: Request] = [:]
+  private var pending: [StillKey] = []
+  private var running: [UUID: Task<Void, Never>] = [:]
+  private var scheduled = false
+
+  init(renderer: StillRenderer = StillRenderer()) {
+    self.renderer = renderer
+    cache.countLimit = 384
+    cache.totalCostLimit = 80 * 1024 * 1024
+  }
+
+  func image(source: MediaSource, frame: Int, quality: StillQuality, look: VideoLook = .original)
+    async -> CGImage?
+  {
+    guard !Task.isCancelled, source.hasVideo, frame >= 0, frame < source.frames
+    else { return nil }
+    let key = StillKey(source: source.id, frame: frame, quality: quality, look: look)
+    if let cached = cache.object(forKey: key.cacheKey) { return cached }
+    // Leave room for interactive work. Back off in the calling view's existing,
+    // cancellable task instead of dropping visible frames or queuing more work.
+    let limit = 192 + quality.rawValue * 8
+    while requests[key] == nil && pending.count >= limit {
+      do { try await Task.sleep(for: .milliseconds(150)) } catch { return nil }
+      if let cached = cache.object(forKey: key.cacheKey) { return cached }
+    }
+    let token = UUID()
+    return await withTaskCancellationHandler {
+      await withCheckedContinuation { continuation in
+        if requests[key] != nil {
+          requests[key]?.listeners[token] = continuation
+          return
+        }
+        requests[key] = Request(source: source, listeners: [token: continuation])
+        pending.append(key)
+        guard !scheduled else { return }
+        scheduled = true
+        Task {
+          await Task.yield()
+          scheduled = false
+          schedule()
+        }
+      }
+    } onCancel: {
+      Task { await self.cancel(key, token: token) }
+    }
+  }
+
+  private func cancel(_ key: StillKey, token: UUID) {
+    guard let waiter = requests[key]?.listeners.removeValue(forKey: token) else { return }
+    waiter.resume(returning: nil)
+    guard requests[key]?.listeners.isEmpty == true,
+      let request = requests.removeValue(forKey: key)
+    else { return }
+    if let batch = request.batch {
+      if !requests.values.contains(where: { $0.batch == batch }) { running[batch]?.cancel() }
+    } else {
+      pending.removeAll { $0 == key }
+    }
+  }
+
+  private func resolve(_ key: StillKey, image: CGImage?) {
+    guard let request = requests.removeValue(forKey: key) else { return }
+    if let image {
+      cache.setObject(image, forKey: key.cacheKey, cost: image.bytesPerRow * image.height)
+    }
+    for listener in request.listeners.values { listener.resume(returning: image) }
+  }
+
+  private func schedule() {
+    while running.count < 3,
+      let first = pending.max(by: { $0.quality.rawValue < $1.quality.rawValue }),
+      let source = requests[first]?.source
+    {
+      if first.quality == .thumbnail && running.count >= 2 { return }
+      let batch = UUID()
+      let keys = pending.lazy.filter {
+        $0.source == first.source && $0.quality == first.quality && $0.look == first.look
+      }
+      .prefix(8).sorted { $0.frame < $1.frame }
+      for key in keys { requests[key]?.batch = batch }
+      pending.removeAll { requests[$0]?.batch == batch }
+      running[batch] = Task.detached(priority: first.quality.priority) { [renderer] in
+        // Keep the security scope alive even if the last view cancels mid-read.
+        defer { withExtendedLifetime(source) {} }
+        let generator = AVAssetImageGenerator(asset: source.asset)
+        generator.appliesPreferredTrackTransform = true
+        generator.requestedTimeToleranceBefore = .zero
+        generator.requestedTimeToleranceAfter = .zero
+        let cap = CGFloat(min(2560, first.quality.longestSide * 2))
+        generator.maximumSize = CGSize(width: cap, height: cap)
+        await withTaskCancellationHandler {
+          guard !Task.isCancelled else { return }
+          for await result in generator.images(for: keys.map(\.time)) {
+            guard !Task.isCancelled else { break }
+            guard let key = keys.first(where: { $0.time == result.requestedTime }),
+              let decoded = try? result.image
+            else { continue }
+            let image = renderer.render(decoded, quality: first.quality, look: first.look)
+            await self.deliver(key, batch: batch, image: image)
+          }
+        } onCancel: {
+          generator.cancelAllCGImageGeneration()
+        }
+        await self.finish(batch, keys: keys)
+      }
+    }
+  }
+
+  private func deliver(_ key: StillKey, batch: UUID, image: CGImage) {
+    // A cancelled and reissued frame may now belong to a different batch.
+    guard requests[key]?.batch == batch else { return }
+    resolve(key, image: image)
+  }
+
+  private func finish(_ batch: UUID, keys: [StillKey]) {
+    running.removeValue(forKey: batch)
+    for key in keys where requests[key]?.batch == batch { resolve(key, image: nil) }
+    schedule()
+  }
+}
+
+struct MediaStill: View {
+  let source: MediaSource
+  let frame: Int
+  let quality: StillQuality
+  var fill = false
+  var look: VideoLook = .original
+  @State private var loaded: (key: StillKey, image: CGImage)?
+
+  var body: some View {
+    let key = StillKey(source: source.id, frame: frame, quality: quality, look: look)
+    GeometryReader { geo in
+      ZStack {
+        Color.black
+        if let loaded, loaded.key == key {
+          Image(decorative: loaded.image, scale: 1).resizable()
+            .aspectRatio(contentMode: fill || quality == .thumbnail ? .fill : .fit)
+            .frame(width: geo.size.width, height: geo.size.height)
+        } else if !source.hasVideo {
+          Image(systemName: "waveform").foregroundStyle(.secondary)
+        }
+      }.clipped()
+    }
+    .task(id: key, priority: quality.priority) {
+      guard source.hasVideo, loaded?.key != key,
+        let image = await StillFrames.shared.image(
+          source: source, frame: frame, quality: quality, look: look),
+        !Task.isCancelled
+      else { return }
+      loaded = (key, image)
+    }
+  }
+}

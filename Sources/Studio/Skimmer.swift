@@ -15,25 +15,43 @@ enum TimelineDesign: CaseIterable {
 }
 
 struct ReelFrame: Equatable {
+  let media: MediaSource?
   let art: Int
   let frame: Int
   let name: String
   let look: VideoLook
   let index: Int
   let time: Int
-  init(_ projectFrame: Int, in clips: [Clip], skimLayer: Int?) {
-    let hit = skimLayer.flatMap { clips.shot(at: projectFrame, layer: $0) }
-    self.init(projectFrame, in: clips, preferring: hit)
+  init(
+    _ projectFrame: Int, in clips: [Clip], skimLayer: Int?, kind: TrackKind? = nil,
+    lookup: TimelineIndex? = nil
+  ) {
+    let hit = skimLayer.flatMap { layer -> Int? in
+      if let lookup {
+        guard let i = lookup.hit(projectFrame, in: clips, layer: layer) else { return nil }
+        if kind == .video && !clips[i].hasVideo || kind == .audio && !clips[i].hasAudio {
+          return nil
+        }
+        return i
+      }
+      return clips.shot(at: projectFrame, layer: layer, kind: kind)
+    }
+    self.init(projectFrame, in: clips, preferring: hit, lookup: lookup)
   }
 
-  init(_ projectFrame: Int, in clips: [Clip], preferring preferred: Int? = nil) {
-    let end = clips.reduce(0) { max($0, $1.end) }
+  init(
+    _ projectFrame: Int, in clips: [Clip], preferring preferred: Int? = nil,
+    lookup: TimelineIndex? = nil
+  ) {
+    let end = lookup?.end ?? clips.reduce(0) { max($0, $1.end) }
     let point = max(0, min(projectFrame, end - 1))
     time = point
     let hit = preferred.flatMap {
       clips.indices.contains($0) && clips[$0].contains(point) ? $0 : nil
     }
-    guard let i = hit ?? clips.shot(at: point) else {
+    guard let i = hit ?? (lookup == nil ? clips.shot(at: point) : lookup?.shot(point, in: clips))
+    else {
+      media = nil
       art = -1
       index = -1
       frame = 0
@@ -42,6 +60,7 @@ struct ReelFrame: Equatable {
       return
     }
     let c = clips[i]
+    media = c.media
     art = c.art
     name = c.title
     look = c.look
@@ -95,7 +114,8 @@ extension TimelineMap {
       let part = Clip(
         id: c.id, art: c.art, title: c.title, duration: Double(run.end - run.start) / Studio.fps,
         gain: c.gain, sourceStart: c.sourceStart + Double(run.start - c.position) / Studio.fps,
-        position: run.start, layer: c.layer, look: c.look, sourceFrames: c.sourceFrames)
+        position: run.start, layer: c.layer, look: c.look, sourceFrames: c.sourceFrames,
+        media: c.media)
       return ShotSpan(clip: part, index: i, start: run.start, left: left, right: right)
     }
   }
@@ -130,9 +150,9 @@ struct TrackRow: Equatable {
   // A muted upper shot must not mask the only audible contributor in a mix.
   // Explicit rows remain addressable even when muted.
   func target(at frame: Int, in clips: [Clip]) -> Int? {
-    guard let i = clips.shot(at: frame, layer: layer) else { return nil }
+    guard let i = clips.shot(at: frame, layer: layer, kind: kind) else { return nil }
     if kind == .audio, layer == nil, clips[i].layer == 1, clips[i].gain == 0,
-      let lower = clips.shot(at: frame, layer: 0), clips[lower].gain > 0
+      let lower = clips.shot(at: frame, layer: 0, kind: .audio), clips[lower].gain > 0
     {
       return lower
     }
@@ -282,12 +302,18 @@ struct LayerDrop: Equatable {
 
   init?(drag: ClipDrag, point: CGPoint, layout: RailLayout, scale: TimelineMap, studio: Studio) {
     guard drag.revision == studio.revision, studio.clips.indices.contains(drag.origin),
-      (0..<layout.width).contains(point.x),
-      point.y >= layout.ruler, point.y < layout.height - layout.lane
+      (0..<layout.width).contains(point.x)
     else { return nil }
     let clip = studio.clips[drag.origin]
     guard clip.id == drag.id else { return nil }
-    let lane = layout.layer(at: point.y) ?? clip.layer
+    let lane: Int
+    if clip.hasVideo {
+      guard point.y >= layout.ruler, point.y < layout.videoEnd else { return nil }
+      lane = layout.layer(at: point.y) ?? clip.layer
+    } else {
+      guard let audio = layout.audioRow(at: point.y) else { return nil }
+      lane = layout.splitAudio ? audio : clip.layer
+    }
     layer = lane
     let cursor = scale.frame(at: point.x)
     let desired = max(0, cursor - drag.grabOffset)
@@ -323,6 +349,7 @@ struct LayerDrop: Equatable {
   @Published var viewport = TimeViewport()
   @Published var pointer: CGFloat?
   @Published private(set) var skimLayer: Int?
+  @Published private(set) var skimKind: TrackKind?
   @Published private(set) var focus: CGFloat?
   @Published private(set) var strength = 0.0
   @Published var drag: ClipDrag?
@@ -499,6 +526,7 @@ struct LayerDrop: Equatable {
       inertia?.cancel()
       animation?.cancel()
     case .beginInspection:
+      if hasRange && studio.playing { studio.playing = false }
       clearRange()
     case .hover(let pt):
       // Crossing the rail to reach a range handle or its popover must not
@@ -513,6 +541,7 @@ struct LayerDrop: Equatable {
       inertia?.cancel()
       let px = pt.x
       let row = studio.independent ? layout.row(at: pt.y) : nil
+      if skimKind != row?.kind { skimKind = row?.kind }
       var layer = row?.layer
       if let row, row.kind == .audio, layer == nil,
         let target = row.target(at: scale.frame(at: px), in: studio.clips)
@@ -554,7 +583,7 @@ struct LayerDrop: Equatable {
       guard !hasRange else { return }
       if pointer != nil { pointer = nil }
       if skimLayer != nil { skimLayer = nil }
-      focusAudio(nil)
+      if drag == nil { focusAudio(nil) }
       if drag == nil && !selection.active { setStrength(0) }
     case .stage(let pt):
       let frame = scale.frame(at: pt.x)
@@ -617,11 +646,16 @@ struct LayerDrop: Equatable {
     case .reorderStart(let pt):
       guard bounds.contains(pt) else { return }
       let frame = scale.frame(at: pt.x)
-      if studio.independent && (pt.y < layout.ruler || pt.y >= layout.height - layout.lane) {
-        return
+      let i: Int
+      if studio.independent {
+        guard let row = layout.row(at: pt.y), let target = row.target(at: frame, in: studio.clips),
+          row.kind == .video || !studio.clips[target].hasVideo
+        else { return }
+        i = target
+      } else {
+        guard let target = studio.clips.shot(at: frame) else { return }
+        i = target
       }
-      let layer = studio.independent ? layout.layer(at: pt.y) : nil
-      guard let i = studio.clips.shot(at: frame, layer: layer) else { return }
       clearRange()
       inertia?.cancel()
       animation?.cancel()
@@ -646,6 +680,7 @@ struct LayerDrop: Equatable {
     case .reorderEnd(let location):
       defer {
         drag = nil
+        focusAudio(nil)
         setStrength(0)
       }
       guard let d = drag, d.revision == studio.revision, let pt = location, bounds.contains(pt)
@@ -656,7 +691,9 @@ struct LayerDrop: Equatable {
         if drop.allowed {
           studio.place(id: d.id, layer: drop.layer, at: drop.position)
         } else {
-          studio.announce("V\(drop.layer + 1) is occupied. Drop in a gap or on the other layer.")
+          let lane = drop.layer + 1
+          studio.announce(
+            "V\(lane) and A\(lane) share a lane. Drop in a gap or on the other layer.")
         }
       } else {
         let target = ReelFrame(scale.frame(at: pt.x), in: studio.clips).index

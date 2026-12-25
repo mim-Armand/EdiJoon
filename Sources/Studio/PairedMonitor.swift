@@ -1,3 +1,4 @@
+import AVFoundation
 import SwiftUI
 
 /// Follow the visible cuts, including the point at which a covered shot resumes.
@@ -8,32 +9,48 @@ struct ShotComparison {
   let incoming: ReelFrame?
   let reference: ReelFrame
   let isPinned: Bool
+  private var comparesLowerLayer = false
   var candidate: ReelFrame { preview ?? reference }
   var label: String {
     if preview != nil { return "SKIM" }
     if isPinned { return "PINNED" }
-    return reference.time == picture.time && reference.index != picture.index
-      ? "V1 BELOW" : "REFERENCE"
+    return comparesLowerLayer ? "V1 BELOW" : "REFERENCE"
   }
 
   init(
     clips: [Clip], playhead: Int, preview: ReelFrame?, pin: Int?, pinIndex: Int? = nil,
-    program: [ProgramSpan]? = nil
+    program: [ProgramSpan]? = nil, lookup: TimelineIndex? = nil, playing: Bool = false
   ) {
-    picture = ReelFrame(playhead, in: clips)
+    let index = lookup ?? TimelineIndex(clips)
+    picture = ReelFrame(playhead, in: clips, lookup: index)
     self.preview = preview
     let runs = program ?? clips.programSpans
     let point = picture.time
-    let previous = runs.last { $0.end <= point && $0.index != nil }
-    let next = runs.first { $0.start > point && $0.index != nil }
-    outgoing = previous.map { ReelFrame($0.end - 1, in: clips, preferring: $0.index) }
-    incoming = next.map { ReelFrame($0.start, in: clips, preferring: $0.index) }
+    var lo = 0
+    var hi = runs.count
+    while lo < hi {
+      let mid = (lo + hi) / 2
+      if runs[mid].end <= point { lo = mid + 1 } else { hi = mid }
+    }
+    let previous = runs.prefix(lo).last { $0.index != nil }
+    let next = runs.dropFirst(lo + 1).first { $0.index != nil }
+    func still(_ t: Int, _ i: Int?) -> ReelFrame {
+      ReelFrame(t, in: clips, preferring: i, lookup: index)
+    }
+    outgoing = previous.map { still($0.end - 1, $0.index) }
+    incoming = next.map { still($0.start, $0.index) }
     if let pin {
-      reference = ReelFrame(pin, in: clips, preferring: pinIndex)
-    } else if let base = clips.shot(at: point, layer: 0), base != picture.index {
-      reference = ReelFrame(point, in: clips, preferring: base)
+      reference = still(pin, pinIndex)
+    } else if let base = index.hit(point, in: clips, layer: 0), clips[base].hasVideo,
+      base != picture.index
+    {
+      comparesLowerLayer = true
+      let step = playing && picture.media != nil ? 6 : 1
+      reference = still(max(clips[base].position, point / step * step), base)
     } else if let other = next ?? previous {
-      reference = ReelFrame((other.start + other.end) / 2, in: clips)
+      reference = still((other.start + other.end) / 2, other.index)
+    } else if picture.media != nil {
+      reference = still(clips[picture.index].position, picture.index)
     } else {
       reference = picture
     }
@@ -85,6 +102,8 @@ struct MonitorFocus: Equatable {
 struct PairedMonitor: View {
   let d: TimelineDesign
   let shots: ShotComparison
+  var livePlayer: AVPlayer?
+  var canvas: CGSize?
   let showCuts: Bool
   @Binding var focus: MonitorFocus
   let placing: Bool
@@ -125,27 +144,38 @@ struct PairedMonitor: View {
 
   func tile(
     _ f: ReelFrame, _ title: String, w: CGFloat, h: CGFloat,
-    color: Color = .white, radius: CGFloat = 10, stroke: Bool = false, reserved: CGFloat = 0
+    color: Color = .white, radius: CGFloat = 10, stroke: Bool = false, reserved: CGFloat = 0,
+    program: Bool = false
   ) -> some View {
-    MotionFrame(art: f.art, frame: f.frame).videoLook(f.look)
-      .frame(width: max(1, w), height: max(1, h))
-      .overlay(alignment: .topLeading) {
-        if w > 65 && h > 42 {
-          let inset: CGFloat = w > 180 && h > 100 ? 12 : 5
-          tag(title, frame: f, color: color, compact: w - reserved < 181)
-            .frame(maxWidth: max(1, w - reserved - 2 * inset), alignment: .leading)
-            .padding(inset)
-            #if os(macOS)
-              .padding(.top, focus.fullWindow ? 25 : 0)
-            #endif
-        }
-      }.clipShape(.rect(cornerRadius: radius))
-      .overlay(
-        RoundedRectangle(cornerRadius: radius).strokeBorder(
-          stroke ? color : d.ink.opacity(0.10), lineWidth: stroke ? 1.3 : 0.6)
-      )
-      .accessibilityElement(children: .ignore)
-      .accessibilityLabel("\(title), \(f.name), \(f.label)")
+    ZStack {
+      if program, let livePlayer, f.media?.hasVideo != false {
+        PlaybackSurface(player: livePlayer).background(.black).allowsHitTesting(false)
+      } else if program, let canvas, f.media?.hasVideo == true {
+        Color.black
+        MediaPicture(frame: f, quality: .viewer)
+          .aspectRatio(canvas, contentMode: .fit)
+      } else {
+        MediaPicture(frame: f, quality: program || focus.pane != nil ? .viewer : .preview)
+      }
+    }
+    .frame(width: max(1, w), height: max(1, h))
+    .overlay(alignment: .topLeading) {
+      if w > 65 && h > 42 {
+        let inset: CGFloat = w > 180 && h > 100 ? 12 : 5
+        tag(title, frame: f, color: color, compact: w - reserved < 181)
+          .frame(maxWidth: max(1, w - reserved - 2 * inset), alignment: .leading)
+          .padding(inset)
+          #if os(macOS)
+            .padding(.top, focus.fullWindow ? 25 : 0)
+          #endif
+      }
+    }.clipShape(.rect(cornerRadius: radius))
+    .overlay(
+      RoundedRectangle(cornerRadius: radius).strokeBorder(
+        stroke ? color : d.ink.opacity(0.10), lineWidth: stroke ? 1.3 : 0.6)
+    )
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel("\(title), \(f.name), \(f.label)")
   }
   /// Let the second tap win before dispatching a seek. The corner controls sit
   /// beside the gesture surface so they never issue an accidental seek.
@@ -158,7 +188,7 @@ struct PairedMonitor: View {
     let reserved: CGFloat = focus.pane != nil ? 128 : w < 185 ? 29 : 43
     return tile(
       frame, title, w: w, h: h, color: color, radius: focus.fullWindow ? 0 : 9,
-      stroke: pane == .reference && focus.pane == nil, reserved: reserved
+      stroke: pane == .reference && focus.pane == nil, reserved: reserved, program: pane == .program
     )
     .contentShape(.rect)
     .gesture(

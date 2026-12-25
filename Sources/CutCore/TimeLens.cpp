@@ -1,7 +1,11 @@
 #include "TimeLens.h"
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <numeric>
+#include <queue>
+#include <utility>
+#include <vector>
 
 namespace {
 // Each primitive integrates a positive density and maps [0,1] onto [0,1].
@@ -76,6 +80,10 @@ void EJTimeSamples(ptrdiff_t frames, ptrdiff_t current, const ptrdiff_t *keys, p
                    ptrdiff_t *output, ptrdiff_t count) {
     if (count <= 0 || frames <= 0) return;
     count = std::min(count, frames);
+    if (count == frames) {
+        std::iota(output, output + count, ptrdiff_t{0});
+        return;
+    }
     const ptrdiff_t last = frames - 1;
     if (count == 1) {
         output[0] = current <= last / 2 ? 0 : last;
@@ -95,18 +103,33 @@ void EJTimeSamples(ptrdiff_t frames, ptrdiff_t current, const ptrdiff_t *keys, p
             ++filled;
         }
     }
-    // Repeatedly bisect the largest gap. Samples already visible never disappear
-    // as the user zooms in. Equal gaps resolve to the earlier one.
-    while (filled < count) {
-        ptrdiff_t split = 1;
-        for (ptrdiff_t i = 2; i < filled; ++i) {
-            if (output[i] - output[i-1] > output[split] - output[split-1]) split = i;
+    if (filled == count) return;
+
+    // Split the largest gap first, breaking ties toward the earlier cut.
+    // Keep one heap of gaps and sort the resulting samples just once.
+    struct Gap {
+        ptrdiff_t lo, hi;
+        bool operator<(const Gap &other) const {
+            const auto size = hi - lo, otherSize = other.hi - other.lo;
+            return size == otherSize ? lo > other.lo : size < otherSize;
         }
-        const auto frame = std::midpoint(output[split], output[split-1]);
-        std::move_backward(output + split, output + filled, output + filled + 1);
-        output[split] = frame;
-        ++filled;
+    };
+    std::vector<Gap> storage;
+    storage.reserve(count - 1);
+    for (ptrdiff_t i = 1; i < filled; ++i) storage.push_back({output[i-1], output[i]});
+    std::priority_queue<Gap> gaps(std::less<Gap>{}, std::move(storage));
+    // Keys are unique and bounded. Since count <= frames, an unfilled
+    // result always has at least one remaining gap with an interior frame.
+    while (filled < count) {
+        const auto gap = gaps.top();
+        gaps.pop();
+        // Right endpoint first so odd frame distances round up as before.
+        const auto frame = std::midpoint(gap.hi, gap.lo);
+        output[filled++] = frame;
+        if (frame - gap.lo > 1) gaps.push({gap.lo, frame});
+        if (gap.hi - frame > 1) gaps.push({frame, gap.hi});
     }
+    std::sort(output, output + count);
 }
 
 EJTimeWindow EJTimeMagnify(EJTimeWindow w, double factor, double anchor) {
