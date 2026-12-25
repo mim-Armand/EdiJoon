@@ -3,6 +3,9 @@ import SwiftUI
 struct EmptyProjectScreen: View {
   let action: (ProjectAction) -> Void
   let importFiles: () -> Void
+  #if os(iOS)
+    let importPhotos: () -> Void
+  #endif
   private let d = TimelineDesign.tandem
 
   var body: some View {
@@ -40,12 +43,24 @@ struct EmptyProjectScreen: View {
               Text("Add video or audio").font(.title2.bold())
               #if os(macOS)
                 Text("Drop files here or choose them from your Mac.").foregroundStyle(.secondary)
+                WelcomeButton(
+                  "Import Media", icon: "plus", key: "I", primary: true, compact: compact,
+                  action: importFiles
+                ).keyboardShortcut("i")
+                  .frame(maxWidth: compact ? 184 : nil).padding(.top, 10)
+              #else
+                HStack(spacing: 12) {
+                  WelcomeButton(
+                    "Photos", icon: "photo.on.rectangle", key: "I", primary: true,
+                    compact: true, action: importPhotos
+                  ).keyboardShortcut("i", modifiers: [.command, .shift])
+                    .accessibilityHint("Choose videos from your Photos library")
+                  WelcomeButton(
+                    "Files", icon: "folder", key: "I", compact: true, action: importFiles
+                  ).keyboardShortcut("i")
+                    .accessibilityHint("Choose video or audio files")
+                }.frame(maxWidth: 330).padding(.top, 10)
               #endif
-              WelcomeButton(
-                "Import Media", icon: "plus", key: "I", primary: true, compact: compact,
-                action: importFiles
-              ).keyboardShortcut("i")
-                .frame(maxWidth: compact ? 184 : nil).padding(.top, 10)
             }
             .multilineTextAlignment(.center).frame(maxWidth: .infinity)
             .padding(16).frame(minHeight: viewer.size.height)

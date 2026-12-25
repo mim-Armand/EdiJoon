@@ -1,0 +1,76 @@
+import CoreTransferable
+import Foundation
+import Synchronization
+import UniformTypeIdentifiers
+
+/// The picker owns its URL only for the duration of the transfer. Each movie
+/// gets its own folder so repeated names can survive in different projects.
+final class PhotoImport: Transferable {
+  let url: URL
+  private let committed = Mutex(false)
+
+  static var transferRepresentation: some TransferRepresentation {
+    FileRepresentation(importedContentType: .movie) { received in
+      let library = URL.applicationSupportDirectory
+        .appendingPathComponent(Bundle.main.bundleIdentifier ?? "EdiJoon", isDirectory: true)
+        .appendingPathComponent("Photo Imports", isDirectory: true)
+      return try PhotoImport(copying: received.file, into: library)
+    }
+  }
+
+  init(copying source: URL, into library: URL) throws {
+    try Task.checkCancellation()
+    guard source.isFileURL else { throw ImportError.notLocal }
+    let info = try source.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+    guard info.isRegularFile == true, info.isSymbolicLink != true else {
+      throw ImportError.unsupported
+    }
+    let name = source.lastPathComponent
+    let safe = !name.isEmpty && !name.hasPrefix(".") && !name.contains("/")
+      && !name.contains(":") && !name.contains("\0") && !source.pathExtension.isEmpty
+    let folder = library.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    let target = folder.appendingPathComponent(safe ? name : "Video.mov", isDirectory: false)
+    let files = FileManager.default
+    try files.createDirectory(at: library, withIntermediateDirectories: true)
+    try files.createDirectory(at: folder, withIntermediateDirectories: false)
+    do {
+      try files.copyItem(at: source, to: target)
+      try Task.checkCancellation()
+      url = target
+    } catch {
+      try? files.removeItem(at: folder)
+      throw error
+    }
+  }
+
+  /// Keep only media accepted by the timeline. Drafts and linked projects
+  /// can still reference these files after the last window closes.
+  func commit() { committed.withLock { $0 = true } }
+
+  deinit {
+    if !committed.withLock({ $0 }) {
+      try? FileManager.default.removeItem(at: url.deletingLastPathComponent())
+    }
+  }
+}
+
+#if os(iOS)
+  import PhotosUI
+  import SwiftUI
+
+  extension MediaImport {
+    func loadPhotos(
+      _ items: [PhotosPickerItem], into studio: Studio, imported: @escaping () -> Void
+    ) {
+      let inputs = items.map { item in
+        ImportBatch.Input.photo {
+          guard let movie = try await item.loadTransferable(type: PhotoImport.self) else {
+            throw ImportError.photoUnavailable
+          }
+          return movie
+        }
+      }
+      load(inputs: inputs, into: studio, imported: imported)
+    }
+  }
+#endif

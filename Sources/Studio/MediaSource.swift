@@ -80,10 +80,11 @@ final class MediaSource: Hashable, @unchecked Sendable {
 }
 
 enum ImportError: LocalizedError {
-  case notLocal, protected, unsupported, tooLong, limit, changedRate
+  case notLocal, protected, unsupported, tooLong, limit, changedRate, photoUnavailable
   var errorDescription: String? {
     switch self {
     case .notLocal: "Choose a local movie or audio file."
+    case .photoUnavailable: "Photos couldn’t load this video. Check your connection and try again."
     case .protected: "Protected media can’t be edited."
     case .unsupported: "This file has no playable, editable audio or video."
     case .tooLong: "Choose a file shorter than 24 hours."
@@ -95,29 +96,64 @@ enum ImportError: LocalizedError {
 }
 
 struct ImportBatch: Sendable {
-  var sources: [MediaSource] = []
-  var failures: [String] = []
+  enum Input: Sendable {
+    case file(URL)
+    case photo(@Sendable () async throws -> PhotoImport)
 
-  /// File providers and decoders have finite resources. Open at most
-  /// three files concurrently and restore the user's chosen order.
+    func open() async throws -> (MediaSource, PhotoImport?) {
+      switch self {
+      case .file(let url):
+        return (try await MediaSource.open(url), nil)
+      case .photo(let receive):
+        let copy = try await receive()
+        try Task.checkCancellation()
+        let media = try await MediaSource.open(copy.url)
+        guard media.hasVideo else { throw ImportError.unsupported }
+        return (media, copy)
+      }
+    }
+  }
+
+  let sources: [MediaSource]
+  let failures: [String]
+  private let copies: [PhotoImport]
+
+  func publish(into studio: Studio) throws {
+    try studio.importMedia(sources)
+    for copy in copies { copy.commit() }
+  }
+
   static func read(_ urls: [URL], progress: @escaping @Sendable (Int) async -> Void) async throws
     -> Self
   {
-    guard urls.count <= 4096 else { throw ImportError.limit }
-    typealias Entry = (Int, MediaSource?, String?)
+    try await read(inputs: urls.map(Input.file), progress: progress)
+  }
+
+  /// File providers and decoders have finite resources. Open at most
+  /// three files concurrently and restore the user's chosen order.
+  static func read(inputs: [Input], progress: @escaping @Sendable (Int) async -> Void)
+    async throws -> Self
+  {
+    guard inputs.count <= 4096 else { throw ImportError.limit }
+    typealias Entry = (Int, MediaSource?, String?, PhotoImport?)
     return try await withThrowingTaskGroup(of: Entry.self) { group in
       func probe(_ i: Int) async throws -> Entry {
         try Task.checkCancellation()
         do {
-          let media = try await MediaSource.open(urls[i])
-          return (i, media, nil)
+          let (media, copy) = try await inputs[i].open()
+          return (i, media, nil, copy)
         } catch is CancellationError {
           throw CancellationError()
         } catch {
-          return (i, nil, "\(urls[i].lastPathComponent) — \(error.localizedDescription)")
+          let label: String
+          switch inputs[i] {
+          case .file(let url): label = url.lastPathComponent
+          case .photo: label = "Photos video \(i + 1)"
+          }
+          return (i, nil, "\(label) — \(error.localizedDescription)", nil)
         }
       }
-      let parallelism = min(3, urls.count)
+      let parallelism = min(3, inputs.count)
       for i in 0..<parallelism { group.addTask { try await probe(i) } }
       var results = [Entry]()
       while let result = try await group.next() {
@@ -125,10 +161,13 @@ struct ImportBatch: Sendable {
         results.append(result)
         await progress(results.count)
         let i = results.count + parallelism - 1
-        if i < urls.count { group.addTask { try await probe(i) } }
+        if i < inputs.count { group.addTask { try await probe(i) } }
       }
+      try Task.checkCancellation()
       results.sort { $0.0 < $1.0 }
-      return Self(sources: results.compactMap(\.1), failures: results.compactMap(\.2))
+      return Self(
+        sources: results.compactMap(\.1), failures: results.compactMap(\.2),
+        copies: results.compactMap(\.3))
     }
   }
 }
@@ -148,11 +187,16 @@ struct ImportBatch: Sendable {
   }
 
   func load(_ urls: [URL], into studio: Studio, imported: @escaping () -> Void) {
-    guard !busy, !urls.isEmpty else { return }
-    total = urls.count
+    load(inputs: urls.map(ImportBatch.Input.file), into: studio, imported: imported)
+  }
+
+  func load(inputs: [ImportBatch.Input], into studio: Studio, imported: @escaping () -> Void) {
+    guard !busy, !inputs.isEmpty else { return }
+    total = inputs.count
     completed = 0
     studio.playing = false
     let startingRevision = studio.revision
+    let startingProject = studio.projectID
     work = Task { [weak self] in
       guard let self else { return }
       defer {
@@ -162,16 +206,16 @@ struct ImportBatch: Sendable {
         }
       }
       do {
-        let batch = try await ImportBatch.read(urls) { [weak self] count in
+        let batch = try await ImportBatch.read(inputs: inputs) { [weak self] count in
           await self?.update(count)
         }
         try Task.checkCancellation()
-        guard startingRevision == studio.revision else {
+        guard startingProject == studio.projectID, startingRevision == studio.revision else {
           problem = "The timeline changed during import. Please choose the files again."
           return
         }
         if !batch.sources.isEmpty {
-          try studio.importMedia(batch.sources)
+          try batch.publish(into: studio)
           imported()
         }
         if !batch.failures.isEmpty {
