@@ -17,7 +17,7 @@ struct ProjectFiles: Sendable {
     var errorDescription: String? {
       switch self {
       case .invalid: "Choose a valid EdiJoon project or project with media."
-      case .changed: "This project changed or moved. Select it again to continue."
+      case .changed: "This project changed or moved. Open it again before making changes."
       case .invalidName: "Use a name without slashes, colons, or a leading period."
       case .tooLong: "Use a shorter project name."
       case .existing: "A file with that name already exists. Choose another name."
@@ -43,7 +43,7 @@ struct ProjectFiles: Sendable {
     }
   }
 
-  static func inspect(_ url: URL) async throws -> Self {
+  static func inspect(_ url: URL, matching card: ProjectItem? = nil) async throws -> Self {
     guard url.isFileURL, url.host?.isEmpty != false || url.host == "localhost",
       url.isEdiJoonProject
     else { throw Failure.invalid }
@@ -57,6 +57,17 @@ struct ProjectFiles: Sendable {
         guard root.path == url.path else { throw Failure.changed }
         let identity = try Identity(root)
         let stamp = try currentStamp(root)
+        switch card {
+        case .recent(let entry): try entry.checkIdentity(at: root)
+        case .draft(let draft):
+          var fresh = root
+          fresh.removeAllCachedResourceValues()
+          guard
+            try fresh.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+              == draft.modified
+          else { throw Failure.changed }
+        case nil: break
+        }
         let data = try ProjectFile.manifestData(ProjectFile.manifestURL(root))
         try ProjectFile.validateManifest(data, portable: root.isPortableProject)
         return Self(url: url, manifest: data, identity: identity, stamp: stamp, access: access)
@@ -204,9 +215,21 @@ struct ProjectFiles: Sendable {
     }
   }
 
+  // A portable copy can involve gigabytes of synchronous provider I/O.
+  // Keep that work off both the UI and Swift's cooperative executor.
+  private static let copyQueue = DispatchQueue(label: "EdiJoon.projectCopy", qos: .userInitiated)
+
   func duplicate(named name: String) async throws -> URL {
     try Task.checkCancellation()
     let target = try destination(name)
+    return try await withCheckedThrowingContinuation { continuation in
+      Self.copyQueue.async {
+        continuation.resume(with: Result { try copyProject(to: target) })
+      }
+    }
+  }
+
+  private func copyProject(to target: URL) throws -> URL {
     guard try !exists(target) else { throw Failure.existing }
     let staged = try ProjectStorage.scratchFile("Copy." + url.pathExtension, beside: target)
     defer { try? FileManager.default.removeItem(at: staged.deletingLastPathComponent()) }

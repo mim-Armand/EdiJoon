@@ -10,7 +10,7 @@ struct ThumbnailPicker: View {
   @State private var frame: Int
   @State private var displayed: Int?
   @State private var preview: ProjectThumbnail?
-  @State private var automatic = false
+  @State private var automatic: Bool
   private let d = TimelineDesign.tandem
 
   init(
@@ -22,6 +22,7 @@ struct ThumbnailPicker: View {
     self.save = save
     self.cancel = cancel
     _frame = State(initialValue: session.initialFrame)
+    _automatic = State(initialValue: session.customFrame == nil)
   }
 
   private var audio: Bool { session.kind == .audio }
@@ -43,14 +44,20 @@ struct ThumbnailPicker: View {
             Spacer(minLength: 6)
             Button {
               frame = session.automaticFrame
-              automatic = true
+              automatic.toggle()
             } label: {
-              Label("Automatic", systemImage: "arrow.counterclockwise")
-                .font(.callout.weight(.semibold)).foregroundStyle(d.focus)
-                .frame(minHeight: 44)
+              Label(
+                "Automatic",
+                systemImage: automatic ? "checkmark.circle.fill" : "arrow.counterclockwise"
+              )
+              .font(.callout.weight(.semibold)).foregroundStyle(d.focus)
+              .frame(minHeight: 44)
             }
-            .buttonStyle(.plain).help("Use the frame nearest the saved playhead")
-            .disabled(automatic)
+            .buttonStyle(.plain)
+            .help(
+              automatic ? "Pin the displayed frame" : "Use the frame nearest the saved playhead"
+            )
+            .accessibilityAddTraits(automatic ? .isSelected : [])
           }
 
           Color.black.aspectRatio(16 / 9, contentMode: .fit)
@@ -136,6 +143,11 @@ struct ThumbnailPicker: View {
     .disabled(next == frame).opacity(next == frame ? 0.4 : 1)
   }
 
+  private var confirmation: String {
+    if automatic { return session.customFrame == nil ? "Done" : "Use Automatic" }
+    return audio ? "Use Waveform" : "Use Frame"
+  }
+
   private var actions: some View {
     HStack(spacing: 16) {
       Button("Cancel", action: cancel).buttonStyle(.plain)
@@ -143,7 +155,7 @@ struct ThumbnailPicker: View {
       Button {
         save(automatic ? nil : frame)
       } label: {
-        Text(automatic ? "Use Automatic" : audio ? "Use Waveform" : "Use Frame")
+        Text(confirmation)
           .font(.body.weight(.semibold)).foregroundStyle(d.surface)
           .padding(.horizontal, 18).frame(minHeight: 44)
           .background(d.focus, in: .rect(cornerRadius: 12))

@@ -483,7 +483,9 @@ enum ProjectFile {
     private let portable: Bool
     private nonisolated let index: ThumbnailIndex
     private let audio = ProjectThumbnail.AudioReader()
-    private var recordings: [(id: Int, job: Task<MediaSource?, Error>)] = []
+    private var recordings: [(id: Int, source: MediaSource?)] = []
+    private var opening = Set<Int>()
+    private var waiting: [UUID: CheckedContinuation<Void, Never>] = [:]
 
     nonisolated let rate: FrameRate
     nonisolated let automaticFrame: Int
@@ -507,10 +509,6 @@ enum ProjectFile {
       customFrame = archive.thumbnailFrame.map { index.pick($0).frame }
     }
 
-    deinit {
-      for entry in recordings { entry.job.cancel() }
-    }
-
     nonisolated func nearestFrame(_ frame: Int) -> Int { index.pick(frame).frame }
 
     nonisolated func step(from frame: Int, by delta: Int) -> Int {
@@ -518,9 +516,29 @@ enum ProjectFile {
       return index.pick(target, direction: delta).frame
     }
 
+    private func cancelWait(_ token: UUID) {
+      waiting.removeValue(forKey: token)?.resume()
+    }
+
     private func recording(_ id: Int) async throws -> MediaSource? {
-      if let cached = recordings.first(where: { $0.id == id }) {
-        return try await cached.job.value
+      // Decode one filmstrip source alongside one live scrub. The caller's
+      // structured task owns the open, so leaving the picker cancels it.
+      while true {
+        try Task.checkCancellation()
+        if let cached = recordings.first(where: { $0.id == id }) { return cached.source }
+        if opening.count < 2 && opening.insert(id).inserted { break }
+        let token = UUID()
+        await withTaskCancellationHandler {
+          await withCheckedContinuation { waiting[token] = $0 }
+        } onCancel: {
+          Task { await self.cancelWait(token) }
+        }
+      }
+      defer {
+        opening.remove(id)
+        let blocked = waiting.values
+        waiting.removeAll()
+        for turn in blocked { turn.resume() }
       }
       let reference = archive.media[id - firstSource]
       let matches = archive.media.lazy.filter {
@@ -528,19 +546,18 @@ enum ProjectFile {
       }
       let sibling = matches.prefix(2).count == 1 ? access.url.deletingLastPathComponent() : nil
       let folder = portable ? access.url : sibling
-      let job = Task<MediaSource?, Error> { [access, portable, rate] in
-        do {
-          return try await reference.open(
-            in: folder, id: id, replacement: nil, rate: rate,
-            package: portable ? access : nil, preview: true)
-        } catch is MissingMedia {
-          try Task.checkCancellation()
-          return nil
-        }
+      let source: MediaSource?
+      do {
+        source = try await reference.open(
+          in: folder, id: id, replacement: nil, rate: rate,
+          package: portable ? access : nil, preview: true)
+      } catch is MissingMedia {
+        source = nil
       }
+      try Task.checkCancellation()
       if recordings.count == 8 { recordings.removeFirst() }
-      recordings.append((id, job))
-      return try await job.value
+      recordings.append((id, source))
+      return source
     }
 
     fileprivate func input(at target: Int, markPosition: Bool) async throws

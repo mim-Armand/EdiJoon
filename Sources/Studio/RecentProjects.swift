@@ -16,6 +16,7 @@ import Foundation
     fileprivate let location: URL
     fileprivate let bookmark: Data?
     fileprivate let document: String?
+    private let fileVersion: String?
     let isDraft: Bool
     var isPortable: Bool { location.pathExtension.lowercased() == "edijoonbundle" }
     var title: String { location.deletingPathExtension().lastPathComponent }
@@ -39,18 +40,7 @@ import Foundation
       guard validItem(url) else { return nil }
       var fresh = url
       fresh.removeAllCachedResourceValues()
-      var document: String?
-      let keys: Set<URLResourceKey> = [
-        .documentIdentifierKey, .volumeUUIDStringKey, .fileIdentifierKey, .creationDateKey,
-      ]
-      if let values = try? fresh.resourceValues(forKeys: keys), let volume = values.volumeUUIDString
-      {
-        if let number = values.documentIdentifier, number > 0 {
-          document = "\(volume)/\(number)"
-        } else if let file = values.fileIdentifier, let created = values.creationDate {
-          document = "\(volume)/\(file)/\(created.timeIntervalSince1970)"
-        }
-      }
+      let identity = identifiers(fresh)
       // Retain write permission for autosave. A full bookmark can follow a
       // rename. Keep the last path too, for providers without bookmark support.
       var bookmark: Data?
@@ -60,7 +50,38 @@ import Foundation
       #endif
       if bookmark == nil { bookmark = try? fresh.bookmarkData() }
       return Self(
-        location: fresh.standardizedFileURL, bookmark: bookmark, document: document, isDraft: draft)
+        location: fresh.standardizedFileURL, bookmark: bookmark, document: identity.document,
+        fileVersion: identity.version, isDraft: draft)
+    }
+
+    private static func identifiers(_ url: URL) -> (document: String?, version: String?) {
+      var fresh = url
+      fresh.removeAllCachedResourceValues()
+      let keys: Set<URLResourceKey> = [
+        .documentIdentifierKey, .volumeUUIDStringKey, .fileIdentifierKey, .creationDateKey,
+      ]
+      guard let values = try? fresh.resourceValues(forKeys: keys),
+        let volume = values.volumeUUIDString
+      else { return (nil, nil) }
+      var version: String?
+      if let file = values.fileIdentifier, let created = values.creationDate {
+        version = "\(volume)/\(file)/\(created.timeIntervalSince1970)"
+      }
+      if let number = values.documentIdentifier, number > 0 {
+        return ("\(volume)/\(number)", version)
+      }
+      return (version, version)
+    }
+
+    /// Opening by path is useful after a bookmark goes stale. Before a
+    /// mutation, refuse to apply an old card's action to a replacement.
+    func checkIdentity(at url: URL) throws {
+      let current = Self.identifiers(url)
+      if let fileVersion {
+        guard fileVersion == current.version else { throw ProjectFiles.Failure.changed }
+      } else if let document {
+        guard document == current.document else { throw ProjectFiles.Failure.changed }
+      }
     }
 
     private static func validItem(_ url: URL) -> Bool {

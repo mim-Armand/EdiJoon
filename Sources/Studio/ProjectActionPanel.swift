@@ -97,7 +97,10 @@ struct ProjectActionPanel: View {
         }
         .padding(28).frame(maxWidth: .infinity, maxHeight: .infinity)
       } else {
-        ProgressView("Reading project…").frame(maxWidth: .infinity, maxHeight: .infinity)
+        VStack(spacing: 16) {
+          ProgressView("Reading project…")
+          Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction).frame(minHeight: 44)
+        }.frame(maxWidth: .infinity, maxHeight: .infinity)
       }
     }
     .disabled(working)
@@ -122,7 +125,7 @@ struct ProjectActionPanel: View {
     .task {
       do {
         let url = try await request.item.resolve(in: recents)
-        let project = try await ProjectFiles.inspect(url)
+        let project = try await ProjectFiles.inspect(url, matching: request.item)
         if picking {
           session = try await ProjectFile.thumbnailSession(url, manifest: project.manifest)
         } else if request.command == .duplicate {
@@ -166,6 +169,7 @@ struct ProjectActionPanel: View {
   private func details(_ file: ProjectFiles) -> some View {
     let copying = request.command == .duplicate
     let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
+    let unchanged = clean.isEmpty || (!copying && clean == file.title)
     return VStack(alignment: .leading, spacing: 0) {
       HStack(spacing: 12) {
         Image(systemName: deleting ? "trash" : copying ? "plus.square.on.square" : "pencil")
@@ -187,7 +191,7 @@ struct ProjectActionPanel: View {
                   .strokeBorder(editing ? d.focus : d.ink.opacity(0.15))
               }
               .focused($editing).onAppear { editing = true }
-              .onSubmit { if !clean.isEmpty { submit() } }
+              .onSubmit { if !unchanged { submit() } }
           }
           Text(explanation(for: file)).font(.callout).foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)
@@ -212,9 +216,11 @@ struct ProjectActionPanel: View {
             .buttonStyle(.borderedProminent).controlSize(.large).tint(.red)
         } else {
           Button(copying ? "Duplicate" : "Rename") { submit() }
-            .buttonStyle(.borderedProminent).controlSize(.large).foregroundStyle(d.surface)
+            .buttonStyle(.borderedProminent).controlSize(.large).foregroundStyle(
+              unchanged ? d.ink : d.surface
+            )
             .keyboardShortcut(.defaultAction)
-            .disabled(clean.isEmpty || (!copying && clean == file.title))
+            .disabled(unchanged)
         }
       }
       .padding(.top, 8)

@@ -148,3 +148,23 @@ private func choiceURL(portable: Bool = false) -> URL {
   let invalid = try JSONSerialization.data(withJSONObject: fields)
   #expect(throws: (any Error).self) { try ProjectFile.validateManifest(invalid, portable: false) }
 }
+
+@Test func rapidPickerCancellationDoesNotBlockTheFinalFrame() async throws {
+  let studio = Studio(motion: true, independent: true, empty: true)
+  let audio = try await MediaFixtures.audio()
+  try studio.importMedia(Array(repeating: audio, count: 12))
+  let session = try await ProjectFile.thumbnailSession(
+    choiceURL(), manifest: ProjectFile.encode(studio.snapshotForSaving()))
+  let requests = (0..<48).map { index in
+    Task { try await session.preview(at: index % 12 * 30) }
+  }
+  await Task.yield()
+  for request in requests.dropLast(2) { request.cancel() }
+  for request in requests.suffix(2) {
+    let rendered = try await request.value
+    #expect(rendered.hasImage)
+  }
+  for request in requests.dropLast(2) { _ = await request.result }
+  let final = try await session.preview(at: 357)
+  #expect(final.hasImage && final.kind == .audio)
+}

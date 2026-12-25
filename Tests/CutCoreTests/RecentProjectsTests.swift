@@ -122,7 +122,7 @@ private func withHistory(
     await recents.record(other)
     let first = try #require(recents.entries.last)
     let item = ProjectItem.recent(first)
-    let file = try await ProjectFiles.inspect(item.resolve(in: recents))
+    let file = try await ProjectFiles.inspect(item.resolve(in: recents), matching: item)
     let rename = ProjectOperation(item, .rename)
     await #expect(throws: (any Error).self) {
       try await rename.apply(to: file, in: recents, name: "Sunrise")
@@ -162,7 +162,7 @@ private func withHistory(
     let before = recents.draftRevision
     let item = ProjectItem.draft(try #require(try await LocalDraft.list(in: folder).first))
     try await ProjectOperation(item, .rename)
-      .apply(to: ProjectFiles.inspect(draft), in: recents, name: "Night train")
+      .apply(to: ProjectFiles.inspect(draft, matching: item), in: recents, name: "Night train")
     #expect(recents.draftRevision > before && recents.entries.first?.title == "Night train")
     let entry = try #require(recents.entries.first)
     let saved = try await ProjectFiles.inspect(recents.resolve(entry))
@@ -195,7 +195,7 @@ private func withHistory(
     try await ProjectFile.savePortable(studio.snapshotForSaving(), to: url, updating: false)
     await recents.record(url)
     let entry = try #require(recents.entries.first)
-    let file = try await ProjectFiles.inspect(url)
+    let file = try await ProjectFiles.inspect(url, matching: .recent(entry))
     let session = try await ProjectFile.thumbnailSession(url, manifest: file.manifest)
     let change = ProjectOperation(.recent(entry), .thumbnail)
     let before = try await ProjectFile.read(url)
@@ -209,5 +209,34 @@ private func withHistory(
     let restored = try await ProjectFile.read(url)
     #expect(restored.thumbnailFrame == 19 && restored.playhead == before.playhead)
     #expect(recents.entries.count == 1 && recents.entries[0].isPortable)
+  }
+}
+
+@Test @MainActor func managementRejectsAReplacementAtTheSamePathBeforeConfirmation() async throws {
+  try await withHistory { recents, defaults, folder in
+    let url = folder.appendingPathComponent("Mountain.edijoon")
+    let studio = Studio(motion: true, independent: true)
+    try await ProjectFile.encode(studio.snapshotForSaving()).write(to: url)
+    try FileManager.default.setAttributes(
+      [.modificationDate: Date(timeIntervalSince1970: 1_234_567_890)],
+      ofItemAtPath: url.path)
+    await recents.record(url, draft: true)
+    let old = RecentProjects(defaults: defaults)
+    let recent = ProjectItem.recent(try #require(old.entries.first))
+    let draft = ProjectItem.draft(try #require(try await LocalDraft.list(in: folder).first))
+    _ = try await ProjectFiles.inspect(url, matching: recent)
+    _ = try await ProjectFiles.inspect(url, matching: draft)
+    studio.seek(9)
+    let replacement = try await ProjectFile.encode(studio.snapshotForSaving())
+    try replacement.write(to: url, options: .atomic)
+    for card in [recent, draft] {
+      await #expect(throws: ProjectFiles.Failure.changed) {
+        try await ProjectFiles.inspect(url, matching: card)
+      }
+    }
+    #expect(try Data(contentsOf: url) == replacement)
+    await recents.record(url, draft: true)
+    let refreshed = try #require(recents.entries.first)
+    _ = try await ProjectFiles.inspect(url, matching: .recent(refreshed))
   }
 }
