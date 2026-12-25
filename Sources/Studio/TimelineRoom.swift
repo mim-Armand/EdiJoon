@@ -204,15 +204,8 @@ struct TimelineRoom: View {
           let now = clock.now
           let dt = (now - last).components
           let next = studio.time + Double(dt.seconds) + Double(dt.attoseconds) / 1e18
-          if let range = skim.selection.value, range.valid(in: studio) {
-            let last = Double(range.frames.upperBound - 1) / Studio.fps
-            studio.seek(min(last, next), preferring: range.index)
-            if next >= last { studio.playing = false }
-          } else {
-            studio.seek(next)
-          }
+          skim.advancePlayback(studio, to: next)
           last = now
-          if studio.time >= studio.duration { studio.playing = false }
         }
       }
   }
@@ -230,13 +223,7 @@ struct TimelineRoom: View {
     studio.playing = false
     skim.stop()
   }
-  func toggle() {
-    skim.stop()
-    if !studio.playing, let range = skim.selection.value, range.valid(in: studio) {
-      studio.seek(Double(range.frames.lowerBound) / Studio.fps, preferring: range.index)
-    }
-    studio.playing.toggle()
-  }
+  func toggle() { skim.togglePlayback(studio) }
   func choose(_ next: TimelineDesign) {
     guard d != next else { return }
     idle()
@@ -284,7 +271,12 @@ struct TimelineRoom: View {
   func toggleSound() {
     idle()
     withAnimation(reduced ? nil : .smooth(duration: 0.2)) {
-      if d == .tandem { audioExpanded.toggle() } else { soundOverride = !sound }
+      if d == .tandem {
+        audioExpanded.toggle()
+      } else {
+        if sound && skim.selection.value?.kind == .audio { skim.clearRange() }
+        soundOverride = !sound
+      }
     }
   }
   func togglePin() {

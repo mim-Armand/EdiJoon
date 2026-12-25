@@ -1,6 +1,7 @@
 import SwiftUI
 
 enum TimelineEvent: Equatable {
+  case press
   case hover(CGPoint)
   case leave
   case stage(CGPoint)
@@ -69,7 +70,7 @@ final class TimelineGestureDriver {
     // when the platform does not supply a tap count for pointer events.
     let repeated = tapPoint.map { hypot(p.x - $0.x, p.y - $0.y) < 20 } ?? false
     cancelTap()
-    send(.coast(0))
+    send(.press)
     mode = .pressed
     origin = p
     last = p

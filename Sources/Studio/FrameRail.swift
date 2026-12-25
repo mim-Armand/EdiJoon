@@ -71,6 +71,14 @@ struct RailLayout: Equatable {
     if kind == .audio { return audioRect(layer) }
     return CGRect(x: 0, y: top(1 - layer), width: width, height: imageH)
   }
+  // A covered clip can disappear from the folded picture. Its selected
+  // interval is still a single continuous range in project time.
+  func selectionBox(_ range: ClipRange, map: TimelineMap) -> CGRect {
+    let row = rect(range.kind, range.layer)
+    let start = map.x(Double(range.frames.lowerBound))
+    let end = map.x(Double(range.frames.upperBound))
+    return CGRect(x: start, y: row.minY, width: max(2, end - start), height: row.height)
+  }
   var imageH: CGFloat {
     let h = height - ruler - lane
     return max(12, layered ? (h - 8) / 2 : h)
@@ -390,19 +398,12 @@ private struct SoundLane: View, Equatable {
   let map: TimelineMap
   let d: TimelineDesign
   let shots: [ShotSpan]
-  var mixed = false
+  var mixedSegments: [ShotSpan]? = nil
 
   /// The normalized paths survive height-only changes during hover expansion.
   private func paths() -> [(shot: ShotSpan, bars: Path)] {
-    let drawing = AudioDrawing(map: map, shots: shots, mixed: mixed)
-    let visible: [ShotSpan]
-    if mixed {
-      let clips = shots.map(\.clip)
-      visible = map.spans(clips, program: clips.programSpans)
-    } else {
-      visible = shots
-    }
-    return visible.map { shot in
+    let drawing = AudioDrawing(map: map, shots: shots, mixed: mixedSegments != nil)
+    return (mixedSegments ?? shots).map { shot in
       var bars = Path()
       for i in drawing.columns(for: shot) {
         let x = drawing.center(i)
@@ -531,32 +532,22 @@ private struct RangeHighlight: View {
   @ObservedObject var selection: RangeSelection
   let layout: RailLayout
   let map: TimelineMap
-  let spans: [ShotSpan]
-  let audio: [ShotSpan]
 
   var body: some View {
     Canvas { context, _ in
       guard let range = selection.value else { return }
-      let row = layout.rect(range.kind, range.layer)
+      let box = layout.selectionBox(range, map: map)
       let color = Color(hex: 0xffd765)
-      for span in (range.kind == .audio ? audio : spans) where span.id == range.id {
-        let first = max(span.start, range.frames.lowerBound)
-        let end = min(span.start + span.clip.frames, range.frames.upperBound)
-        guard first < end else { continue }
-        let a = map.x(Double(first))
-        let b = map.x(Double(end))
-        let box = CGRect(x: a, y: row.minY, width: max(2, b - a), height: row.height)
-        let contour = Path(roundedRect: box, cornerRadius: min(4, box.width / 2))
-        context.fill(contour, with: .color(color.opacity(0.25)))
-        context.stroke(contour, with: .color(color), lineWidth: 2)
-        for x in [a, b] {
-          let handle = CGRect(x: x - 2, y: row.minY, width: 4, height: row.height)
-          context.fill(Path(roundedRect: handle, cornerRadius: 2), with: .color(color))
-          if row.height > 16 && b - a > 14 {
-            let notch = CGRect(x: x - 0.75, y: row.midY - 4, width: 1.5, height: 8)
-            context.fill(
-              Path(roundedRect: notch, cornerRadius: 0.75), with: .color(.black.opacity(0.58)))
-          }
+      let contour = Path(roundedRect: box, cornerRadius: min(4, box.width / 2))
+      context.fill(contour, with: .color(color.opacity(0.25)))
+      context.stroke(contour, with: .color(color), lineWidth: 2)
+      for x in [box.minX, box.maxX] {
+        let handle = CGRect(x: x - 2, y: box.minY, width: 4, height: box.height)
+        context.fill(Path(roundedRect: handle, cornerRadius: 2), with: .color(color))
+        if box.height > 16 && box.width > 14 {
+          let notch = CGRect(x: x - 0.75, y: box.midY - 4, width: 1.5, height: 8)
+          context.fill(
+            Path(roundedRect: notch, cornerRadius: 0.75), with: .color(.black.opacity(0.58)))
         }
       }
     }.allowsHitTesting(false).accessibilityHidden(true)
@@ -572,9 +563,11 @@ struct FrameRail: View {
   let preview: ReelFrame?
   var body: some View {
     let all = map.spans(studio.clips)
-    let spans =
-      studio.independent && !layout.layered
-      ? map.spans(studio.clips, program: studio.program) : all
+    let needsProgram = !layout.layered || (layout.drawsAudio && !layout.splitAudio)
+    let program =
+      studio.independent && needsProgram
+      ? map.spans(studio.clips, program: studio.program) : nil
+    let spans = layout.layered ? all : program ?? all
     let w = layout.width
     let h = layout.height
     let head = map.x(Double(studio.playheadFrame) + 0.5)
@@ -617,15 +610,13 @@ struct FrameRail: View {
           }
         } else {
           let row = layout.audioRect(0)
-          SoundLane(map: map, d: d, shots: all, mixed: studio.independent).equatable()
+          SoundLane(map: map, d: d, shots: all, mixedSegments: program).equatable()
             .frame(width: w, height: row.height).offset(y: row.minY)
         }
       }
       if skim.hasRange {
-        RangeHighlight(
-          selection: skim.selection, layout: layout, map: map, spans: spans, audio: all
-        )
-        .frame(width: w, height: h)
+        RangeHighlight(selection: skim.selection, layout: layout, map: map)
+          .frame(width: w, height: h)
       }
       if d == .shuttle { vernier(w, h) }
       if head >= 0 && head <= w {
@@ -656,7 +647,7 @@ struct FrameRail: View {
           moveTool: skim.moveTool, isHandle: { layout.isHandle($0, spans: spans) },
           canSelect: { point in
             guard studio.independent, let row = layout.row(at: point.y) else { return false }
-            return studio.clips.shot(at: map.frame(at: point.x), layer: row.layer) != nil
+            return row.target(at: map.frame(at: point.x), in: studio.clips) != nil
           },
           canMove: { point in
             guard let row = layout.row(at: point.y), row.kind == .video else { return false }

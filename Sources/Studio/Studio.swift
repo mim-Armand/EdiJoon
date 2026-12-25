@@ -148,7 +148,7 @@ final class Studio: ObservableObject {
 
   private func startFrame(_ index: Int) -> Int {
     if index < 0 { return 0 }
-    return clips.indices.contains(index) ? clips[index].position : Int(EJCutFrames(timeline))
+    return clips.indices.contains(index) ? clips[index].position : totalFrames
   }
 
   func start(_ index: Int) -> Double {

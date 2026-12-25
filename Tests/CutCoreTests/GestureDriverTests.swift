@@ -159,12 +159,12 @@ private final class TimelineProbe {
     let p = TimelineProbe(selectable: true)
     p.driver.down(p.first, time: 0, mouse: mouse, double: false)
     p.driver.drag(CGPoint(x: 41, y: 36), time: 0.02)
-    #expect(p.events == [.coast(0)])
+    #expect(p.events == [.press])
     p.driver.drag(p.second, time: 0.05)
     p.driver.up(p.second, time: 0.08)
     #expect(
       p.events == [
-        .coast(0), .rangeStart(p.first), .rangeDrag(p.second), .rangeEnd(p.second),
+        .press, .rangeStart(p.first), .rangeDrag(p.second), .rangeEnd(p.second),
       ])
     #expect(p.driver.idle)
   }
@@ -188,7 +188,7 @@ private final class TimelineProbe {
   let p = TimelineProbe(tool: true, selectable: true, movable: false)
   p.driver.down(p.first, time: 0, mouse: false, double: true)
   p.driver.up(p.second, time: 0.1)
-  #expect(p.events == [.coast(0), .rangeStart(p.first), .rangeDrag(p.second), .rangeEnd(p.second)])
+  #expect(p.events == [.press, .rangeStart(p.first), .rangeDrag(p.second), .rangeEnd(p.second)])
 }
 
 @Test @MainActor func videoHandleAndOptionDragOverrideRangeSelection() {

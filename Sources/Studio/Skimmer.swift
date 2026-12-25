@@ -197,6 +197,18 @@ enum TrackKind: Equatable { case video, audio }
 struct TrackRow: Equatable {
   let kind: TrackKind
   let layer: Int?  // nil addresses the combined row
+
+  // A muted upper shot must not mask the only audible contributor in a mix.
+  // Explicit rows remain addressable even when muted.
+  func target(at frame: Int, in clips: [Clip]) -> Int? {
+    guard let i = clips.shot(at: frame, layer: layer) else { return nil }
+    if kind == .audio, layer == nil, clips[i].layer == 1, clips[i].gain == 0,
+      let lower = clips.shot(at: frame, layer: 0), clips[lower].gain > 0
+    {
+      return lower
+    }
+    return i
+  }
 }
 
 /// The anchor and the inclusive pointer frame belong to a single clip. Store
@@ -218,7 +230,7 @@ struct ClipRange: Equatable {
       return nil
     }
     let frame = map.frame(at: point.x)
-    guard let i = studio.clips.shot(at: frame, layer: row.layer) else { return nil }
+    guard let i = row.target(at: frame, in: studio.clips) else { return nil }
     let clip = studio.clips[i]
     index = i
     id = clip.id
@@ -417,6 +429,25 @@ struct LayerDrop: Equatable {
     selection.clear()
     if hasRange { hasRange = false }
   }
+
+  func togglePlayback(_ studio: Studio) {
+    stop()
+    if !studio.playing, let range = selection.value, range.valid(in: studio) {
+      studio.seek(Double(range.frames.lowerBound) / Studio.fps, preferring: range.index)
+    }
+    studio.playing.toggle()
+  }
+
+  func advancePlayback(_ studio: Studio, to next: Double) {
+    if let range = selection.value, range.valid(in: studio) {
+      let endTime = Double(range.frames.upperBound - 1) / Studio.fps
+      studio.seek(min(endTime, next), preferring: range.index)
+      if next >= endTime { studio.playing = false }
+    } else {
+      studio.seek(next)
+      if studio.time >= studio.duration { studio.playing = false }
+    }
+  }
   private func focusAudio(_ row: Int?) {
     guard row != audioFocus else { return }
     audioFocus = row
@@ -484,6 +515,10 @@ struct LayerDrop: Equatable {
       supplied
       ?? RailLayout(design: d, width: w, height: size.height, independent: studio.independent)
     switch event {
+    case .press:
+      // Keep the frame under the press stable until the gesture resolves.
+      inertia?.cancel()
+      animation?.cancel()
     case .hover(let pt):
       guard drag == nil, !selection.active, bounds.contains(pt) else { return }
       let audio = d == .tandem ? layout.audioRow(at: pt.y) : nil
@@ -494,7 +529,13 @@ struct LayerDrop: Equatable {
       }
       inertia?.cancel()
       let px = pt.x
-      let layer = studio.independent ? layout.row(at: pt.y)?.layer : nil
+      let row = studio.independent ? layout.row(at: pt.y) : nil
+      var layer = row?.layer
+      if let row, row.kind == .audio, layer == nil,
+        let target = row.target(at: scale.frame(at: px), in: studio.clips)
+      {
+        layer = studio.clips[target].layer
+      }
       if layer != skimLayer { skimLayer = layer }
       // Audio uses vertical enlargement. Keep its time scale still so the
       // waveform under the pointer does not slide during a selection.
@@ -514,6 +555,8 @@ struct LayerDrop: Equatable {
         lastWidth = w
         focus = px
         setStrength(1)
+      } else if animation?.isCancelled == true && strength < 1 {
+        setStrength(1)
       }
       let band = min(105, w * 0.15)
       // Regain fine control after a fast sweep without jumping to a different frame.
@@ -531,8 +574,11 @@ struct LayerDrop: Equatable {
       if drag == nil && !selection.active { setStrength(0) }
     case .stage(let pt):
       let frame = scale.frame(at: pt.x)
-      let layer = studio.independent ? layout.row(at: pt.y)?.layer : nil
-      staged = (frame, studio.revision, layer.flatMap { studio.clips.shot(at: frame, layer: $0) })
+      let row = studio.independent ? layout.row(at: pt.y) : nil
+      let target =
+        row?.layer != nil || row?.kind == .audio
+        ? row?.target(at: frame, in: studio.clips) : nil
+      staged = (frame, studio.revision, target)
     case .unstage:
       staged = nil
     case .commit(let pt):
@@ -559,6 +605,7 @@ struct LayerDrop: Equatable {
       guard drag == nil,
         let range = ClipRange(point: pt, layout: layout, map: scale, studio: studio)
       else { return }
+      if moveTool { moveTool = false }
       inertia?.cancel()
       animation?.cancel()
       staged = nil
