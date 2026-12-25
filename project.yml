@@ -10,10 +10,13 @@ targets:
     sources:
       - Sources/Studio
       - Sources/CutCore
+      - Resources/Icons.xcassets
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.github.mim-Armand.EdiJoon
         PRODUCT_NAME: EdiJoon
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        "ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES[sdk=iphone*]": "JoonChai JoonTehran76 JoonPoet JoonColorist"
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_FILE: Resources/ProjectTypes.plist
         INFOPLIST_KEY_UILaunchScreen_Generation: YES

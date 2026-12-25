@@ -152,7 +152,7 @@ struct AgentReview: View {
     ScrollView {
       VStack(alignment: .leading, spacing: 18) {
         HStack {
-          Image(systemName: "sparkles").foregroundStyle(Color.ice)
+          JoonImage().frame(width: 48, height: 48)
           Text("Joon").font(.title2.bold())
           Spacer()
           Text("Revision \(studio.revision)").foregroundStyle(.secondary)

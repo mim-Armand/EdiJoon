@@ -108,6 +108,11 @@ extension FocusedValues {
   /// A single SwiftUI editor window handles both the close button and Quit.
   /// Return immediately while a save panel or an asynchronous save is pending.
   @MainActor final class ProjectApplication: NSObject, NSApplicationDelegate {
+    func applicationDidFinishLaunching(_ notification: Notification) {
+      let saved = UserDefaults.standard.string(forKey: JoonMascot.key)
+      JoonDock.apply(saved.flatMap(JoonMascot.init(rawValue:)) ?? .all)
+    }
+
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
       guard let editor = ProjectWindow.Bridge.active else { return .terminateNow }
       return editor.canLeave(quitting: true) ? .terminateNow : .terminateCancel

@@ -596,16 +596,9 @@ struct TimelineRoom: View {
           }
         }
       }
-      if compact {
-        IconKey("sparkles", "Review with Joon", hit: 35) {
-          idle()
-          studio.agent()
-        }.foregroundStyle(d.focus)
-      } else {
-        Pill("Joon", "sparkles", bg: d.focus.opacity(0.13), ink: d.focus) {
-          idle()
-          studio.agent()
-        }.keyboardShortcut("j")
+      JoonButton(compact: compact, color: d.focus) {
+        idle()
+        studio.agent()
       }
     }.padding(.horizontal, compact ? 10 : 18)
       .overlay {

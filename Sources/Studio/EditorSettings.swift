@@ -21,6 +21,7 @@ struct EditorSettings: View {
       .padding(.horizontal, 22).padding(.top, 22).padding(.bottom, 18)
       ScrollView {
         VStack(alignment: .leading, spacing: 14) {
+          JoonSettings()
           Label("Projects", systemImage: "folder")
             .font(.headline).foregroundStyle(design.focus)
           VStack(alignment: .leading, spacing: 8) {
@@ -79,9 +80,9 @@ struct EditorSettings: View {
     .tint(design.focus).background(design.surface)
     .environment(\.colorScheme, .dark)
     #if os(macOS)
-      .frame(width: 480, height: 620)
+      .frame(width: 480, height: 700)
     #else
-      .presentationDetents([.height(670), .large])
+      .presentationDetents([.height(760), .large])
       .presentationDragIndicator(.visible)
     #endif
   }
