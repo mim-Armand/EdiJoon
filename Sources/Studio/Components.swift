@@ -64,7 +64,9 @@ struct Pill: View {
   }
 }
 
-func stamp(_ t: Double) -> String {
-  let f = Int((t * Studio.fps).rounded())
-  return String(format: "%02d:%02d:%02d", f / 1800, (f / 30) % 60, f % 30)
+func stamp(_ t: Double, rate: FrameRate = .standard) -> String {
+  let f = Int((t * rate.fps).rounded())
+  let seconds = Int(floor(Double(f) / rate.fps + 1e-8))
+  let subframe = f - Int(ceil(Double(seconds) * rate.fps - 1e-8))
+  return String(format: "%02d:%02d:%02d", seconds / 60, seconds % 60, subframe)
 }

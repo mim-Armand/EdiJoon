@@ -5,6 +5,9 @@ struct TimelineRoom: View {
   @StateObject var studio = Studio(motion: true, independent: true)
   @StateObject var skim = Skimmer()
   @StateObject private var importer = MediaImport()
+  @StateObject private var projects = ProjectWorkspace()
+  @AppStorage(LensSettings.enabledKey) private var lensEnabled = true
+  @AppStorage(LensSettings.strengthKey) private var lensStrength = 1.0
   @StateObject private var playback = MediaPlayback()
   @Environment(\.scenePhase) private var phase
   @State private var droppingFiles = false
@@ -68,7 +71,7 @@ struct TimelineRoom: View {
             seek: { frame in
               idle()
               skim.clearRange()
-              studio.seek(Double(frame.time) / Studio.fps, preferring: frame.index)
+              studio.seek(Double(frame.time) / studio.rate.fps, preferring: frame.index)
             }
           )
           .frame(width: focus.fullWindow || enlarged ? geo.size.width : w, height: mH)
@@ -127,6 +130,10 @@ struct TimelineRoom: View {
           skim.stop()
         }
       }
+      .onChange(of: LensSettings.scale(enabled: lensEnabled, strength: lensStrength), initial: true)
+      { _, value in
+        skim.lensScale = value
+      }
       .onAppear {
         skim.reduced = reduced
         skim.setUp(studio, design: d, width: railW, reviewing: reviewing)
@@ -143,12 +150,25 @@ struct TimelineRoom: View {
       }
       .onChange(of: geo.size) { skim.stop() }
       .onChange(of: reduced) { skim.reduced = reduced }
+      .disabled(projects.busy)
       .overlay(alignment: .bottom) { progress }
     }
   }
 
   @ViewBuilder private var progress: some View {
-    if importer.busy || playback.preparing {
+    if let operation = projects.operation {
+      HStack(spacing: 10) {
+        if let progress = projects.progress {
+          ProgressView(value: progress).progressViewStyle(.linear).tint(d.focus).frame(width: 72)
+          Text(progress, format: .percent.precision(.fractionLength(0))).monospacedDigit()
+        } else {
+          ProgressView().controlSize(.small)
+        }
+        Text(operation)
+        IconKey("xmark", "Cancel", hit: 32) { projects.cancel() }
+      }.font(.callout).padding(.horizontal, 14).frame(height: 42)
+        .background(.regularMaterial, in: .capsule).padding(.bottom, 32)
+    } else if importer.busy || playback.preparing {
       HStack(spacing: 10) {
         ProgressView().controlSize(.small)
         if importer.busy {
@@ -173,8 +193,23 @@ struct TimelineRoom: View {
           $0.animation = nil
         }
       }
-      .disabled(studio.sheet || help)
+      .disabled(studio.sheet || help || projects.page != nil)
+      .modifier(ProjectDialogs(workspace: projects, studio: studio, skim: skim, importer: importer))
+      .onOpenURL { url in
+        if url.pathExtension.lowercased() == "edijoon", !importer.busy {
+          idle()
+          projects.request(.open(url), studio: studio, skim: skim)
+        }
+      }
+      .onChange(of: studio.projectID) {
+        skim.viewport = TimeViewport()
+        skim.moveTool = false
+        focus = MonitorFocus()
+      }
       #if os(macOS)
+        .background {
+          if !capture { ProjectWindow(workspace: projects, studio: studio, skim: skim) }
+        }
         .overlay {
           if droppingFiles {
             RoundedRectangle(cornerRadius: 12).strokeBorder(d.focus, lineWidth: 3)
@@ -182,19 +217,33 @@ struct TimelineRoom: View {
           }
         }
         .dropDestination(for: URL.self) { urls, _ in
-          guard !importer.busy, !urls.isEmpty, urls.allSatisfy(\.isFileURL) else { return false }
-          loadFiles(urls)
+          guard !importer.busy, !projects.busy, !urls.isEmpty, urls.allSatisfy(\.isFileURL) else {
+            return false
+          }
+          if urls.count == 1, let file = urls.first, file.pathExtension.lowercased() == "edijoon" {
+            idle()
+            projects.request(.open(file), studio: studio, skim: skim)
+          } else {
+            loadFiles(urls)
+          }
           return true
         } isTargeted: {
           droppingFiles = $0
         }
       #endif
       .fileImporter(
-        isPresented: $importer.choosing, allowedContentTypes: [.movie, .audio],
-        allowsMultipleSelection: true
+        isPresented: $importer.choosing, allowedContentTypes: projects.picker.types,
+        allowsMultipleSelection: projects.picker == .media
       ) { result in
+        defer { projects.picker = .media }
         switch result {
-        case .success(let files): loadFiles(files)
+        case .success(let files):
+          guard let file = files.first else { return }
+          switch projects.picker {
+          case .media: loadFiles(files)
+          case .project: projects.request(.open(file), studio: studio, skim: skim)
+          case .replacement(let id): projects.replace(file, id: id, studio: studio, skim: skim)
+          }
         case .failure(let error):
           if (error as? CocoaError)?.code != .userCancelled {
             importer.problem = error.localizedDescription
@@ -235,6 +284,7 @@ struct TimelineRoom: View {
       }
       .onDisappear {
         importer.cancel()
+        projects.cancel()
         studio.playing = false
         playback.reset()
       }
@@ -267,8 +317,23 @@ struct TimelineRoom: View {
         }
       }
   }
-  func chooseFiles() {
+  func projectAction(_ action: ProjectAction) {
+    guard !projects.busy, !importer.busy else { return }
     idle()
+    switch action {
+    case .new: projects.request(.new, studio: studio, skim: skim)
+    case .open:
+      projects.picker = .project
+      importer.choosing = true
+    case .save, .saveAs: projects.save(studio, skim: skim, asCopy: action == .saveAs)
+    case .export: if studio.imported { projects.page = .export }
+    case .settings: projects.page = .settings
+    }
+  }
+  func chooseFiles() {
+    guard !projects.busy else { return }
+    idle()
+    projects.picker = .media
     importer.choosing = true
   }
   func loadFiles(_ files: [URL]) {
@@ -282,9 +347,12 @@ struct TimelineRoom: View {
     }
   }
   var monitorCommands: MonitorActions? {
-    guard !help, !studio.sheet else { return nil }
+    guard !help, !studio.sheet, !projects.busy, projects.page == nil, !importer.busy else {
+      return nil
+    }
     return MonitorActions(
-      focus: focus, toggleProgram: toggleProgram,
+      project: projectAction, canExport: studio.imported, focus: focus,
+      toggleProgram: toggleProgram,
       togglePane: { focus.toggle($0) }, toggleWindow: { focus.toggleWindow() },
       toggleSound: toggleSound, togglePin: togglePin,
       edit: skim.hasRange && placement == nil && !focus.fullWindow
@@ -331,7 +399,8 @@ struct TimelineRoom: View {
       ? ReelFrame(
         studio.playheadFrame, in: studio.clips, preferring: studio.selected, lookup: studio.lookup)
       : nil
-    studio.announce(pin == nil ? "Reference released" : "Pinned " + stamp(studio.frameTime))
+    studio.announce(
+      pin == nil ? "Reference released" : "Pinned " + stamp(studio.frameTime, rate: studio.rate))
   }
   func pairKey(
     _ symbol: String, _ title: String, _ key: KeyEquivalent?, active: Bool, small: Bool,
@@ -375,8 +444,19 @@ struct TimelineRoom: View {
         }.frame(width: 66, alignment: .leading)
       }
       Menu {
+        Text((projects.name ?? "Untitled") + (projects.dirty(studio, skim) ? " • Edited" : ""))
+        if let format = studio.format { Text(format.label) }
+        Divider()
+        Button("New Project", systemImage: "doc") { projectAction(.new) }
+        Button("Open Project…", systemImage: "folder") { projectAction(.open) }
+        Button("Save Project", systemImage: "square.and.arrow.down") { projectAction(.save) }
+        Button("Save Project As…", systemImage: "doc.on.doc") { projectAction(.saveAs) }
+        Divider()
         Button("Import video or audio…", action: chooseFiles).disabled(importer.busy)
-        if compact && w <= 342 {
+        Button("Export…", systemImage: "square.and.arrow.up") { projectAction(.export) }.disabled(
+          !studio.imported)
+        Button("Settings…", systemImage: "gearshape") { projectAction(.settings) }
+        if compact {
           Button("Gesture guide") {
             idle()
             help = true
@@ -407,12 +487,15 @@ struct TimelineRoom: View {
           if !compact || w > 324 {
             Image(systemName: "rectangle.split.3x1").foregroundStyle(d.focus)
           }
-          Text("EdiJoon").font(.system(size: 14, weight: .semibold))
+          Text(projects.name ?? "EdiJoon").font(.system(size: 14, weight: .semibold))
+            .lineLimit(1).truncationMode(.middle).frame(
+              maxWidth: projects.name == nil ? nil : compact ? 75 : 135)
+          if projects.dirty(studio, skim) { Circle().fill(d.focus).frame(width: 5, height: 5) }
           Image(systemName: "chevron.down").font(.system(size: 10, weight: .medium))
         }.padding(.horizontal, 10).frame(height: 32).background(
           d.ink.opacity(0.075), in: .rect(cornerRadius: 9))
       }.menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
-        .accessibilityLabel("Viewer and timeline options")
+        .accessibilityLabel("Project, viewer and timeline options")
       if compact || w < 800 {
         IconKey("plus.square.fill", "Import video or audio", size: 18, hit: 35, action: chooseFiles)
           .foregroundStyle(d.focus).keyboardShortcut("i").disabled(importer.busy)
@@ -432,10 +515,20 @@ struct TimelineRoom: View {
           studio.redo()
         }.disabled(!studio.canRedo).keyboardShortcut("z", modifiers: [.command, .shift])
       }
-      if !compact || w > 342 {
+      if !compact || (!studio.imported && w > 342) {
         IconKey("questionmark.circle", "Gesture guide", hit: 35) {
           idle()
           help = true
+        }
+      }
+      if studio.imported {
+        if compact || w < 820 {
+          IconKey("square.and.arrow.up", "Export", hit: 35) { projectAction(.export) }
+            .foregroundStyle(d.focus)
+        } else {
+          Pill("Export", "square.and.arrow.up", bg: d.focus, ink: d.surface) {
+            projectAction(.export)
+          }
         }
       }
       if compact {
@@ -477,9 +570,9 @@ struct TimelineRoom: View {
   }
   var timer: some View {
     HStack(spacing: 6) {
-      Text(stamp(studio.frameTime)).foregroundStyle(d.head).fontWeight(.semibold)
+      Text(stamp(studio.frameTime, rate: studio.rate)).foregroundStyle(d.head).fontWeight(.semibold)
       Text("/").opacity(0.38)
-      Text(stamp(studio.duration)).opacity(0.68)
+      Text(stamp(studio.duration, rate: studio.rate)).opacity(0.68)
     }.font(.system(size: 12, design: .monospaced))
   }
   func transport(compact: Bool) -> some View {
@@ -556,7 +649,7 @@ struct TimelineRoom: View {
     guard placement == nil, !skim.selection.active, let f = studio.clipboard else { return }
     let position =
       studio.time >= studio.duration
-      ? Int((studio.duration * Studio.fps).rounded()) : studio.playheadFrame
+      ? studio.lookup.end : studio.playheadFrame
     if let layer = [f.layer, 1 - f.layer].first(where: { studio.fits(f, layer: $0, at: position) })
     {
       idle()
@@ -576,7 +669,7 @@ struct TimelineRoom: View {
           Button("Append to end") {
             idle()
             if !studio.paste(
-              layer: fragment.layer, at: Int((studio.duration * Studio.fps).rounded()))
+              layer: fragment.layer, at: studio.lookup.end)
             {
               studio.announce("Unable to append")
             }
@@ -590,11 +683,11 @@ struct TimelineRoom: View {
       }
       if skim.hasRange {
         RangeTools(
-          selection: skim.selection, escape: !solo && placement == nil,
+          rate: studio.rate, selection: skim.selection, escape: !solo && placement == nil,
           jump: { range, frame in
             idle()
             guard range.valid(in: studio) else { return }
-            studio.seek(Double(frame) / Studio.fps, preferring: range.index)
+            studio.seek(Double(frame) / studio.rate.fps, preferring: range.index)
           },
           clear: deselect)
       } else {
@@ -647,7 +740,7 @@ struct TimelineRoom: View {
           Divider()
           Button("Trim last 15 frames") {
             idle()
-            studio.trim(0.5)
+            studio.trim(15 / studio.rate.fps)
           }
           Button(clip.gain == 0 ? "Unmute shot" : "Mute shot") {
             idle()
@@ -708,7 +801,15 @@ struct TimelineRoom: View {
         Divider()
         helpRow(
           "plus.square", "Import video or audio",
-          "Choose local media with + or ⌘I, or drop files into the Mac editor. The first import replaces the sample reel. Video and its sound append to V1 and A1. Audio files append to A2. Undo reverses a batch. This session uses your original files in place and closes without saving."
+          "Choose local media with + or ⌘I, or drop files into the Mac editor. The first import replaces the sample reel. Video and its sound append to V1 and A1. Audio files append to A2. Undo reverses a batch. Keep originals available for reopening."
+        )
+        helpRow(
+          "folder", "Projects and export",
+          "Open the project menu to save (⌘S), reopen (⌘O) or export (⌘E). A project keeps your edits and links to the original files. The first movie sets the size and frame rate. Export writes the entire edit with its sound."
+        )
+        helpRow(
+          "gearshape", "Timeline settings",
+          "Use Settings (⌘,) to turn fish-eye magnification off or adjust its strength. The precision hairline and frame previews still work when it is off."
         )
         helpRow(
           "arrow.up.left.and.arrow.down.right", "Maximize a view",
@@ -779,6 +880,7 @@ struct TimelineRoom: View {
 }
 
 private struct RangeTools: View {
+  let rate: FrameRate
   @ObservedObject var selection: RangeSelection
   let escape: Bool
   let jump: (ClipRange, Int) -> Void
@@ -793,7 +895,7 @@ private struct RangeTools: View {
           .font(.system(size: 12, weight: .semibold, design: .monospaced))
           .accessibilityLabel("\(range.rowName), \(range.frames.count) frames selected")
           .help(
-            "\(stamp(Double(range.frames.lowerBound) / Studio.fps)) – \(stamp(Double(range.frames.upperBound - 1) / Studio.fps))"
+            "\(stamp(Double(range.frames.lowerBound) / rate.fps, rate: rate)) – \(stamp(Double(range.frames.upperBound - 1) / rate.fps, rate: rate))"
           )
         IconKey("forward.end.fill", "Go to last selected frame", size: 12, hit: 34) {
           jump(range, range.frames.upperBound - 1)

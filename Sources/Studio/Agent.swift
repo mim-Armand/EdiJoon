@@ -59,9 +59,9 @@ struct Proposal: Codable, Equatable {
     studio.playing = false
     studio.select(i)
     switch action {
-    case .trim: studio.trim(value / Studio.fps)
+    case .trim: studio.trim(value / studio.rate.fps)
     case .split:
-      studio.seek(studio.start(i) + value / Studio.fps, preferring: i)
+      studio.seek(studio.start(i) + value / studio.rate.fps, preferring: i)
       studio.split()
     case .volume: studio.volume(value)
     case .move:
@@ -110,7 +110,7 @@ extension Studio {
     let items: [[String: Any]] = clips.map {
       var item: [String: Any] = [
         "id": $0.id, "source": $0.art, "name": $0.title,
-        "in": Int(($0.sourceStart * Self.fps).rounded()), "frames": $0.frames, "gain": $0.gain,
+        "in": $0.sourceOffset, "frames": $0.frames, "gain": $0.gain,
       ]
       if $0.media != nil {
         item["hasVideo"] = $0.hasVideo
@@ -124,7 +124,7 @@ extension Studio {
       return item
     }
     var obj: [String: Any] = [
-      "projectID": projectID.uuidString, "revision": revision, "fps": Self.fps, "clips": items,
+      "projectID": projectID.uuidString, "revision": revision, "fps": rate.fps, "clips": items,
       "playhead": playheadFrame,
       "actions": Proposal.Action.allCases.map(\.rawValue),
     ]
@@ -170,8 +170,10 @@ struct AgentReview: View {
             Text(target.title).font(.title.bold())
             let label = studio.independent ? target.track : "Shot \(index + 1)"
             let start = studio.start(index)
-            Text("\(label)  ·  \(stamp(start)) – \(stamp(start + target.duration))")
-              .font(.callout.monospacedDigit()).foregroundStyle(.secondary)
+            Text(
+              "\(label)  ·  \(stamp(start, rate: studio.rate)) – \(stamp(start + target.duration, rate: studio.rate))"
+            )
+            .font(.callout.monospacedDigit()).foregroundStyle(.secondary)
           }
           Text(item.description(independent: studio.independent, video: target.hasVideo)).font(
             .headline)

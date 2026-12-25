@@ -20,24 +20,27 @@ final class MediaSource: Hashable, @unchecked Sendable {
   let id = UUID()
   let name: String
   let asset: AVURLAsset
-  let hasVideo: Bool
+  let format: VideoFormat?
+  var hasVideo: Bool { format != nil }
   let hasAudio: Bool
   let duration: Double
   let waveform = Waveform()
   private let access: FileAccess
   var url: URL { access.url }
-  var frames: Int64 { max(1, Int64(ceil(duration * Studio.fps - 1e-7))) }
+  var frames: Int64 { frameCount(at: format?.rate ?? .standard) }
+  func frameCount(at rate: FrameRate) -> Int64 { max(1, Int64(ceil(duration * rate.fps - 1e-7))) }
 
   static func == (lhs: MediaSource, rhs: MediaSource) -> Bool { lhs === rhs }
   func hash(into hasher: inout Hasher) { hasher.combine(id) }
 
-  private init(_ asset: AVURLAsset, access: FileAccess, duration: Double, video: Bool, audio: Bool)
-  {
+  private init(
+    _ asset: AVURLAsset, access: FileAccess, duration: Double, format: VideoFormat?, audio: Bool
+  ) {
     self.asset = asset
     self.access = access
     self.name = access.url.lastPathComponent
     self.duration = duration
-    self.hasVideo = video
+    self.format = format
     self.hasAudio = audio
   }
 
@@ -56,19 +59,23 @@ final class MediaSource: Hashable, @unchecked Sendable {
     let video = try await asset.loadTracks(withMediaType: .video)
     let audio = try await asset.loadTracks(withMediaType: .audio)
     guard !video.isEmpty || !audio.isEmpty else { throw ImportError.unsupported }
+    var format: VideoFormat?
+    if let track = video.first { format = try await VideoFormat.load(track) }
     return MediaSource(
-      asset, access: access, duration: time.seconds, video: !video.isEmpty, audio: !audio.isEmpty)
+      asset, access: access, duration: time.seconds, format: format, audio: !audio.isEmpty)
   }
 }
 
 enum ImportError: LocalizedError {
-  case notLocal, protected, unsupported, tooLong, limit
+  case notLocal, protected, unsupported, tooLong, limit, changedRate
   var errorDescription: String? {
     switch self {
     case .notLocal: "Choose a local movie or audio file."
     case .protected: "Protected media can’t be edited."
     case .unsupported: "This file has no playable, editable audio or video."
     case .tooLong: "Choose a file shorter than 24 hours."
+    case .changedRate:
+      "The audio edits won’t fit at this video’s frame rate. Check for very short cuts or a timeline over 24 hours."
     case .limit: "The import would exceed the 24-hour or 4,096-clip project limit."
     }
   }

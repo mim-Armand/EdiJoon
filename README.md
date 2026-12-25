@@ -12,13 +12,31 @@ EdiJoon is an open-source video and audio editor prototype for Mac, iPad and iPh
 2. The first import replaces the silent example. Later imports append video with linked sound on V1/A1, and standalone audio on A2. The two layers mix together. Undo restores the prior timeline in one step.
 3. Press **Play** or **Space**. Drag a selection to audition part of the edit. Check the waveform and try **Effects** to change the volume of a range.
 
-Edits last until you close the workspace. Keep the source files available. The app reads them in place and leaves originals untouched. Compatibility depends on the tracks and codecs AVFoundation can play and compose. Try H.264/AAC in MP4, MOV, or a PCM WAV file.
+Save the project before closing the workspace. Keep the source files available. The app reads them in place and leaves originals untouched. Compatibility depends on the tracks and codecs AVFoundation can play and compose. Try H.264/AAC in MP4, MOV, or a PCM WAV file.
 
 Mac automation can start a fresh process with absolute paths.
 
 ```sh
 ./EdiJoon.app/Contents/MacOS/EdiJoon --import "$HOME/Movies/take.mov" "$HOME/Music/voice.wav"
 ```
+
+## Save and reopen a project
+
+Use the menu in the upper left on any device. On Mac you can also use **File**.
+
+- **Save Project** writes a small `.edijoon` file with your timeline, clip positions and source ranges, volume, color effects, priority marks, project format, playhead and active clip. **Save Project As…** creates a separate version. Save explicitly. On Mac, closing the window or quitting prompts you to save unsaved edits. On iPad and iPhone, save before leaving the editor.
+- **Open Project…** restores those decisions with a fresh undo history. You can also open a project from Finder or Files. If media has moved, choose **Locate…**, select the original or a compatible replacement and save the project to remember the new link.
+- The project references footage in place. When moving a project to another device, bring the media with it. Project files may reveal file names and location information in bookmarks. Share the exported movie when someone just needs to watch.
+
+## Export the edit
+
+Choose **Export** after importing media. Review the file name, resolution, frame rate and audio, then choose where to save the result. The entire timeline is rendered, including gaps, video effects and the edited audio mix. The export is a QuickTime movie with AAC sound when an audio track is present. Audio-only edits produce an M4A file. Cancelling during rendering leaves the destination untouched. On Mac, export protects source files, including clips retained for Undo. On iPhone and iPad, Files handles replacement confirmation. Choose a new name to preserve the original.
+
+The first imported video sets the canvas and timeline clock. A 3840 × 2160 clip at 29.97 fps uses that resolution and the exact 30000/1001 rate. Portrait orientation is respected. Mixed formats fit inside the same canvas at their original speed. Variable-rate footage uses a constant project rate based on its nominal frame rate. The editor caps the live preview at 1080p. Export uses the project dimensions and reports unsupported formats if encoding fails.
+
+## Customize the timeline
+
+Open **Settings** from the project menu or press **⌘,** on Mac. Switch off **Fish-eye magnification** or adjust strength from 10% to 200%. Hover or drag over the miniature timeline to test the setting. The precision hairline and frame previews remain available with magnification off. Preferences persist on the device.
 
 ## Edit a selection
 
@@ -50,6 +68,9 @@ The clipboard button appears after **Cut** or **Copy**. Paste at the playhead, c
 
 | Mac shortcut | Action |
 | --- | --- |
+| ⌘N, ⌘O | New project, open project |
+| ⌘S, ⇧⌘S | Save, save as |
+| ⌘E, ⌘, | Export, settings |
 | ⌘I | Import media |
 | ⌘X, ⌘C, ⌘V, Delete | Cut, copy, paste at playhead, delete |
 | ⌘Z, ⇧⌘Z | Undo, redo |
@@ -64,11 +85,11 @@ The clipboard button appears after **Cut** or **Copy**. Paste at the playhead, c
 
 ## Prototype scope
 
-*Passages* is the silent 23-second example with illustrated waveforms. Imported media uses decoded pictures and sound. The editor uses a 30 fps project grid and the first picture and audio tracks of each source. V1/A1 share one lane for placement, as do V2/A2. This prototype has no project saving, export or hosted AI. Relaunching restores the sample unless you pass files at launch.
+*Passages* is the silent 23-second example with illustrated waveforms. Imported media uses decoded pictures and sound. The editor uses the first picture and audio tracks of each source. The sample and audio-only projects start at 30 fps. V1/A1 share one lane for placement, as do V2/A2. The example can be saved and reopened. Export requires imported media. There is no hosted AI. Relaunching restores the sample unless you pass files at launch.
 
 See the [media architecture and performance plan](Docs/MediaArchitecture.md) for playback, background work, Metal and CPU fallback, and measurement details.
 
-SwiftUI draws the workspace. AppKit and UIKit capture gestures. Cached thumbnails and waveform paths keep selection drags lightweight. The C++20 core stores edits in integer frames at 30 fps and commits range edits as single undoable operations.
+SwiftUI draws the workspace. AppKit and UIKit capture gestures. Cached thumbnails and waveform paths keep selection drags lightweight. The C++20 core stores edits in integer project frames and commits range edits as single undoable operations.
 
 ## Collaborate with an agent
 

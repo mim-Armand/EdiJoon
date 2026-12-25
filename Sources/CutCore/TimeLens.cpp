@@ -56,7 +56,14 @@ double EJTimeMap(double x, double width, double focus, double strength, ptrdiff_
     constexpr double weights[] = {0.68, 0.66, 0.61, 0.69, 0.70, 0.62, 0.57, 0.73, 0.68};
     if (profile < 0 || profile > 8) profile = 0;
     const double amount = weights[profile] * std::min(strength, 1.0);
-    auto forward = [=](double t) { return std::lerp(t, curve(t, profile), amount); };
+    // Above the original setting, steepen the center while retaining the
+    // same linear floor at the edges. Increasing the blend past 1 would
+    // instead fold the timeline back on itself and break pointer targeting.
+    const double extra = std::clamp(strength - 1.0, 0.0, 1.0);
+    auto forward = [=](double t) {
+        const double u = extra > 0 ? (1.0 + extra) * t / (1.0 + extra * t) : t;
+        return std::lerp(t, curve(u, profile), amount);
+    };
     if (!inverse) return focus + span * forward(target);
     // The derivative stays positive. Bisection is stable at flat shoulders.
     double low = 0, high = 1;

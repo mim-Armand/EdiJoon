@@ -1,6 +1,8 @@
 import SwiftUI
 
 struct MonitorActions {
+  let project: (ProjectAction) -> Void
+  let canExport: Bool
   let focus: MonitorFocus
   let toggleProgram: () -> Void
   let togglePane: (MonitorPane) -> Void
@@ -26,6 +28,24 @@ struct MonitorCommands: Commands {
   @FocusedValue(\.pairedMonitor) var monitor
   var body: some Commands {
     #if os(macOS)
+      CommandGroup(replacing: .newItem) {
+        Button("New Project") { monitor?.project(.new) }.keyboardShortcut("n")
+          .disabled(monitor == nil)
+        Button("Open Project…") { monitor?.project(.open) }.keyboardShortcut("o")
+          .disabled(monitor == nil)
+        Divider()
+        Button("Save Project") { monitor?.project(.save) }.keyboardShortcut("s")
+          .disabled(monitor == nil)
+        Button("Save Project As…") { monitor?.project(.saveAs) }
+          .keyboardShortcut("s", modifiers: [.command, .shift]).disabled(monitor == nil)
+        Divider()
+        Button("Export…") { monitor?.project(.export) }.keyboardShortcut("e")
+          .disabled(monitor?.canExport != true)
+      }
+      CommandGroup(replacing: .appSettings) {
+        Button("Settings…") { monitor?.project(.settings) }.keyboardShortcut(",")
+          .disabled(monitor == nil)
+      }
       // Route the standard editing shortcuts to the timeline only while its
       // window is focused. Text editors in sheets keep the system pasteboard.
       if let monitor {
@@ -68,7 +88,97 @@ struct MonitorCommands: Commands {
   }
 }
 
+#if os(macOS)
+  /// A single SwiftUI editor window handles both the close button and Quit.
+  /// Return immediately while a save panel or an asynchronous save is pending.
+  @MainActor final class ProjectApplication: NSObject, NSApplicationDelegate {
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+      guard let editor = ProjectWindow.Bridge.active else { return .terminateNow }
+      return editor.canLeave(quitting: true) ? .terminateNow : .terminateCancel
+    }
+  }
+
+  struct ProjectWindow: NSViewRepresentable {
+    let workspace: ProjectWorkspace
+    let studio: Studio
+    let skim: Skimmer
+
+    func makeNSView(context: Context) -> Bridge {
+      Bridge(workspace: workspace, studio: studio, skim: skim)
+    }
+    func updateNSView(_ view: Bridge, context: Context) {}
+
+    final class Bridge: NSView, NSWindowDelegate {
+      static weak var active: Bridge?
+      private weak var original: NSWindowDelegate?
+      private let workspace: ProjectWorkspace
+      private let studio: Studio
+      private let skim: Skimmer
+      private var authorized = false
+
+      init(workspace: ProjectWorkspace, studio: Studio, skim: Skimmer) {
+        self.workspace = workspace
+        self.studio = studio
+        self.skim = skim
+        super.init(frame: .zero)
+      }
+      required init?(coder: NSCoder) { nil }
+
+      override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if let window, window.delegate === self {
+          window.delegate = original
+          if Self.active === self { Self.active = nil }
+        }
+        super.viewWillMove(toWindow: newWindow)
+      }
+
+      override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard let window, window.delegate !== self else { return }
+        Self.active = self
+        original = window.delegate
+        window.delegate = self
+      }
+
+      // Keep SwiftUI in charge of sizing, focus and all other window events.
+      override func responds(to selector: Selector!) -> Bool {
+        super.responds(to: selector) || original?.responds(to: selector) == true
+      }
+      override func forwardingTarget(for selector: Selector!) -> Any? {
+        original?.responds(to: selector) == true ? original : super.forwardingTarget(for: selector)
+      }
+
+      func windowShouldClose(_ sender: NSWindow) -> Bool {
+        canLeave(quitting: false) && (original?.windowShouldClose?(sender) ?? true)
+      }
+
+      func canLeave(quitting: Bool) -> Bool {
+        if authorized { return true }
+        guard !workspace.busy else {
+          studio.announce("Finish or cancel the current operation before closing.")
+          NSSound.beep()
+          return false
+        }
+        guard workspace.dirty(studio, skim) else { return true }
+        guard let window, window.attachedSheet == nil else { return false }
+        window.makeKeyAndOrderFront(nil)
+        workspace.request(
+          .finish { [weak self] in
+            guard let self, let window = self.window else { return }
+            self.authorized = true
+            if quitting { NSApp.terminate(nil) } else { window.performClose(nil) }
+            self.authorized = false
+          }, studio: studio, skim: skim)
+        return false
+      }
+    }
+  }
+#endif
+
 struct StudioScene: App {
+  #if os(macOS)
+    @NSApplicationDelegateAdaptor(ProjectApplication.self) private var appDelegate
+  #endif
   var body: some Scene {
     #if os(macOS)
       Window("EdiJoon", id: "editor") {

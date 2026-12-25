@@ -1,0 +1,322 @@
+import Foundation
+
+/// Freeze the edit on the UI thread. File access, bookmark resolution and
+/// serialization run on the generic executor before the workspace is replaced.
+struct ProjectSnapshot: Sendable {
+  let clips: [Clip]
+  let format: VideoFormat?
+  let playhead: Int
+  let selected: Int
+  let unmuteGains: [Double]
+  var marks: [Int: Set<Int>] = [:]
+}
+
+struct MissingMedia: LocalizedError {
+  let id: Int
+  let name: String
+  var rejected: String? = nil
+  var errorDescription: String? {
+    if let rejected {
+      return
+        "“\(rejected)” couldn’t replace “\(name)”. Choose a readable file with the same audio and video tracks and at least the original duration."
+    }
+    return
+      "Locate “\(name)” to reopen this project. Choose the original file or a compatible replacement."
+  }
+}
+
+enum ProjectFile {
+  private enum Failure: LocalizedError {
+    case invalid, unsupportedVersion, tooLarge
+    var errorDescription: String? {
+      switch self {
+      case .invalid: "This file doesn’t contain a valid EdiJoon edit."
+      case .unsupportedVersion: "This version of EdiJoon can’t read that project version."
+      case .tooLarge: "This project file exceeds the 64 MB limit."
+      }
+    }
+  }
+
+  private static let byteLimit = 64 * 1024 * 1024
+  private static let firstSource = Studio.reel.count
+
+  /// Saving stores one reference per source, even when an edit contains
+  /// hundreds of cuts from it. A bookmark follows moves on the same device.
+  private struct Reference: Codable {
+    let name: String
+    let bookmark: Data?
+    let bytes: Int?
+    let frames: Int64
+    let video: VideoFormat?
+    let audio: Bool
+
+    init(_ media: MediaSource, rate: FrameRate) {
+      name = media.name
+      bytes = try? media.url.resourceValues(forKeys: [.fileSizeKey]).fileSize
+      frames = media.frameCount(at: rate)
+      video = media.format
+      audio = media.hasAudio
+      #if os(macOS)
+        let scoped = try? media.url.bookmarkData(
+          options: [
+            .withSecurityScope, .securityScopeAllowOnlyReadAccess,
+          ], includingResourceValuesForKeys: nil, relativeTo: nil)
+        bookmark = scoped ?? (try? media.url.bookmarkData())
+      #else
+        bookmark = try? media.url.bookmarkData(
+          options: .minimalBookmark, includingResourceValuesForKeys: nil, relativeTo: nil)
+      #endif
+    }
+
+    private func resolveBookmark() -> URL? {
+      guard let bookmark else { return nil }
+      var stale = false
+      let options: URL.BookmarkResolutionOptions = [
+        .withoutUI, .withoutMounting, .withoutImplicitStartAccessing,
+      ]
+      #if os(macOS)
+        if let url = try? URL(
+          resolvingBookmarkData: bookmark, options: options.union(.withSecurityScope),
+          relativeTo: nil, bookmarkDataIsStale: &stale)
+        {
+          return url
+        }
+      #endif
+      return try? URL(
+        resolvingBookmarkData: bookmark, options: options, relativeTo: nil,
+        bookmarkDataIsStale: &stale)
+    }
+
+    func open(in folder: URL?, id: Int, replacement: URL?, rate: FrameRate) async throws
+      -> MediaSource
+    {
+      // Never accept an absolute path or directory traversal from the JSON.
+      // A project and its original footage can travel in the same folder.
+      let candidates: [URL]
+      if let replacement {
+        candidates = [replacement]
+      } else {
+        candidates = [resolveBookmark(), folder?.appendingPathComponent(name, isDirectory: false)]
+          .compactMap { $0 }
+      }
+      for url in candidates where ProjectFile.isLocal(url) {
+        try Task.checkCancellation()
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        guard
+          let info = try? url.resourceValues(
+            forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey, .volumeIsLocalKey]),
+          info.isRegularFile == true, info.isSymbolicLink != true,
+          // Locate can explicitly select an imported file on a mounted network share.
+          ProjectFile.acceptsVolume(
+            isLocal: info.volumeIsLocal, explicitlyChosen: replacement != nil)
+        else { continue }
+        // Don't silently substitute unrelated footage with a matching name.
+        if replacement == nil, let bytes, info.fileSize != bytes { continue }
+        guard let media = try? await MediaSource.open(url),
+          media.hasAudio == audio, media.hasVideo == (video != nil),
+          media.frameCount(at: rate) >= frames
+        else { continue }
+        if replacement == nil && (video != media.format || media.frameCount(at: rate) != frames) {
+          continue
+        }
+        return media
+      }
+      try Task.checkCancellation()
+      throw MissingMedia(id: id, name: name, rejected: replacement?.lastPathComponent)
+    }
+  }
+
+  /// Use integer frame boundaries throughout the archive. Fractional project
+  /// rates therefore survive repeated save and reopen cycles without drift.
+  private struct Edit: Codable {
+    let id: Int
+    let source: Int
+    let start: Int
+    let frames: Int
+    let position: Int
+    let layer: Int
+    let look: Int32
+    let gain: Double
+    let unmuteGain: Double
+  }
+
+  private struct Archive: Codable {
+    let version: Int
+    let format: VideoFormat?
+    let playhead: Int
+    let selected: Int
+    let media: [Reference]
+    let clips: [Edit]
+    let marks: [Int: [Int]]
+
+    private func length(of source: Int) throws -> Int {
+      if media.isEmpty {
+        guard Studio.reel.indices.contains(source) else { throw Failure.invalid }
+        return 150
+      }
+      guard (firstSource..<(firstSource + media.count)).contains(source) else {
+        throw Failure.invalid
+      }
+      return Int(media[source - firstSource].frames)
+    }
+
+    /// Validate the entire edit before opening referenced files or handing
+    /// values to the C++ timeline. Subtract before comparing to avoid overflow.
+    func validate() throws {
+      guard version == 1 else { throw Failure.unsupportedVersion }
+      guard (1...4096).contains(clips.count), media.count <= clips.count,
+        selected == -1 || clips.indices.contains(selected),
+        format?.isValid != false, !media.isEmpty || format == nil
+      else { throw Failure.invalid }
+      let rate = format?.rate ?? .standard
+      let limit = rate.frameLimit
+      for file in media {
+        guard !file.name.isEmpty, file.name.utf8.count <= 1024,
+          ![".", ".."].contains(file.name), !file.name.contains("/"), !file.name.contains("\0"),
+          file.frames > 0, file.frames <= Int64(limit),
+          file.video?.isValid != false, file.video == nil || format != nil,
+          file.video != nil || file.audio
+        else { throw Failure.invalid }
+      }
+      var ids = Set<Int>()
+      var used = Set<Int>()
+      var ends = [0, 0]
+      for edit in clips.sorted(by: { $0.position < $1.position }) {
+        guard (1...Int(UInt32.max)).contains(edit.id), ids.insert(edit.id).inserted,
+          VideoLook(rawValue: edit.look) != nil, (0...2).contains(edit.gain),
+          edit.unmuteGain > 0, edit.unmuteGain <= 2, ends.indices.contains(edit.layer),
+          edit.frames > 0, edit.frames <= limit, edit.position >= ends[edit.layer],
+          edit.position <= limit - edit.frames, edit.start >= 0
+        else { throw Failure.invalid }
+        let sourceFrames = try length(of: edit.source)
+        used.insert(edit.source)
+        guard edit.start <= sourceFrames - edit.frames else { throw Failure.invalid }
+        ends[edit.layer] = edit.position + edit.frames
+      }
+      guard media.isEmpty || used.count == media.count, playhead >= 0,
+        playhead < max(ends[0], ends[1])
+      else { throw Failure.invalid }
+      var markCount = 0
+      for (source, frames) in marks {
+        let sourceFrames = try length(of: source)
+        markCount += frames.count
+        guard used.contains(source), markCount <= 1_000_000, frames.count <= sourceFrames,
+          frames.allSatisfy({ (0..<sourceFrames).contains($0) }),
+          Set(frames).count == frames.count
+        else { throw Failure.invalid }
+      }
+    }
+  }
+
+  static func encode(_ snapshot: ProjectSnapshot) async throws -> Data {
+    guard snapshot.clips.count == snapshot.unmuteGains.count,
+      (1...4096).contains(snapshot.clips.count), snapshot.format?.isValid != false
+    else { throw Failure.invalid }
+    let rate = snapshot.format?.rate ?? .standard
+    var ids: [Int: Int] = [:]
+    var originals: [Int: MediaSource] = [:]
+    var references: [Reference] = []
+    var edits: [Edit] = []
+    for (i, clip) in snapshot.clips.enumerated() {
+      try Task.checkCancellation()
+      guard clip.rate == rate, (clip.media == nil) == (snapshot.clips.first?.media == nil),
+        clip.duration.isFinite, clip.duration > 0, clip.duration <= 86400 + 1 / rate.fps,
+        clip.sourceStart.isFinite, (0...86400).contains(clip.sourceStart)
+      else { throw Failure.invalid }
+      if let source = clip.media {
+        guard originals[clip.art] == nil || originals[clip.art] === source else {
+          throw Failure.invalid
+        }
+        // Compact historical IDs so a file cannot force sparse allocations
+        // in the registry used by undo and clipboard retention.
+        if ids[clip.art] == nil {
+          originals[clip.art] = source
+          ids[clip.art] = firstSource + references.count
+          references.append(Reference(source, rate: rate))
+        }
+      } else {
+        ids[clip.art] = clip.art
+      }
+      edits.append(
+        Edit(
+          id: clip.id, source: ids[clip.art] ?? clip.art, start: clip.sourceOffset,
+          frames: clip.frames, position: clip.position, layer: clip.layer, look: clip.look.rawValue,
+          gain: clip.gain, unmuteGain: snapshot.unmuteGains[i]))
+    }
+    var marks = [Int: [Int]]()
+    for (source, positions) in snapshot.marks where !positions.isEmpty {
+      if let id = ids[source] { marks[id] = positions.sorted() }
+    }
+    let archive = Archive(
+      version: 1, format: snapshot.format, playhead: snapshot.playhead, selected: snapshot.selected,
+      media: references, clips: edits, marks: marks)
+    try archive.validate()
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.sortedKeys]
+    let data = try encoder.encode(archive)
+    guard data.count <= byteLimit else { throw Failure.tooLarge }
+    return data
+  }
+
+  static func acceptsVolume(isLocal: Bool?, explicitlyChosen: Bool) -> Bool {
+    explicitlyChosen || isLocal != false
+  }
+
+  private static func isLocal(_ url: URL) -> Bool {
+    url.isFileURL && (url.host?.isEmpty != false || url.host == "localhost")
+  }
+
+  private static func decode(_ url: URL) throws -> Archive {
+    // Reusing a URL after an atomic save can return the previous file's cached size.
+    var fresh = url
+    fresh.removeAllCachedResourceValues()
+    let info = try fresh.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+    guard info.isRegularFile == true else { throw Failure.invalid }
+    guard (info.fileSize ?? 0) <= byteLimit else { throw Failure.tooLarge }
+    let handle = try FileHandle(forReadingFrom: url)
+    defer { try? handle.close() }
+    let data = try handle.read(upToCount: min(byteLimit, info.fileSize ?? byteLimit) + 1) ?? Data()
+    guard data.count <= byteLimit else { throw Failure.tooLarge }
+    guard let archive = try? JSONDecoder().decode(Archive.self, from: data) else {
+      throw Failure.invalid
+    }
+    try archive.validate()
+    return archive
+  }
+
+  static func read(_ url: URL, replacements: [Int: URL] = [:]) async throws -> ProjectSnapshot {
+    try Task.checkCancellation()
+    guard isLocal(url) else { throw Failure.invalid }
+    let scoped = url.startAccessingSecurityScopedResource()
+    defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+    let archive = try decode(url)
+    let rate = archive.format?.rate ?? .standard
+    // Equal-duration recordings can have identical metadata and file sizes.
+    // When several sources share a name, only bookmarks or Locate can disambiguate.
+    let folder = url.deletingLastPathComponent()
+    let nameCounts = archive.media.reduce(into: [String: Int]()) { counts, reference in
+      counts[reference.name.lowercased(), default: 0] += 1
+    }
+    var media: [Int: MediaSource] = [:]
+    for (index, reference) in archive.media.enumerated() {
+      let id = firstSource + index
+      let uniqueName = nameCounts[reference.name.lowercased()] == 1
+      media[id] = try await reference.open(
+        in: uniqueName ? folder : nil, id: id, replacement: replacements[id], rate: rate)
+    }
+    try Task.checkCancellation()
+    let clips = archive.clips.map { edit in
+      let source = media[edit.source]
+      return Clip(
+        id: edit.id, art: edit.source, title: source?.name ?? Studio.reel[edit.source],
+        duration: Double(edit.frames) / rate.fps, gain: edit.gain,
+        sourceStart: Double(edit.start) / rate.fps, position: edit.position, layer: edit.layer,
+        look: VideoLook(rawValue: edit.look) ?? .original,
+        sourceFrames: source?.frameCount(at: rate) ?? 150, media: source, rate: rate)
+    }
+    return ProjectSnapshot(
+      clips: clips, format: archive.format, playhead: archive.playhead, selected: archive.selected,
+      unmuteGains: archive.clips.map(\.unmuteGain), marks: archive.marks.mapValues { Set($0) })
+  }
+}

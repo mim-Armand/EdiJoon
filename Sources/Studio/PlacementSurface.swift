@@ -111,8 +111,11 @@ struct PlacementSurface: View {
           .foregroundStyle(accent)
         Text("\(verb) \(fragment.frames)f").bold()
         if let proposal {
-          Text(proposal.valid ? stamp(Double(proposal.position) / Studio.fps) : "Occupied")
-            .foregroundStyle(proposal.valid ? accent : layout.design.head).monospacedDigit()
+          Text(
+            proposal.valid
+              ? stamp(Double(proposal.position) / studio.rate.fps, rate: studio.rate) : "Occupied"
+          )
+          .foregroundStyle(proposal.valid ? accent : layout.design.head).monospacedDigit()
         } else {
           Text(fragment.kind == .audio ? "Choose an audio row" : "Choose a video row")
             .foregroundStyle(.secondary)

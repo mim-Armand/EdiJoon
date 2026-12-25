@@ -182,6 +182,7 @@ struct Miniature: View, Equatable {
   let art: Int
   let frame: Int
   var media: MediaSource?
+  var rate: FrameRate = .standard
   @MainActor static let cache: NSCache<NSNumber, ImageBox> = {
     let cache = NSCache<NSNumber, ImageBox>()
     cache.countLimit = 256
@@ -204,7 +205,7 @@ struct Miniature: View, Equatable {
   var body: some View {
     GeometryReader { geo in
       if let media {
-        MediaStill(source: media, frame: frame, quality: .thumbnail)
+        MediaStill(source: media, frame: frame, quality: .thumbnail, rate: rate)
       } else if let cg = bitmap() {
         Image(decorative: cg, scale: 1).resizable().scaledToFill()
           .frame(width: geo.size.width, height: geo.size.height).clipped()
@@ -230,7 +231,8 @@ private struct FilmClip: View, Equatable {
     let origin = max(0, -span.left)
     ZStack(alignment: .topLeading) {
       ForEach(thumbs) { t in
-        Miniature(art: span.clip.art, frame: t.frame, media: span.clip.media).equatable()
+        Miniature(art: span.clip.art, frame: t.frame, media: span.clip.media, rate: span.clip.rate)
+          .equatable()
           .frame(width: t.rect.width, height: t.rect.height)
           .overlay(alignment: .leading) { Rectangle().fill(.black.opacity(0.3)).frame(width: 0.7) }
           .videoLook(span.clip.look).offset(x: t.rect.minX)
@@ -279,20 +281,25 @@ private struct Ticks: View {
       let first = map.frame(at: 0)
       let last = map.frame(at: size.width)
       let density = size.width / CGFloat(max(1, last - first + 1))
+      let fps = map.rate.fps
       let step =
-        density < 0.1 ? max(30, Int(0.1 / density) * 30) : density < 1 ? 15 : density < 4 ? 5 : 1
+        density < 0.1
+        ? max(1, Int(4 / density)) : density < 1 ? max(1, Int(fps / 2)) : density < 4 ? 5 : 1
       var previous: CGFloat = -100
       var oldTick: CGFloat = -10
       for f in stride(from: first / step * step, through: last + 1, by: step) {
-        let x = map.x(Double(f))
-        let block = density > 14 ? 5 : 30
-        let major = f % block == 0
+        let seconds = Int(floor(Double(f) / fps + 1e-8))
+        let boundary = Int(ceil(Double(seconds) * fps - 1e-8))
+        let whole = boundary > f - step
+        let x = map.x(Double(whole ? boundary : f))
+        let major = whole || (density > 14 && (f - boundary) % 5 == 0)
         let labelX = x < 18 ? x + 15 : x
         if x >= 0 && major && x >= previous + 56 && x <= size.width - 16 && abs(labelX - head) > 22
         {
           let value =
-            f % 30 == 0
-            ? String(format: "%02d:%02d", f / 1800, f / 30 % 60) : String(format: "+%02df", f % 30)
+            whole
+            ? String(format: "%02d:%02d", seconds / 60, seconds % 60)
+            : String(format: "+%02df", f - boundary)
           let label = Text(value).font(.system(size: 10, weight: .medium, design: .monospaced))
             .foregroundColor(d.ink.opacity(0.78))
           ctx.draw(label, at: .init(x: x, y: 6), anchor: x < 18 ? .leading : .center)
@@ -341,7 +348,7 @@ struct AudioDrawing {
         if edges.isEmpty { edges = Self.columnTimes(map, count: count) }
         let start = shot.clip.sourceStart
         let end = min(media.duration, start + shot.clip.duration)
-        let offset = start - Double(shot.start) / Studio.fps
+        let offset = start - Double(shot.start) / map.rate.fps
         for i in columns {
           let peak = envelope.peak(
             from: max(start, edges[i] + offset), to: min(end, edges[i + 1] + offset))
@@ -378,7 +385,7 @@ struct AudioDrawing {
   /// Sweep the forward lens once at display resolution. Inverting the lens
   /// independently for every bar would require 48 evaluations per edge.
   static func columnTimes(_ map: TimelineMap, count: Int) -> [Double] {
-    let duration = Double(map.frames) / Studio.fps
+    let duration = Double(map.frames) / map.rate.fps
     let start = map.viewport.offset * duration
     let delta = duration / map.viewport.zoom / Double(count)
     let pitch = map.width / CGFloat(count)
@@ -541,14 +548,15 @@ private struct PlacementPreview: View {
     let w = max(3, right - left)
     let h = row.height
     let shape = RoundedRectangle(cornerRadius: layout.design.radius)
-    let text = drop.allowed ? stamp(Double(drop.position) / Studio.fps) : "Occupied"
+    let text =
+      drop.allowed ? stamp(Double(drop.position) / map.rate.fps, rate: map.rate) : "Occupied"
     let position = max(62, min(layout.width - 62, drag.point.x))
     ZStack(alignment: .topLeading) {
       Group {
         if clip.hasVideo {
           Miniature(
-            art: clip.art, frame: Int((clip.sourceStart * Studio.fps).rounded()) + drag.grabOffset,
-            media: clip.media
+            art: clip.art, frame: clip.sourceOffset + drag.grabOffset,
+            media: clip.media, rate: clip.rate
           ).videoLook(clip.look)
         } else {
           Color(hex: 0x173533).overlay {
@@ -814,7 +822,7 @@ struct FrameRail: View {
             event, studio: studio, design: d, size: .init(width: w, height: h), layout: layout)
         }
         .accessibilityElement().accessibilityLabel(selectionTitle)
-        .accessibilityValue(stamp(studio.frameTime))
+        .accessibilityValue(stamp(studio.frameTime, rate: studio.rate))
         .accessibilityAdjustableAction {
           studio.playing = false
           skim.stop()
@@ -854,8 +862,8 @@ struct FrameRail: View {
           let clip = studio.clips.first(where: { $0.id == drag.id })
         {
           Miniature(
-            art: clip.art, frame: Int((clip.sourceStart * 30).rounded()) + clip.frames / 2,
-            media: clip.media
+            art: clip.art, frame: clip.sourceOffset + clip.frames / 2,
+            media: clip.media, rate: clip.rate
           )
           .frame(width: 134, height: 76).clipShape(.rect(cornerRadius: 9))
           .overlay(RoundedRectangle(cornerRadius: 9).stroke(d.focus, lineWidth: 2))

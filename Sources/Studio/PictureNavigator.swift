@@ -69,7 +69,7 @@ struct PictureRibbon: View, Equatable {
     if program.count == 1 && program.first?.index == nil {
       let map = TimelineMap(
         viewport: TimeViewport(), lens: TimeLens(width: width, focus: nil, strength: 0, profile: 0),
-        frames: total)
+        frames: total, rate: clips.first?.rate ?? .standard)
       SoundLane(map: map, d: .tandem, shots: map.spans(clips), mixed: true)
         .frame(width: width, height: height)
     } else {
@@ -80,14 +80,15 @@ struct PictureRibbon: View, Equatable {
           if let index = run.index, length >= 3 {
             let clip = clips[index]
             let count = min(frames, max(1, Int((length / max(54, height * 2.4)).rounded())))
-            let first = Int((clip.sourceStart * Studio.fps).rounded()) + run.start - clip.position
+            let first = clip.sourceOffset + run.start - clip.position
             HStack(spacing: 0) {
               ForEach(0..<count, id: \.self) { i in
                 let frame = first + frames * (2 * i + 1) / (count * 2)
-                Miniature(art: clip.art, frame: frame, media: clip.media).equatable().videoLook(
-                  clip.look
-                )
-                .frame(width: length / CGFloat(count), height: height)
+                Miniature(art: clip.art, frame: frame, media: clip.media, rate: clip.rate)
+                  .equatable().videoLook(
+                    clip.look
+                  )
+                  .frame(width: length / CGFloat(count), height: height)
               }
             }
             .frame(width: length, height: height)
@@ -117,7 +118,7 @@ struct PictureNavigator: View {
   var body: some View {
     GeometryReader { geometry in
       let width = max(1, geometry.size.width)
-      let total = max(1, Int((studio.duration * Studio.fps).rounded()))
+      let total = max(1, studio.lookup.end)
       let h = max(1, height - min(14, height * 0.19))
       let x = width * skim.viewport.offset
       let range = width / skim.viewport.zoom
@@ -175,7 +176,7 @@ struct PictureNavigator: View {
   private var rangeDescription: String {
     let first = studio.duration * skim.viewport.offset
     let end = first + studio.duration / skim.viewport.zoom
-    return "\(stamp(first)) to \(stamp(end))"
+    return "\(stamp(first, rate: studio.rate)) to \(stamp(end, rate: studio.rate))"
   }
 
   private func grip(_ edge: PictureNavigation.Target, range: CGFloat, h: CGFloat) -> some View {

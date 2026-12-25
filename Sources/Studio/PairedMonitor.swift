@@ -45,7 +45,8 @@ struct ShotComparison {
       base != picture.index
     {
       comparesLowerLayer = true
-      let step = playing && picture.media != nil ? 6 : 1
+      // Limit secondary decode work to about five previews per second at any frame rate.
+      let step = playing && picture.media != nil ? max(1, Int((picture.rate.fps / 5).rounded())) : 1
       reference = still(max(clips[base].position, point / step * step), base)
     } else if let other = next ?? previous {
       reference = still((other.start + other.end) / 2, other.index)

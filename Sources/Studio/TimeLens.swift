@@ -1,6 +1,20 @@
 import CoreGraphics
 import CutCore
 
+/// Keep the stored preference separate from the temporary hover animation.
+/// Switching off the lens preserves the chosen intensity for next time.
+enum LensSettings {
+  static let enabledKey = "timeline.fisheye.enabled"
+  static let strengthKey = "timeline.fisheye.strength"
+  static let range = 0.1...2.0
+
+  static func scale(enabled: Bool, strength: Double) -> Double {
+    guard enabled else { return 0 }
+    guard strength.isFinite else { return 1 }
+    return min(range.upperBound, max(range.lowerBound, strength))
+  }
+}
+
 /// The same mapping drives filmstrips, ticks, waveforms and pointer hit testing.
 struct TimeLens: Equatable {
   let width: CGFloat
