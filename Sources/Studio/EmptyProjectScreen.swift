@@ -16,32 +16,42 @@ struct EmptyProjectScreen: View {
           Button {
             action(.welcome)
           } label: {
-            Label("Welcome", systemImage: "chevron.left").frame(minHeight: 44)
+            if compact {
+              Label("Welcome", systemImage: "chevron.left").labelStyle(.iconOnly)
+                .frame(width: 44, height: 44).contentShape(.rect)
+            } else {
+              Label("Welcome", systemImage: "chevron.left").frame(minHeight: 44)
+            }
           }.buttonStyle(.plain).foregroundStyle(d.focus)
           Spacer()
           IconKey("gearshape", "Settings", size: 17, hit: 44) { action(.settings) }
         }
-        .overlay { Text("Untitled").font(.headline) }
-        .padding(.horizontal, compact ? 16 : 28).padding(.vertical, 8)
-        ScrollView {
-          VStack(spacing: 14) {
-            Image(systemName: "rectangle.stack.badge.plus")
-              .font(.system(size: 44, weight: .light)).foregroundStyle(d.focus)
-              .padding(.bottom, 6).accessibilityHidden(true)
-            Text("Add video or audio").font(.title2.bold())
-            #if os(macOS)
-              Text("Drop files here or choose them from your Mac.").foregroundStyle(.secondary)
-            #endif
-            WelcomeButton(
-              "Import Media", icon: "plus", key: "I", primary: true, compact: compact,
-              action: importFiles
-            ).keyboardShortcut("i")
-              .frame(maxWidth: compact ? 184 : nil).padding(.top, 10)
-          }
-          .multilineTextAlignment(.center).frame(maxWidth: .infinity)
-          .containerRelativeFrame(.vertical) { length, _ in max(238, length) }
+        .overlay {
+          Text("Untitled").font(.headline).lineLimit(1).minimumScaleFactor(0.6)
+            .frame(maxWidth: max(0, geo.size.width - (compact ? 144 : 490))).allowsHitTesting(false)
         }
-        .scrollBounceBehavior(.basedOnSize)
+        .padding(.horizontal, compact ? 16 : 28).padding(.vertical, 8)
+        GeometryReader { viewer in
+          ScrollView {
+            VStack(spacing: 14) {
+              Image(systemName: "rectangle.stack.badge.plus")
+                .font(.system(size: 44, weight: .light)).foregroundStyle(d.focus)
+                .padding(.bottom, 6).accessibilityHidden(true)
+              Text("Add video or audio").font(.title2.bold())
+              #if os(macOS)
+                Text("Drop files here or choose them from your Mac.").foregroundStyle(.secondary)
+              #endif
+              WelcomeButton(
+                "Import Media", icon: "plus", key: "I", primary: true, compact: compact,
+                action: importFiles
+              ).keyboardShortcut("i")
+                .frame(maxWidth: compact ? 184 : nil).padding(.top, 10)
+            }
+            .multilineTextAlignment(.center).frame(maxWidth: .infinity)
+            .padding(16).frame(minHeight: viewer.size.height)
+          }
+          .scrollBounceBehavior(.basedOnSize)
+        }
         .background(.black.opacity(0.32), in: .rect(cornerRadius: 16))
         .padding(.horizontal, compact ? 12 : 26)
         if geo.size.height > 510 { tracks }

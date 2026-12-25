@@ -204,8 +204,8 @@ final class Studio: ObservableObject {
     EJCutDestroy(timeline)
   }
 
-  func startEmptyProject() {
-    guard EJCutStartEmpty(timeline, revision) else { return }
+  @discardableResult func startEmptyProject() -> Bool {
+    guard EJCutStartEmpty(timeline, revision) else { return false }
     dismissal?.cancel()
     dismissal = nil
     notice = nil
@@ -217,6 +217,7 @@ final class Studio: ObservableObject {
     nextSourceID = Self.reel.count
     clips = []
     seek(0)
+    return true
   }
 
   private static func read(_ cut: OpaquePointer, motion: Bool, sources: [Int: MediaSource] = [:])

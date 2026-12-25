@@ -143,6 +143,8 @@ struct TimelineRoom: View {
       }
       .onAppear {
         skim.reduced = reduced
+        // Opening and importing fit the entire timeline (TimeViewport's 1× default).
+        // Only the illustrated capture starts zoomed in on an example cut.
         if capture {
           skim.setUp(studio, design: d, width: railW, reviewing: reviewing)
         }

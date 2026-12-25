@@ -74,7 +74,9 @@ private func thumbnailURL(portable: Bool = false) -> URL {
 
 @Test func sampleThumbnailUsesNearestFrameAcrossAGapAndIncludesLeadingSpace() async throws {
   let clips = [
-    Clip(id: 1, art: 1, title: "First", duration: 1, gain: 1, sourceStart: 2, position: 15),
+    Clip(
+      id: 1, art: 1, title: "First", duration: 1, gain: 1, sourceStart: 2, position: 15, look: .warm
+    ),
     Clip(id: 2, art: 2, title: "Second", duration: 1, gain: 1, position: 3600 * 30),
   ]
   let snapshot = ProjectSnapshot(
@@ -84,7 +86,23 @@ private func thumbnailURL(portable: Bool = false) -> URL {
   try await ProjectFile.encode(snapshot).write(to: file)
   let preview = try await ProjectThumbnail.load(file)
   #expect(preview.kind == .sample && preview.duration == "1:00:01")
+  #expect(preview.sampleLook == .warm)
   #expect(preview.sampleArt == 1 && preview.sampleFrame == 89)
+}
+
+@Test func invalidSourceReferenceFailsBeforeRenderingAGalleryCard() async throws {
+  let movie = try await MediaFixtures.movie()
+  let studio = Studio(motion: true, independent: true, empty: true)
+  try studio.importMedia([movie])
+  let data = try await ProjectFile.encode(studio.snapshotForSaving())
+  var manifest = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+  var clips = try #require(manifest["clips"] as? [[String: Any]])
+  clips[0]["source"] = 0
+  manifest["clips"] = clips
+  let file = thumbnailURL()
+  defer { try? FileManager.default.removeItem(at: file) }
+  try JSONSerialization.data(withJSONObject: manifest).write(to: file)
+  await #expect(throws: (any Error).self) { try await ProjectThumbnail.load(file) }
 }
 
 @Test func cancelledThumbnailStopsBeforeOpeningAFile() async {

@@ -10,16 +10,27 @@ enum ProjectItem: Equatable, Sendable {
 private actor ThumbnailQueue {
   static let shared = ThumbnailQueue()
   private var active = 0
-  private var waiting: [CheckedContinuation<Void, Never>] = []
+  private var waiting: [(id: UUID, turn: CheckedContinuation<Bool, Never>)] = []
+
+  private func cancel(_ id: UUID) {
+    guard let index = waiting.firstIndex(where: { $0.id == id }) else { return }
+    waiting.remove(at: index).turn.resume(returning: false)
+  }
 
   func load(_ item: ProjectItem, in recents: RecentProjects) async throws -> ProjectThumbnail {
     if active == 2 {
-      await withCheckedContinuation { waiting.append($0) }
+      let id = UUID()
+      let acquired = await withTaskCancellationHandler {
+        await withCheckedContinuation { waiting.append((id, $0)) }
+      } onCancel: {
+        Task { await self.cancel(id) }
+      }
+      guard acquired else { throw CancellationError() }
     } else {
       active += 1
     }
     defer {
-      if waiting.isEmpty { active -= 1 } else { waiting.removeFirst().resume() }
+      if waiting.isEmpty { active -= 1 } else { waiting.removeFirst().turn.resume(returning: true) }
     }
     try Task.checkCancellation()
     let url: URL
@@ -52,8 +63,8 @@ struct ProjectCover: View {
             Image(decorative: image, scale: 1).resizable().scaledToFill()
               .frame(width: geo.size.width, height: geo.size.height)
           }
-        } else if let art = cover?.sampleArt, let frame = cover?.sampleFrame {
-          MotionFrame(art: art, frame: frame)
+        } else if let cover, let art = cover.sampleArt, let frame = cover.sampleFrame {
+          MotionFrame(art: art, frame: frame).videoLook(cover.sampleLook)
         } else if unavailable || cover != nil {
           VStack(spacing: 6) {
             Image(systemName: unavailable ? "doc.questionmark" : "photo")
@@ -73,7 +84,10 @@ struct ProjectCover: View {
       }
       .clipShape(shape).overlay { shape.strokeBorder(.white.opacity(0.09)) }
       .accessibilityElement(children: .ignore)
-      .accessibilityLabel(cover?.duration ?? (unavailable ? "Preview unavailable" : ""))
+      .accessibilityLabel(
+        cover?.duration ?? (unavailable ? "Preview unavailable" : "Loading preview")
+      )
+      .onDisappear { cover = nil }
       .task(id: item, priority: .utility) {
         cover = nil
         unavailable = false

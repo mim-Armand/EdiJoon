@@ -23,6 +23,7 @@ struct ProjectThumbnail: Sendable {
   let kind: Kind
   let sampleArt: Int?
   let sampleFrame: Int?
+  let sampleLook: VideoLook
 
   static func load(_ url: URL) async throws -> ProjectThumbnail {
     let input = try await ProjectFile.thumbnailInput(url)
@@ -46,7 +47,7 @@ struct ProjectThumbnail: Sendable {
     return ProjectThumbnail(
       image: image, duration: label, kind: input.kind,
       sampleArt: input.kind == .sample ? input.art : nil,
-      sampleFrame: input.kind == .sample ? input.frame : nil)
+      sampleFrame: input.kind == .sample ? input.frame : nil, sampleLook: input.look)
   }
 
   /// Read at most four seconds inside the chosen trim, even for long recordings.

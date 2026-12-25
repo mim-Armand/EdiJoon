@@ -40,10 +40,11 @@ struct WelcomeArt: View {
         let px = unit() * w
         let py = unit() * y
         let r = unit() * 1.4 + 0.4
+        let opacity = 0.5 * unit()
         if abs(px - x) > spread * 0.31 {
           context.fill(
             Path(ellipseIn: CGRect(x: px, y: py, width: r, height: r)),
-            with: .color(.white.opacity(0.5 * unit())))
+            with: .color(.white.opacity(opacity)))
         }
       }
       context.fill(
@@ -52,6 +53,7 @@ struct WelcomeArt: View {
         with: .linearGradient(
           gradient([0xfffbd2, 0xffdc95]), startPoint: .init(x: x, y: y - radius),
           endPoint: .init(x: x, y: y + radius)))
+      seed = 103
       for _ in 0..<34 {
         let px = x + (unit() - 0.55) * spread * 1.4
         let py = h * (0.25 + unit() * 0.23)
@@ -63,6 +65,7 @@ struct WelcomeArt: View {
 
       // Layered headlands, with a bright pass through the centre.
       func ridge(_ index: Int, _ top: Int, _ base: Int) {
+        seed = UInt64(240 + index)
         var path = Path()
         path.move(to: CGPoint(x: 0, y: horizon))
         let phase = CGFloat(index) * 4.6
@@ -77,8 +80,8 @@ struct WelcomeArt: View {
           let up = height * 0.64 + scale * (waves + unit() * 0.024) + 0.145 - CGFloat(index) * 0.092
           let py = horizon - max(0, up) * h
           path.addLine(to: .init(x: px, y: py))
+          let tree = h * (0.005 + unit() * min(up, 0.18) * 0.24)
           if index == 3 && up > 0.01 {
-            let tree = h * (0.005 + unit() * min(up, 0.18) * 0.24)
             path.addLine(to: .init(x: px + 1, y: py - tree))
             path.addLine(to: .init(x: px + 2, y: py))
           }
@@ -101,6 +104,7 @@ struct WelcomeArt: View {
         with: .radialGradient(
           gradient([0xffbf8a, 0xcd7b82, 0x5a617d, 0x1f4962, 0x0a243b]),
           center: .init(x: x, y: horizon), startRadius: 0, endRadius: spread * 0.65))
+      seed = 8261
       for _ in 0..<Int(w * 0.42) {
         let py = horizon + unit() * (h - horizon)
         let px = unit() * w
@@ -108,6 +112,7 @@ struct WelcomeArt: View {
           Path(CGRect(x: px, y: py, width: unit() * w * 0.05, height: unit() + 0.3)),
           with: .color((unit() < 0.45 ? Color.white : Color.black).opacity(unit() * 0.3)))
       }
+      seed = 6705
       for _ in 0..<105 {
         let depth = unit()
         let px = x + (unit() + unit() - 1) * radius * (1 + depth)

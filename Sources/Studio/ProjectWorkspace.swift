@@ -177,8 +177,9 @@ extension URL {
           self.error = error.localizedDescription
           return
         }
-      } else {
-        studio.startEmptyProject()
+      } else if !studio.startEmptyProject() {
+        error = WorkspaceError.changed.localizedDescription
+        return
       }
       if case .new = action { newProject = true } else { newProject = false }
       skim.keys = [:]
@@ -216,6 +217,7 @@ extension URL {
       try Task.checkCancellation()
       guard version == studio.revision else { throw WorkspaceError.changed }
       try studio.restore(snapshot)
+      newProject = false
       skim.keys = snapshot.marks
       savedMarks = snapshot.marks
       url = source
