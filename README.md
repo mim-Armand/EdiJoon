@@ -12,7 +12,7 @@ EdiJoon is an open-source video and audio editor prototype for Mac, iPad and iPh
 2. The first import replaces the silent example. Later imports append video with linked sound on V1/A1, and standalone audio on A2. The two layers mix together. Undo restores the prior timeline in one step.
 3. Press **Play** or **Space**. Drag a selection to audition part of the edit. Check the waveform and try **Effects** to change the volume of a range.
 
-Save the project before closing the workspace. Keep the source files available. The app reads them in place and leaves originals untouched. Compatibility depends on the tracks and codecs AVFoundation can play and compose. Try H.264/AAC in MP4, MOV, or a PCM WAV file.
+Keep the source files available when using linked projects and local drafts. The app reads them in place and leaves originals untouched. Compatibility depends on the tracks and codecs AVFoundation can play and compose. Try H.264/AAC in MP4, MOV, or a PCM WAV file.
 
 Mac automation can start a fresh process with absolute paths.
 
@@ -24,9 +24,23 @@ Mac automation can start a fresh process with absolute paths.
 
 Use the menu in the upper left on any device. On Mac you can also use **File**.
 
-- **Save Project** writes a small `.edijoon` file with your timeline, clip positions and source ranges, volume, color effects, priority marks, project format, playhead and active clip. **Save Project As…** creates a separate version. Save explicitly. On Mac, closing the window or quitting prompts you to save unsaved edits. On iPad and iPhone, save before leaving the editor.
+- **Save Project** writes a small `.edijoon` file with your timeline, clip positions and source ranges, volume, color effects, priority marks, project format, playhead and active clip. **Save Project As…** creates a separate version. On Mac, closing the window or quitting prompts you about any remaining unsaved edits.
 - **Open Project…** restores those decisions with a fresh undo history. You can also open a project from Finder or Files. If media has moved, choose **Locate…**, select the original or a compatible replacement and save the project to remember the new link.
-- The project references footage in place. When moving a project to another device, bring the media with it. Project files may reveal file names and location information in bookmarks. Share the exported movie when someone just needs to watch.
+- A linked project references footage in place. Choose **Save a Copy with Media…** to move it to another device. Project files may reveal file names and location information in bookmarks. Share the exported movie when someone just needs to watch.
+
+## Autosave and Open Recent
+
+Autosave is on by default. Change it under **Settings → Projects**. EdiJoon saves after two seconds without edits, during continuous editing and before switching projects. Untitled work becomes a local draft. Choose **Save Project** to give a draft a permanent name and location. If the file changed elsewhere, use **Save Project As…** to preserve both edits.
+
+Choose **Open Recent…** in the project menu for the last 12 projects and the **Drafts** tab. The Mac File menu also lists recent projects directly. History and drafts are local to this device. Clearing the list keeps your files and drafts. Drafts link to original media.
+
+## Move an edit between devices
+
+1. Choose **Save a Copy with Media…** after importing footage. Review the number of files and the estimated size. Choose a fresh name and destination.
+2. Transfer the entire `.edijoonbundle` package via AirDrop or iCloud Drive. Let it finish transferring before opening it on the other device.
+3. Choose **Open Project…** on your Mac, iPad or iPhone and select the package. Edits and new imports save inside the opened package. Creating the copy leaves your original project open.
+
+A portable copy includes the full audio and video files used in the timeline, including trimmed-out material. It keeps effects, layers, marks, frame rate and resolution. The destination device must support the original codecs. Changes to separate copies do not sync automatically. Removing a clip from an opened package leaves its media available for undo. Make a fresh copy with media to include only sources in the current edit.
 
 ## Export the edit
 

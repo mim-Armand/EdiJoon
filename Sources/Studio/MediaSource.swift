@@ -4,7 +4,7 @@ import SwiftUI
 
 /// Retain the file grant for readers, preview jobs and undo history. Work
 /// with original media in place, without copying it into the app or RAM.
-private final class FileAccess: @unchecked Sendable {
+final class FileAccess: @unchecked Sendable {
   let url: URL
   private let scoped: Bool
   init(_ url: URL) {
@@ -26,6 +26,8 @@ final class MediaSource: Hashable, @unchecked Sendable {
   let duration: Double
   let waveform = Waveform()
   private let access: FileAccess
+  // Keep the enclosing package readable while a decoder or undo entry needs this file.
+  private let package: FileAccess?
   var url: URL { access.url }
   var frames: Int64 { frameCount(at: format?.rate ?? .standard) }
   func frameCount(at rate: FrameRate) -> Int64 { max(1, Int64(ceil(duration * rate.fps - 1e-7))) }
@@ -34,8 +36,10 @@ final class MediaSource: Hashable, @unchecked Sendable {
   func hash(into hasher: inout Hasher) { hasher.combine(id) }
 
   private init(
-    _ asset: AVURLAsset, access: FileAccess, duration: Double, format: VideoFormat?, audio: Bool
+    _ asset: AVURLAsset, access: FileAccess, duration: Double, format: VideoFormat?, audio: Bool,
+    package: FileAccess? = nil
   ) {
+    self.package = package
     self.asset = asset
     self.access = access
     self.name = access.url.lastPathComponent
@@ -44,7 +48,15 @@ final class MediaSource: Hashable, @unchecked Sendable {
     self.hasAudio = audio
   }
 
-  static func open(_ url: URL) async throws -> MediaSource {
+  /// A byte-for-byte copy has the same tracks, clock and orientation.
+  func relocated(to url: URL, in package: FileAccess) -> MediaSource {
+    let access = FileAccess(url)
+    let asset = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
+    return MediaSource(
+      asset, access: access, duration: duration, format: format, audio: hasAudio, package: package)
+  }
+
+  static func open(_ url: URL, package: FileAccess? = nil) async throws -> MediaSource {
     guard url.isFileURL else { throw ImportError.notLocal }
     let access = FileAccess(url)
     let asset = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
@@ -62,7 +74,8 @@ final class MediaSource: Hashable, @unchecked Sendable {
     var format: VideoFormat?
     if let track = video.first { format = try await VideoFormat.load(track) }
     return MediaSource(
-      asset, access: access, duration: time.seconds, format: format, audio: !audio.isEmpty)
+      asset, access: access, duration: time.seconds, format: format, audio: !audio.isEmpty,
+      package: package)
   }
 }
 

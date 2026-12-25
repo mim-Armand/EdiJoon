@@ -4,6 +4,9 @@ import SwiftUI
 struct ExportPage: View {
   @Environment(\.dismiss) private var dismiss
   @State private var name: String
+  private let portable: Bool
+  private let originals: [URL]
+  @State private var amount: String?
   private let movie: Bool
   private let audio: Bool
   private let format: VideoFormat?
@@ -11,8 +14,10 @@ struct ExportPage: View {
   private let submit: (String) -> Void
   private let d = TimelineDesign.tandem
 
-  init(studio: Studio, title: String?, submit: @escaping (String) -> Void) {
-    _name = State(initialValue: title ?? "My Edit")
+  init(studio: Studio, title: String?, portable: Bool = false, submit: @escaping (String) -> Void) {
+    self.portable = portable
+    originals = portable ? Array(Set(studio.clips.compactMap { $0.media?.url })) : []
+    _name = State(initialValue: (title ?? "My Edit") + (portable ? " Portable" : ""))
     movie = studio.clips.contains(where: \.hasVideo)
     audio = studio.clips.contains(where: \.hasAudio)
     format = studio.format
@@ -29,10 +34,14 @@ struct ExportPage: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 20) {
       HStack {
-        Label(movie ? "Export movie" : "Export audio", systemImage: movie ? "film" : "waveform")
-          .font(.title2.bold())
+        Label(
+          portable ? "Copy with media" : movie ? "Export movie" : "Export audio",
+          systemImage: portable ? "shippingbox" : movie ? "film" : "waveform"
+        )
+        .font(.title2.bold())
         Spacer()
-        IconKey("xmark", "Cancel export") { dismiss() }.keyboardShortcut(.cancelAction)
+        IconKey("xmark", portable ? "Cancel copy" : "Cancel export") { dismiss() }.keyboardShortcut(
+          .cancelAction)
       }
       #if os(iOS)
         ScrollView { details }
@@ -42,7 +51,10 @@ struct ExportPage: View {
       #endif
       HStack {
         Spacer()
-        Pill("Export…", "square.and.arrow.up", bg: d.focus, ink: d.surface) {
+        Pill(
+          portable ? "Save Copy…" : "Export…", portable ? "shippingbox" : "square.and.arrow.up",
+          bg: d.focus, ink: d.surface
+        ) {
           submit(filename)
           dismiss()
         }.disabled(!valid).keyboardShortcut(.defaultAction)
@@ -55,6 +67,19 @@ struct ExportPage: View {
         .presentationDragIndicator(.visible)
       #endif
       .background(d.surface.ignoresSafeArea()).preferredColorScheme(.dark)
+      .task {
+        if portable { amount = await Self.originalSize(originals) }
+      }
+  }
+
+  private nonisolated static func originalSize(_ urls: [URL]) async -> String? {
+    var total: Int64 = 0
+    for url in urls {
+      guard !Task.isCancelled, let bytes = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize
+      else { return nil }
+      total += Int64(bytes)
+    }
+    return ByteCountFormatter.string(fromByteCount: total, countStyle: .file)
   }
 
   private var details: some View {
@@ -63,22 +88,35 @@ struct ExportPage: View {
         Text("File name").font(.callout.weight(.medium)).foregroundStyle(.secondary)
         HStack {
           TextField("My Edit", text: $name).textFieldStyle(.plain)
-          Text(movie ? ".mov" : ".m4a").foregroundStyle(.secondary)
+          if !portable { Text(movie ? ".mov" : ".m4a").foregroundStyle(.secondary) }
         }.padding(12).background(.white.opacity(0.07), in: .rect(cornerRadius: 9))
         if !valid {
           Text("Enter a short file name without a leading dot, slash or colon.")
             .font(.caption).foregroundStyle(d.head)
         }
       }
-      VStack(spacing: 13) {
-        if movie, let format {
-          row("Resolution", "\(Int(format.size.width)) × \(Int(format.size.height))")
-          row("Frame rate", format.rate.label)
-        }
-        row("Audio", audio ? "Stereo AAC · 48 kHz" : "Silent")
-        Divider()
-        row("Full timeline", duration)
-      }.padding(16).background(.white.opacity(0.045), in: .rect(cornerRadius: 12))
+      if portable {
+        VStack(alignment: .leading, spacing: 12) {
+          row("Original files", String(originals.count) + (amount.map { " · " + $0 } ?? ""))
+          Divider()
+          Text("Includes each full recording used in the timeline, even parts you trimmed out.")
+            .fixedSize(horizontal: false, vertical: true)
+          Text(
+            "Transfer the entire .edijoonbundle to another device and open it in EdiJoon. Your current project stays open."
+          )
+          .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }.font(.callout).padding(16).background(.white.opacity(0.045), in: .rect(cornerRadius: 12))
+      } else {
+        VStack(spacing: 13) {
+          if movie, let format {
+            row("Resolution", "\(Int(format.size.width)) × \(Int(format.size.height))")
+            row("Frame rate", format.rate.label)
+          }
+          row("Audio", audio ? "Stereo AAC · 48 kHz" : "Silent")
+          Divider()
+          row("Full timeline", duration)
+        }.padding(16).background(.white.opacity(0.045), in: .rect(cornerRadius: 12))
+      }
     }
   }
 
@@ -128,20 +166,35 @@ struct ProjectDialogs: ViewModifier {
   let skim: Skimmer
   let importer: MediaImport
   @State private var exportName: String?
+  @State private var copyName: String?
+  @State private var selectedProject: ProjectWorkspace.Switch?
 
   func body(content: Content) -> some View {
     content
       .sheet(
         item: $workspace.page,
         onDismiss: {
-          if let exportName {
+          if let selectedProject {
+            self.selectedProject = nil
+            workspace.request(selectedProject, studio: studio, skim: skim)
+          } else if let copyName {
+            self.copyName = nil
+            workspace.copyWithMedia(studio, skim: skim, filename: copyName)
+          } else if let exportName {
             self.exportName = nil
-            workspace.export(studio, filename: exportName)
+            workspace.export(studio, skim: skim, filename: exportName)
           }
         }
       ) { page in
         switch page {
         case .settings: EditorSettings()
+        case .recents:
+          RecentProjectsPage(
+            recents: workspace.recents, draftFolder: workspace.draftFolder,
+            openRecent: { selectedProject = .recent($0) },
+            openDraft: { selectedProject = .open($0) })
+        case .portable:
+          ExportPage(studio: studio, title: workspace.name, portable: true) { copyName = $0 }
         case .export:
           ExportPage(studio: studio, title: workspace.name) { exportName = $0 }
         }
@@ -149,7 +202,7 @@ struct ProjectDialogs: ViewModifier {
       #if os(iOS)
         .sheet(item: $workspace.delivery) { item in
           ExportDestination(file: item.file) { destination in
-            workspace.finishDelivery(item, to: destination, studio: studio)
+            workspace.finishDelivery(item, to: destination, studio: studio, skim: skim)
           }
           .interactiveDismissDisabled()
         }
@@ -158,8 +211,11 @@ struct ProjectDialogs: ViewModifier {
         Button("Save") {
           DispatchQueue.main.async { workspace.saveAndProceed(studio: studio, skim: skim) }
         }.keyboardShortcut(.defaultAction)
-        Button("Cancel", role: .cancel) { workspace.cancelSwitch() }
-        Button("Discard Changes", role: .destructive) {
+        Button("Cancel", role: .cancel) {
+          workspace.cancelSwitch()
+          DispatchQueue.main.async { workspace.edited(studio, skim: skim) }
+        }
+        Button("Discard Unsaved Changes", role: .destructive) {
           DispatchQueue.main.async { workspace.proceed(studio: studio, skim: skim) }
         }
       } message: {

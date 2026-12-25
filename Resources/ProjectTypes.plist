@@ -16,6 +16,18 @@
       <key>LSItemContentTypes</key>
       <array><string>com.github.mim-armand.edijoon.project</string></array>
     </dict>
+    <dict>
+      <key>CFBundleTypeName</key>
+      <string>EdiJoon Project with Media</string>
+      <key>CFBundleTypeRole</key>
+      <string>Editor</string>
+      <key>LSHandlerRank</key>
+      <string>Owner</string>
+      <key>LSTypeIsPackage</key>
+      <true/>
+      <key>LSItemContentTypes</key>
+      <array><string>com.github.mim-armand.edijoon.bundle</string></array>
+    </dict>
   </array>
   <key>UTExportedTypeDeclarations</key>
   <array>
@@ -30,6 +42,19 @@
       <dict>
         <key>public.filename-extension</key>
         <array><string>edijoon</string></array>
+      </dict>
+    </dict>
+    <dict>
+      <key>UTTypeIdentifier</key>
+      <string>com.github.mim-armand.edijoon.bundle</string>
+      <key>UTTypeDescription</key>
+      <string>EdiJoon Project with Media</string>
+      <key>UTTypeConformsTo</key>
+      <array><string>com.apple.package</string></array>
+      <key>UTTypeTagSpecification</key>
+      <dict>
+        <key>public.filename-extension</key>
+        <array><string>edijoonbundle</string></array>
       </dict>
     </dict>
   </array>

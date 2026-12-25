@@ -24,7 +24,8 @@ extension FocusedValues {
   }
 }
 
-struct MonitorCommands: Commands {
+@MainActor struct MonitorCommands: Commands {
+  @ObservedObject private var recents = RecentProjects.shared
   @FocusedValue(\.pairedMonitor) var monitor
   var body: some Commands {
     #if os(macOS)
@@ -33,11 +34,20 @@ struct MonitorCommands: Commands {
           .disabled(monitor == nil)
         Button("Open Project…") { monitor?.project(.open) }.keyboardShortcut("o")
           .disabled(monitor == nil)
+        Menu("Open Recent") {
+          ForEach(recents.entries) { entry in
+            Button(entry.title + " — " + entry.detail) { monitor?.project(.recent(entry)) }
+          }
+          if !recents.entries.isEmpty { Divider() }
+          Button("Recent Projects and Drafts…") { monitor?.project(.recents) }
+        }.disabled(monitor == nil)
         Divider()
         Button("Save Project") { monitor?.project(.save) }.keyboardShortcut("s")
           .disabled(monitor == nil)
         Button("Save Project As…") { monitor?.project(.saveAs) }
           .keyboardShortcut("s", modifiers: [.command, .shift]).disabled(monitor == nil)
+        Button("Save a Copy with Media…") { monitor?.project(.portable) }
+          .disabled(monitor?.canExport != true)
         Divider()
         Button("Export…") { monitor?.project(.export) }.keyboardShortcut("e")
           .disabled(monitor?.canExport != true)
@@ -159,7 +169,7 @@ struct MonitorCommands: Commands {
           NSSound.beep()
           return false
         }
-        guard workspace.dirty(studio, skim) else { return true }
+        guard workspace.dirty(studio, skim) || workspace.autosaving else { return true }
         guard let window, window.attachedSheet == nil else { return false }
         window.makeKeyAndOrderFront(nil)
         workspace.request(

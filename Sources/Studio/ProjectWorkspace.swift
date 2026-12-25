@@ -2,12 +2,20 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 extension UTType {
+  static let ediJoonBundle = UTType(
+    exportedAs: "com.github.mim-armand.edijoon.bundle", conformingTo: .package)
   static let ediJoonProject = UTType(
     exportedAs: "com.github.mim-armand.edijoon.project", conformingTo: .json)
 }
 
-enum ProjectAction {
-  case new, open, save, saveAs, export, settings
+enum ProjectAction: Equatable {
+  case new, open, recents, save, saveAs, portable, export, settings
+  case recent(RecentProjects.Entry)
+}
+
+extension URL {
+  var isPortableProject: Bool { pathExtension.lowercased() == "edijoonbundle" }
+  var isEdiJoonProject: Bool { isPortableProject || pathExtension.lowercased() == "edijoon" }
 }
 
 /// Project reads and writes use a fixed revision. The live workspace changes
@@ -16,26 +24,55 @@ enum ProjectAction {
   enum Picker: Equatable {
     case media, project
     case replacement(Int)
-    var types: [UTType] { self == .project ? [.ediJoonProject] : [.movie, .audio] }
+    var types: [UTType] {
+      self == .project ? [.ediJoonProject, .ediJoonBundle] : [.movie, .audio]
+    }
   }
   enum Switch {
     case new
     case open(URL)
+    case recent(RecentProjects.Entry)
     case finish(() -> Void)
   }
   enum Page: String, Identifiable {
-    case settings, export
+    case settings, export, portable, recents
     var id: String { rawValue }
   }
 
   struct Delivery: Identifiable {
     let id = UUID()
     let file: URL
-    let isProject: Bool
-    let revision: UInt64
-    let marks: [Int: Set<Int>]
+    enum Kind {
+      case project(Data, UInt64, ProjectSnapshot)
+      case portableCopy, media
+    }
+    let kind: Kind
 
     func cleanup() { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+  }
+
+  let recents: RecentProjects
+  let draftFolder: URL
+  private let delay: Duration
+  private var manifest: Data?
+  @Published private(set) var isDraft = false
+  @Published private(set) var collectionProgress: Double?
+  @Published private(set) var autosaving = false
+  @Published private(set) var autosaveIssue: String?
+  @Published private var switching = false
+  private var enabled = true
+  private var pending: Task<Void, Never>?
+  private var writer: Task<Void, Never>?
+  private var firstEdit: ContinuousClock.Instant?
+
+  init(recents: RecentProjects? = nil, draftFolder: URL? = nil, delay: Duration = .seconds(2)) {
+    self.recents = recents ?? .shared
+    self.delay = delay
+    self.draftFolder =
+      draftFolder
+      ?? URL.applicationSupportDirectory
+      .appendingPathComponent(Bundle.main.bundleIdentifier ?? "EdiJoon", isDirectory: true)
+      .appendingPathComponent("Drafts", isDirectory: true)
   }
 
   @Published var page: Page?
@@ -55,8 +92,18 @@ enum ProjectAction {
   private weak var savingSkim: Skimmer?
   private var opening: URL?
   private var replacements: [Int: URL] = [:]
-  var busy: Bool { operation != nil || delivery != nil }
-  var name: String? { url?.deletingPathExtension().lastPathComponent }
+  var busy: Bool { operation != nil || delivery != nil || switching }
+  var name: String? { isDraft ? nil : url?.deletingPathExtension().lastPathComponent }
+  var portable: Bool { url?.isPortableProject == true }
+
+  func status(_ studio: Studio, _ skim: Skimmer) -> String {
+    if autosaveIssue != nil { return "Autosave failed · Save As to keep your edits" }
+    if autosaving { return "Saving…" }
+    if dirty(studio, skim) { return enabled ? "Autosave pending" : "Edited" }
+    if isDraft { return "Draft saved on this device" }
+    if portable { return "Saved with media" }
+    return url == nil ? "New project" : "Saved"
+  }
 
   func dirty(_ studio: Studio, _ skim: Skimmer) -> Bool {
     savedRevision != studio.revision || savedMarks != skim.keys
@@ -74,7 +121,11 @@ enum ProjectAction {
         progress = nil
         job = nil
       }
-      do { try await work() } catch let unresolved as MissingMedia {
+      await writer?.value
+      do {
+        try Task.checkCancellation()
+        try await work()
+      } catch let unresolved as MissingMedia {
         if !Task.isCancelled { missing = unresolved }
       } catch {
         if !Task.isCancelled { self.error = error.localizedDescription }
@@ -85,6 +136,17 @@ enum ProjectAction {
   func request(_ action: Switch, studio: Studio, skim: Skimmer) {
     guard !busy, !confirmSwitch else { return }
     studio.playing = false
+    stopPending()
+    checkpoint(studio, skim: skim)
+    if let writer {
+      switching = true
+      Task {
+        await writer.value
+        switching = false
+        request(action, studio: studio, skim: skim)
+      }
+      return
+    }
     next = action
     if dirty(studio, skim) { confirmSwitch = true } else { proceed(studio: studio, skim: skim) }
   }
@@ -94,6 +156,8 @@ enum ProjectAction {
     next = nil
     replacements = [:]
     switch action {
+    case .recent(let entry):
+      load(studio: studio, skim: skim, recent: entry)
     case .open(let url):
       opening = url
       load(studio: studio, skim: skim)
@@ -104,6 +168,9 @@ enum ProjectAction {
         skim.keys = [:]
         savedMarks = [:]
         url = nil
+        isDraft = false
+        manifest = nil
+        autosaveIssue = nil
         savedRevision = studio.revision
       } catch { self.error = error.localizedDescription }
     case .finish(let finish): finish()
@@ -124,59 +191,111 @@ enum ProjectAction {
     load(studio: studio, skim: skim)
   }
 
-  private func load(studio: Studio, skim: Skimmer) {
-    guard let source = opening else { return }
+  private func load(studio: Studio, skim: Skimmer, recent: RecentProjects.Entry? = nil) {
     let version = studio.revision
     run("Opening project") { [self] in
-      let snapshot = try await ProjectFile.read(source, replacements: replacements)
+      if let recent { opening = try await recents.resolve(recent) }
+      guard let source = opening else { return }
+      let (snapshot, data) = try await ProjectFile.readVersioned(source, replacements: replacements)
       try Task.checkCancellation()
       guard version == studio.revision else { throw WorkspaceError.changed }
       try studio.restore(snapshot)
       skim.keys = snapshot.marks
       savedMarks = snapshot.marks
       url = source
+      isDraft =
+        source.deletingLastPathComponent().standardizedFileURL.path
+        == draftFolder.standardizedFileURL.path
+      manifest = data
+      autosaveIssue = nil
       savedRevision = replacements.isEmpty ? studio.revision : nil
       replacements = [:]
       opening = nil
+      await recents.record(source, draft: isDraft)
       studio.announce("Opened \(source.lastPathComponent)")
     }
   }
 
   func save(_ studio: Studio, skim: Skimmer, asCopy: Bool, then continuation: Switch? = nil) {
     guard !busy else { return }
-    let suggested = (name ?? "Untitled") + ".edijoon"
-    var destination = asCopy ? nil : url
+    let bundle = portable
+    let suggested = (name ?? "Untitled") + (bundle ? ".edijoonbundle" : ".edijoon")
+    var destination = asCopy || isDraft ? nil : url
     #if os(macOS)
       if destination == nil {
-        guard let chosen = Self.destination(suggested, type: .ediJoonProject) else { return }
+        guard
+          let chosen = Self.destination(suggested, type: bundle ? .ediJoonBundle : .ediJoonProject)
+        else {
+          edited(studio, skim: skim)
+          return
+        }
         destination = chosen
       }
     #endif
+    stopPending()
     afterSave = continuation
     savingSkim = skim
-    let version = studio.revision
-    let snapshot = studio.snapshotForSaving(marks: skim.keys)
     run("Saving project") { [self] in
-      let data = try await ProjectFile.encode(snapshot)
-      try Task.checkCancellation()
-      if let destination {
-        try await ProjectStorage.save(data, to: destination)
-        complete(
-          destination, project: true, version: version, marks: snapshot.marks, studio: studio)
-      } else {
-        let temp = try ProjectStorage.scratchFile(suggested)
-        do {
-          try await ProjectStorage.save(data, to: temp)
-          delivery = Delivery(file: temp, isProject: true, revision: version, marks: snapshot.marks)
-        } catch {
-          try? FileManager.default.removeItem(at: temp.deletingLastPathComponent())
-          throw error
+      let version = studio.revision
+      let snapshot = studio.snapshotForSaving(marks: skim.keys)
+      let file = try destination ?? ProjectStorage.scratchFile(suggested)
+      let inPlace = !asCopy && !isDraft && file == url
+      do {
+        let data = try await ProjectStorage.write(
+          snapshot, to: file, expected: inPlace ? manifest : nil
+        ) { [weak self] value in
+          await self?.report(value)
         }
+        let kind = Delivery.Kind.project(data, version, snapshot)
+        if destination != nil {
+          try await complete(file, kind: kind, studio: studio)
+        } else {
+          delivery = Delivery(file: file, kind: kind)
+        }
+      } catch {
+        if destination == nil {
+          try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
+        }
+        throw error
       }
     }
   }
 
-  func export(_ studio: Studio, filename: String) {
+  /// A portable copy is a deliverable. Keep the active project, undo stack,
+  /// and autosave destination intact while writing it.
+  func copyWithMedia(_ studio: Studio, skim: Skimmer, filename: String) {
+    guard !busy else { return }
+    let suggested = filename + ".edijoonbundle"
+    var destination: URL?
+    #if os(macOS)
+      guard let chosen = Self.destination(suggested, type: .ediJoonBundle) else { return }
+      destination = chosen
+    #endif
+    checkpoint(studio, skim: skim)
+    run("Collecting media") { [self] in
+      // A pending package save can replace external URLs with their local copies.
+      let snapshot = studio.snapshotForSaving(marks: skim.keys)
+      let file = try destination ?? ProjectStorage.scratchFile(suggested)
+      do {
+        try await ProjectFile.savePortable(snapshot, to: file, updating: false) {
+          [weak self] value in
+          await self?.report(value)
+        }
+        if destination != nil {
+          try await complete(file, kind: .portableCopy, studio: studio)
+        } else {
+          delivery = Delivery(file: file, kind: .portableCopy)
+        }
+      } catch {
+        if destination == nil {
+          try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
+        }
+        throw error
+      }
+    }
+  }
+
+  func export(_ studio: Studio, skim: Skimmer, filename: String) {
     guard studio.imported, !busy else { return }
     let movie = studio.clips.contains(where: \.hasVideo)
     let ext = movie ? "mov" : "m4a"
@@ -187,11 +306,11 @@ enum ProjectAction {
       else { return }
       destination = chosen
     #endif
-    let clips = studio.clips
-    let protected = studio.retainedMediaURLs
-    let format = studio.format
-    let version = studio.revision
+    checkpoint(studio, skim: skim)
     run(movie ? "Exporting movie" : "Exporting audio") { [self] in
+      let clips = studio.clips
+      let protected = studio.retainedMediaURLs
+      let format = studio.format
       let target = try await ProjectStorage.prepareExport(destination, protecting: protected)
       let temp = try ProjectStorage.scratchFile(suggested, beside: destination)
       defer {
@@ -205,35 +324,41 @@ enum ProjectAction {
       try Task.checkCancellation()
       if let target {
         try await ProjectStorage.publish(temp, to: target)
-        complete(target.url, project: false, version: version, marks: [:], studio: studio)
+        try await complete(target.url, kind: .media, studio: studio)
       } else {
-        delivery = Delivery(file: temp, isProject: false, revision: version, marks: [:])
+        delivery = Delivery(file: temp, kind: .media)
       }
     }
   }
 
   private func report(_ value: Double) { progress = value }
 
-  func finishDelivery(_ item: Delivery, to destination: URL?, studio: Studio) {
+  func finishDelivery(_ item: Delivery, to destination: URL?, studio: Studio, skim: Skimmer) {
     guard delivery?.id == item.id else { return }
-    if let destination {
-      complete(
-        destination, project: item.isProject, version: item.revision, marks: item.marks,
-        studio: studio)
-    }
     item.cleanup()
     delivery = nil
+    if let destination {
+      run("Finishing save") { [self] in
+        try await complete(destination, kind: item.kind, studio: studio)
+      }
+    } else {
+      edited(studio, skim: skim)
+    }
   }
 
-  private func complete(
-    _ destination: URL, project: Bool, version: UInt64, marks: [Int: Set<Int>], studio: Studio
-  ) {
-    if project {
+  private func complete(_ destination: URL, kind: Delivery.Kind, studio: Studio) async throws {
+    switch kind {
+    case .project(let data, let version, let snapshot):
+      let local = try await ProjectFile.relocations(snapshot, manifest: data, to: destination)
+      studio.relocateMedia(local)
       url = destination
-      savedMarks = marks
+      isDraft = false
+      manifest = data
+      savedMarks = snapshot.marks
       savedRevision = version
+      autosaveIssue = nil
+      await recents.record(destination)
       if let continuation = afterSave, let skim = savingSkim {
-        // Start the next operation after this save and the Files picker have unwound.
         afterSave = nil
         Task { @MainActor in
           guard !self.dirty(studio, skim), !self.busy else { return }
@@ -241,8 +366,12 @@ enum ProjectAction {
           self.proceed(studio: studio, skim: skim)
         }
       }
+      studio.announce("Saved \(destination.lastPathComponent)")
+    case .portableCopy:
+      await recents.record(destination)
+      studio.announce("Saved a copy with media · \(destination.lastPathComponent)")
+    case .media: studio.announce("Exported \(destination.lastPathComponent)")
     }
-    studio.announce((project ? "Saved " : "Exported ") + destination.lastPathComponent)
   }
 
   #if os(macOS)
@@ -258,11 +387,13 @@ enum ProjectAction {
 }
 
 enum WorkspaceError: LocalizedError {
-  case changed, original, projectExtension
+  case changed, original, projectExtension, conflict
   var errorDescription: String? {
     switch self {
     case .changed: "The timeline changed while opening the file. Please reopen it."
     case .original: "Choose a different name. This file is part of your timeline."
+    case .conflict:
+      "The project changed outside EdiJoon or is unavailable. Use Save Project As to keep both versions."
     case .projectExtension: "Choose a project file ending in .edijoon."
     }
   }
@@ -295,7 +426,7 @@ enum ProjectStorage {
 
   /// Only replace the same file that was approved in the save panel. A long
   /// encode gives another app time to create or modify the destination.
-  fileprivate struct FileStamp: Equatable, Sendable {
+  struct FileStamp: Equatable, Sendable {
     let volume: UInt64
     let number: UInt64
     let size: UInt64
@@ -349,7 +480,21 @@ enum ProjectStorage {
     }
   }
 
-  static func save(_ data: Data, to url: URL) async throws {
+  static func write(
+    _ snapshot: ProjectSnapshot, to url: URL, expected: Data?,
+    progress: @escaping @Sendable (Double) async -> Void = { _ in }
+  ) async throws -> Data {
+    if url.isPortableProject {
+      return try await ProjectFile.savePortable(
+        snapshot, to: url, updating: expected != nil,
+        expectedManifest: expected, progress: progress)
+    }
+    let data = try await ProjectFile.encode(snapshot)
+    try await save(data, to: url, expected: expected)
+    return data
+  }
+
+  static func save(_ data: Data, to url: URL, expected: Data? = nil) async throws {
     guard url.isFileURL, url.pathExtension.lowercased() == "edijoon" else {
       throw WorkspaceError.projectExtension
     }
@@ -360,7 +505,13 @@ enum ProjectStorage {
     var failure: Error?
     NSFileCoordinator().coordinate(writingItemAt: url, options: .forReplacing, error: &coordination)
     { output in
-      do { try data.write(to: output, options: .atomic) } catch { failure = error }
+      do {
+        try Task.checkCancellation()
+        if let expected, (try? ProjectFile.manifestData(output)) != expected {
+          throw WorkspaceError.conflict
+        }
+        try data.write(to: output, options: .atomic)
+      } catch { failure = error }
     }
     if let problem = coordination ?? failure { throw problem }
   }
@@ -378,5 +529,165 @@ enum ProjectStorage {
     } else {
       try FileManager.default.moveItem(at: temp, to: destination)
     }
+  }
+}
+
+// Delay small bursts of edits, but checkpoint continuous editing at least
+// every ten seconds when the previous write has finished.
+extension ProjectWorkspace {
+  static let autosaveKey = "EdiJoon.autosave"
+
+  func configureAutosave(_ value: Bool, studio: Studio, skim: Skimmer) {
+    enabled = value
+    if value {
+      edited(studio, skim: skim)
+    } else {
+      stopPending()
+    }
+  }
+
+  private func stopPending() {
+    pending?.cancel()
+    pending = nil
+    firstEdit = nil
+  }
+
+  func edited(_ studio: Studio, skim: Skimmer) {
+    pending?.cancel()
+    guard enabled, autosaveIssue == nil, !switching, !confirmSwitch,
+      dirty(studio, skim) || autosaving
+    else {
+      firstEdit = nil
+      return
+    }
+    let now = ContinuousClock.now
+    let first = firstEdit ?? now
+    firstEdit = first
+    let deadline = min(now + delay, first + .seconds(10))
+    pending = Task { [weak self, weak studio, weak skim] in
+      do { try await Task.sleep(until: deadline, clock: .continuous) } catch { return }
+      guard let self, let studio, let skim else { return }
+      await self.flush(studio, skim: skim)
+    }
+  }
+
+  /// Only one write can be in flight. Never publish the current revision
+  /// as saved if the user edited further while the old snapshot was on disk.
+  func flush(_ studio: Studio, skim: Skimmer) async {
+    if let writer { await writer.value }
+    if let job { await job.value }
+    guard !Task.isCancelled else { return }
+    checkpoint(studio, skim: skim)
+    await writer?.value
+  }
+
+  /// Start a checkpoint before a long export, project switch or app suspension.
+  /// Explicit operations wait for it, while normal editing can continue.
+  private func checkpoint(_ studio: Studio, skim: Skimmer) {
+    guard enabled, autosaveIssue == nil, !confirmSwitch, !busy, writer == nil,
+      dirty(studio, skim)
+    else { return }
+    firstEdit = nil
+    let version = studio.revision
+    let snapshot = studio.snapshotForSaving(marks: skim.keys)
+    let existing = url
+    let expected = manifest
+    let draft = isDraft || existing == nil
+    let folder = draftFolder
+    autosaving = true
+    let task = Task { @MainActor in
+      defer {
+        writer = nil
+        collectionProgress = nil
+        autosaving = false
+      }
+      do {
+        let destination: URL
+        if let existing {
+          destination = existing
+        } else {
+          destination = try await ProjectStorage.newDraft(in: folder)
+        }
+        let data = try await ProjectStorage.write(snapshot, to: destination, expected: expected) {
+          [weak workspace = self] value in
+          await workspace?.showCollectionProgress(value)
+        }
+        let local = try await ProjectFile.relocations(snapshot, manifest: data, to: destination)
+        studio.relocateMedia(local)
+        url = destination
+        isDraft = draft
+        manifest = data
+        savedRevision = version
+        savedMarks = snapshot.marks
+        autosaveIssue = nil
+        await recents.record(destination, draft: draft)
+        if existing == nil { studio.announce("Draft saved on this device · Open Recent") }
+      } catch {
+        if !Task.isCancelled {
+          autosaveIssue = error.localizedDescription
+          studio.announce("Autosave failed. Use Save Project As to keep your changes.")
+        }
+      }
+    }
+    writer = task
+  }
+
+  private func showCollectionProgress(_ value: Double) {
+    collectionProgress = value
+  }
+
+  func background(_ studio: Studio, skim: Skimmer) {
+    guard enabled, dirty(studio, skim) || autosaving else { return }
+    stopPending()
+    checkpoint(studio, skim: skim)
+    guard let active = writer else { return }
+    #if os(iOS)
+      let lease = BackgroundSave()
+      lease.begin(active)
+    #endif
+    Task {
+      await active.value
+      #if os(iOS)
+        lease.finish()
+      #endif
+      if !active.isCancelled, dirty(studio, skim), !busy, autosaveIssue == nil, enabled {
+        background(studio, skim: skim)
+      }
+    }
+  }
+}
+
+#if os(iOS)
+  /// Tie expiration to the specific checkpoint and end the system task
+  /// immediately, even if a file provider is slow to acknowledge cancellation.
+  @MainActor private final class BackgroundSave {
+    private var token: UIBackgroundTaskIdentifier = .invalid
+
+    func begin(_ task: Task<Void, Never>) {
+      token = UIApplication.shared.beginBackgroundTask(withName: "Save EdiJoon project") {
+        [weak self] in
+        task.cancel()
+        self?.finish()
+      }
+    }
+
+    func finish() {
+      guard token != .invalid else { return }
+      let current = token
+      token = .invalid
+      UIApplication.shared.endBackgroundTask(current)
+    }
+  }
+#endif
+
+extension ProjectStorage {
+  static func newDraft(in folder: URL) async throws -> URL {
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    let formatter = DateFormatter()
+    formatter.locale = Locale(identifier: "en_US_POSIX")
+    formatter.dateFormat = "yyyy-MM-dd HH.mm.ss"
+    let stamp = formatter.string(from: Date())
+    let name = "Draft \(stamp) · \(UUID().uuidString.prefix(6)).edijoon"
+    return folder.appendingPathComponent(name, isDirectory: false)
   }
 }

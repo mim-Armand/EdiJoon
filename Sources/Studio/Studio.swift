@@ -121,6 +121,21 @@ final class Studio: ObservableObject {
   let motion: Bool
   let independent: Bool
   private(set) var projectID = UUID()
+  private(set) var mediaGeneration: UInt64 = 0
+  struct PlaybackKey: Equatable {
+    let revision: UInt64
+    let media: UInt64
+  }
+  var playbackKey: PlaybackKey { PlaybackKey(revision: revision, media: mediaGeneration) }
+
+  func relocateMedia(_ replacements: [UUID: MediaSource]) {
+    guard !replacements.isEmpty else { return }
+    for (key, source) in sources {
+      if let local = replacements[source.id] { sources[key] = local }
+    }
+    mediaGeneration &+= 1
+    clips = Self.read(timeline, motion: motion, sources: sources)
+  }
   private static let titles = [
     "The crossing", "Headland", "Drift", "Northbound", "Cascades", "Last light",
   ]

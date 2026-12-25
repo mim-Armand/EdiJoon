@@ -692,13 +692,13 @@ private struct RangeHighlight: View {
 /// Geometry depends on the cut, viewport and lens. Playback changes none
 /// of those until the viewport follows the playhead across its edge.
 private final class RailProjection {
-  private var previous: (UUID, UInt64, TimelineMap, Bool)?
+  private var previous: (UUID, UInt64, UInt64, TimelineMap, Bool)?
   private(set) var video: [ShotSpan] = []
   private(set) var audio: [ShotSpan] = []
   private(set) var lanes: [[ShotSpan]] = [[], []]
 
   func update(_ studio: Studio, _ map: TimelineMap, layered: Bool) -> RailProjection {
-    let key = (studio.projectID, studio.revision, map, layered)
+    let key = (studio.projectID, studio.revision, studio.mediaGeneration, map, layered)
     if let previous, previous == key { return self }
     previous = key
     let all = map.spans(studio.clips)
