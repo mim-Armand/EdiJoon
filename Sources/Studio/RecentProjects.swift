@@ -9,12 +9,14 @@ import Foundation
   private static let limit = 12
   private let defaults: UserDefaults
   @Published private(set) var entries: [Entry] = []
+  @Published private(set) var draftRevision = 0
 
   struct Entry: Identifiable, Equatable, Codable, Sendable {
     fileprivate(set) var id = UUID()
     fileprivate let location: URL
     fileprivate let bookmark: Data?
     fileprivate let document: String?
+    private let fileVersion: String?
     let isDraft: Bool
     var isPortable: Bool { location.pathExtension.lowercased() == "edijoonbundle" }
     var title: String { location.deletingPathExtension().lastPathComponent }
@@ -38,18 +40,7 @@ import Foundation
       guard validItem(url) else { return nil }
       var fresh = url
       fresh.removeAllCachedResourceValues()
-      var document: String?
-      let keys: Set<URLResourceKey> = [
-        .documentIdentifierKey, .volumeUUIDStringKey, .fileIdentifierKey, .creationDateKey,
-      ]
-      if let values = try? fresh.resourceValues(forKeys: keys), let volume = values.volumeUUIDString
-      {
-        if let number = values.documentIdentifier, number > 0 {
-          document = "\(volume)/\(number)"
-        } else if let file = values.fileIdentifier, let created = values.creationDate {
-          document = "\(volume)/\(file)/\(created.timeIntervalSince1970)"
-        }
-      }
+      let identity = identifiers(fresh)
       // Retain write permission for autosave. A full bookmark can follow a
       // rename. Keep the last path too, for providers without bookmark support.
       var bookmark: Data?
@@ -59,7 +50,38 @@ import Foundation
       #endif
       if bookmark == nil { bookmark = try? fresh.bookmarkData() }
       return Self(
-        location: fresh.standardizedFileURL, bookmark: bookmark, document: document, isDraft: draft)
+        location: fresh.standardizedFileURL, bookmark: bookmark, document: identity.document,
+        fileVersion: identity.version, isDraft: draft)
+    }
+
+    private static func identifiers(_ url: URL) -> (document: String?, version: String?) {
+      var fresh = url
+      fresh.removeAllCachedResourceValues()
+      let keys: Set<URLResourceKey> = [
+        .documentIdentifierKey, .volumeUUIDStringKey, .fileIdentifierKey, .creationDateKey,
+      ]
+      guard let values = try? fresh.resourceValues(forKeys: keys),
+        let volume = values.volumeUUIDString
+      else { return (nil, nil) }
+      var version: String?
+      if let file = values.fileIdentifier, let created = values.creationDate {
+        version = "\(volume)/\(file)/\(created.timeIntervalSince1970)"
+      }
+      if let number = values.documentIdentifier, number > 0 {
+        return ("\(volume)/\(number)", version)
+      }
+      return (version, version)
+    }
+
+    /// Opening by path is useful after a bookmark goes stale. Before a
+    /// mutation, refuse to apply an old card's action to a replacement.
+    func checkIdentity(at url: URL) throws {
+      let current = Self.identifiers(url)
+      if let fileVersion {
+        guard fileVersion == current.version else { throw ProjectFiles.Failure.changed }
+      } else if let document {
+        guard document == current.document else { throw ProjectFiles.Failure.changed }
+      }
     }
 
     private static func validItem(_ url: URL) -> Bool {
@@ -143,12 +165,50 @@ import Foundation
     let position = updated.firstIndex { rank[$0.id, default: 0] < ticket } ?? updated.endIndex
     updated.insert(item, at: position)
     publish(Array(updated.prefix(Self.limit)))
+    if draft { draftRevision &+= 1 }
   }
 
   func resolve(_ entry: Entry) async throws -> URL {
     // Refresh the bookmark only after the workspace successfully opens it
     // and calls record. A missing volume can return in a later session.
     try await entry.resolve()
+  }
+
+  /// A file operation is not an Open. Preserve ordering, and keep a draft
+  /// that was removed from history accessible only through the Drafts tab.
+  func update(_ item: ProjectItem, after change: ProjectOperation.Command, at url: URL?) async {
+    if change == .duplicate, let url {
+      await record(url, draft: item.isDraft)
+      return
+    }
+    defer { if item.isDraft { draftRevision &+= 1 } }
+    let old: Entry?
+    switch item {
+    case .recent(let entry): old = entry
+    case .draft(let draft):
+      old = entries.first {
+        $0.location.standardizedFileURL.path == draft.url.standardizedFileURL.path
+      }
+    }
+    guard let old else { return }
+    guard let url else {
+      forget(old)
+      return
+    }
+
+    sequence += 1
+    let ticket = sequence
+    guard var updated = await Entry.capture(url, draft: item.isDraft),
+      let index = entries.firstIndex(where: { $0.id == old.id }),
+      rank[old.id, default: 0] < ticket
+    else { return }
+    // A metadata-only update can leave the path, bookmark and document ID
+    // unchanged. Give the card a fresh identity so it reloads its picture.
+    if change == .rename { updated.id = old.id }
+    rank[updated.id] = rank[old.id]
+    var list = entries
+    list[index] = updated
+    publish(list.filter { $0.id == updated.id || !$0.matches(updated) })
   }
 
   func forget(_ entry: Entry) {

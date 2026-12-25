@@ -297,3 +297,25 @@ import Testing
     #expect(workspace.recents.entries.first?.title == "Direct")
   }
 }
+
+@Test @MainActor func namedDraftKeepsItsTitleWhenOpenedAndAutosaved() async throws {
+  try await editingSession { studio, skim, workspace, _, _ in
+    studio.volume(0.4)
+    await workspace.flush(studio, skim: skim)
+    #expect(workspace.isDraft && workspace.name == nil)
+    workspace.request(.welcome, studio: studio, skim: skim)
+    let entry = try #require(workspace.recents.entries.first)
+    let item = ProjectItem.recent(entry)
+    let file = try await ProjectFiles.inspect(item.resolve(in: workspace.recents), matching: item)
+    try await ProjectOperation(item, .rename)
+      .apply(to: file, in: workspace.recents, name: "Morning Ferry")
+    let renamed = try #require(workspace.recents.entries.first)
+    workspace.request(.recent(renamed), studio: studio, skim: skim)
+    try await waitUntil { !workspace.busy }
+    #expect(workspace.isDraft && workspace.name == "Morning Ferry")
+    studio.volume(0.88)
+    await workspace.flush(studio, skim: skim)
+    #expect(workspace.url?.lastPathComponent == "Morning Ferry.edijoon")
+    #expect(workspace.name == "Morning Ferry")
+  }
+}

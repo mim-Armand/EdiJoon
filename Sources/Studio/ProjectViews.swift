@@ -199,6 +199,9 @@ struct ProjectDialogs: ViewModifier {
           ExportPage(studio: studio, title: workspace.name) { exportName = $0 }
         }
       }
+      .sheet(item: $workspace.management) { request in
+        ProjectActionPanel(request: request, recents: workspace.recents)
+      }
       #if os(iOS)
         .sheet(item: $workspace.delivery) { item in
           ExportDestination(file: item.file) { destination in

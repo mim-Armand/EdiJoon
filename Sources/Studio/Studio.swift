@@ -121,6 +121,14 @@ final class Studio: ObservableObject {
   let motion: Bool
   let independent: Bool
   private(set) var projectID = UUID()
+  private var savedThumbnail: (frame: Int, rate: FrameRate)?
+  /// Keep the original frame clock through undo and a first video import
+  /// into an audio-only timeline. Saving snaps gaps to a nearby visible cut.
+  var thumbnailFrame: Int? {
+    guard let savedThumbnail, totalFrames > 0 else { return nil }
+    let seconds = Double(savedThumbnail.frame) / savedThumbnail.rate.fps
+    return min(totalFrames - 1, Int((seconds * rate.fps).rounded()))
+  }
   private(set) var mediaGeneration: UInt64 = 0
   struct PlaybackKey: Equatable {
     let revision: UInt64
@@ -212,6 +220,7 @@ final class Studio: ObservableObject {
     sheet = false
     playing = false
     projectID = UUID()
+    savedThumbnail = nil
     clipboard = nil
     sources.removeAll()
     nextSourceID = Self.reel.count
@@ -620,7 +629,8 @@ extension Studio {
   func snapshotForSaving(marks: [Int: Set<Int>] = [:]) -> ProjectSnapshot {
     ProjectSnapshot(
       clips: clips, format: format, playhead: playheadFrame, selected: selected,
-      unmuteGains: clips.indices.map { unmuteGain(at: $0) }, marks: marks)
+      unmuteGains: clips.indices.map { unmuteGain(at: $0) }, marks: marks,
+      thumbnailFrame: thumbnailFrame)
   }
 
   /// Decoding and file access finish before this single C++ transaction.
@@ -666,6 +676,7 @@ extension Studio {
     else { throw CocoaError(.fileReadCorruptFile) }
     playing = false
     projectID = UUID()
+    savedThumbnail = project.thumbnailFrame.map { (min(max(0, $0), clock.frameLimit - 1), clock) }
     clipboard = nil
     sources = references
     nextSourceID = max(Self.reel.count, (references.keys.max() ?? 0) + 1)

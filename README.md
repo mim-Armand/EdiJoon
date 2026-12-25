@@ -14,6 +14,18 @@ EdiJoon opens to **Welcome** on Mac, iPad and iPhone. Choose **New Project** for
 
 Cards show the duration and a frame near the saved playhead, or a waveform for audio-only projects. If a preview is unavailable, you can still open the card to locate missing media. Opening a file from Finder or Files takes you straight to that project.
 
+### Manage a project
+
+Use the **…** button beside a project in **Recent projects** or **Drafts**. You can also right-click or long-press a card.
+
+- **Rename** changes the file name in its current folder.
+- **Duplicate** suggests a free name you can edit. A linked copy shares the original recordings and has its own edits. A portable copy includes its own media.
+- **Choose Thumbnail** lets you scrub the saved timeline or step one frame at a time, including with the arrow keys. Choose **Use Frame** to save that timeline position without moving the playhead. Audio-only projects show the waveform at the chosen position. Choose **Automatic** and **Use Automatic** to follow the saved playhead again.
+- **Delete Project** asks before moving the project to Trash, including any media inside a portable project. External recordings stay in place. If a storage provider does not support Trash, EdiJoon leaves the project in place.
+- **Remove from Recent** only clears that card from history.
+
+If Files grants access to just one document, EdiJoon may ask you to select its containing folder to allow the change.
+
 ## Try your own media
 
 1. Choose **New Project → Import Media**. Select one or more movies or audio files in Files or Finder. On Mac, you can also drop files into the window.

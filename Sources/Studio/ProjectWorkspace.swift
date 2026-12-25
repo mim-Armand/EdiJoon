@@ -83,12 +83,24 @@ extension URL {
   }
 
   @Published var page: Page?
+  @Published var management: ProjectOperation?
   @Published var picker: Picker = .media
   @Published var confirmSwitch = false
   @Published var missing: MissingMedia?
   @Published var delivery: Delivery?
   @Published var error: String?
-  @Published private(set) var url: URL?
+  @Published private(set) var url: URL? {
+    didSet {
+      // Hide the generated timestamp in the editor, but keep any name that
+      // the user gave a draft for both the title and the next Save dialog.
+      let title = url?.deletingPathExtension().lastPathComponent
+      generatedName =
+        title?.range(
+          of: #"^Draft \d{4}-\d{2}-\d{2} \d{2}\.\d{2}\.\d{2} · [A-F0-9]{6}$"#,
+          options: .regularExpression) != nil
+    }
+  }
+  private var generatedName = false
   @Published private(set) var operation: String?
   @Published private(set) var progress: Double?
   @Published private var savedRevision: UInt64? = 0
@@ -99,8 +111,10 @@ extension URL {
   private weak var savingSkim: Skimmer?
   private var opening: URL?
   private var replacements: [Int: URL] = [:]
-  var busy: Bool { operation != nil || delivery != nil || switching }
-  var name: String? { isDraft ? nil : url?.deletingPathExtension().lastPathComponent }
+  var busy: Bool { management != nil || operation != nil || delivery != nil || switching }
+  var name: String? {
+    isDraft && generatedName ? nil : url?.deletingPathExtension().lastPathComponent
+  }
   var portable: Bool { url?.isPortableProject == true }
 
   func status(_ studio: Studio, _ skim: Skimmer) -> String {
