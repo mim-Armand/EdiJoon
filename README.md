@@ -24,13 +24,13 @@ Mac automation can start a fresh process with absolute paths.
 
 Use the menu in the upper left on any device. On Mac you can also use **File**.
 
-- **Save Project** writes a small `.edijoon` file with your timeline, clip positions and source ranges, volume, color effects, priority marks, project format, playhead and active clip. **Save Project As…** creates a separate version. Save explicitly before closing the editor.
+- **Save Project** writes a small `.edijoon` file with your timeline, clip positions and source ranges, volume, color effects, priority marks, project format, playhead and active clip. **Save Project As…** creates a separate version. Save explicitly. On Mac, closing the window or quitting prompts you to save unsaved edits. On iPad and iPhone, save before leaving the editor.
 - **Open Project…** restores those decisions with a fresh undo history. You can also open a project from Finder or Files. If media has moved, choose **Locate…**, select the original or a compatible replacement and save the project to remember the new link.
 - The project references footage in place. When moving a project to another device, bring the media with it. Project files may reveal file names and location information in bookmarks. Share the exported movie when someone just needs to watch.
 
 ## Export the edit
 
-Choose **Export** after importing media. Review the file name, resolution, frame rate and audio, then choose where to save the result. The entire timeline is rendered, including gaps, video effects and the edited audio mix. The export is a QuickTime movie with AAC sound when an audio track is present. Audio-only edits produce an M4A file. Cancelling during rendering leaves the destination untouched.
+Choose **Export** after importing media. Review the file name, resolution, frame rate and audio, then choose where to save the result. The entire timeline is rendered, including gaps, video effects and the edited audio mix. The export is a QuickTime movie with AAC sound when an audio track is present. Audio-only edits produce an M4A file. Cancelling during rendering leaves the destination untouched. On Mac, export protects source files, including clips retained for Undo. On iPhone and iPad, Files handles replacement confirmation. Choose a new name to preserve the original.
 
 The first imported video sets the canvas and timeline clock. A 3840 × 2160 clip at 29.97 fps uses that resolution and the exact 30000/1001 rate. Portrait orientation is respected. Mixed formats fit inside the same canvas at their original speed. Variable-rate footage uses a constant project rate based on its nominal frame rate. The editor caps the live preview at 1080p. Export uses the project dimensions and reports unsupported formats if encoding fails.
 

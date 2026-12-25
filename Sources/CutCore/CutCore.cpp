@@ -349,6 +349,68 @@ static bool validPositions(const Sequence &clips, int64_t limit) {
     return true;
 }
 
+// Convert split portions of the same recording together. Quantizing the two
+// sides of each cut independently can overlap a neighbour or replay samples.
+static bool regridAudio(Sequence &clips, EJFormat format, const int64_t *lengths,
+                        int64_t frameLimit) {
+    const double scale = double(format.numerator) / format.denominator / 30.0;
+    auto mapped = [scale](int64_t frame) -> int64_t { return std::llround(frame * scale); };
+    // A moved or pasted clip need not be in playback order. Leave the actual
+    // sequence in place so editor indices, IDs and source lengths stay paired.
+    std::array<std::vector<size_t>, 2> rows;
+    for (size_t i = 0; i < clips.size(); ++i) {
+        if (clips[i].layer < 0 || clips[i].layer > 1 || lengths[i] < 1) return false;
+        rows[clips[i].layer].push_back(i);
+    }
+    for (auto &row : rows) {
+        std::sort(row.begin(), row.end(), [&](size_t a, size_t b) {
+            return clips[a].position < clips[b].position;
+        });
+        int64_t previousEnd = -1, cursor = 0;
+        for (size_t first = 0; first < row.size();) {
+            size_t past = first + 1;
+            while (past < row.size()) {
+                const auto &a = clips[row[past - 1]], &b = clips[row[past]];
+                if (a.source != b.source || a.position + a.frames != b.position ||
+                    a.start + a.frames != b.start) break;
+                ++past;
+            }
+            const auto &head = clips[row[first]], &tail = clips[row[past - 1]];
+            const int64_t length = lengths[row[first]], count = int64_t(past - first);
+            if (length < count) return false; // Cannot retain every edit without repeating audio.
+            if (head.position != previousEnd) cursor = std::max(cursor, mapped(head.position));
+            previousEnd = tail.position + tail.frames;
+
+            // The old final frame can include padding. Only the new source
+            // length tells us exactly which frame contains the last sample.
+            int64_t start = mapped(head.start);
+            const auto end = tail.start + tail.frames == tail.sourceFrames ? length :
+                std::min(mapped(tail.start + tail.frames), length);
+            // Never expand a trim to accommodate more cuts than the retained
+            // audio can represent on this grid. The transaction stays atomic.
+            if (end - start < count) return false;
+            for (size_t i = first; i < past; ++i) {
+                auto &clip = clips[row[i]];
+                if (lengths[row[i]] != length) return false;
+                const int64_t remaining = int64_t(past - i - 1);
+                // Reserve one frame for every subsequent edit, even if two
+                // nearby boundaries round to the same frame on a slower grid.
+                const auto boundary = remaining == 0 ? end :
+                    std::clamp(mapped(clip.start + clip.frames), start + 1, end - remaining);
+                clip.sourceFrames = length;
+                clip.start = start;
+                clip.frames = boundary - start;
+                clip.position = cursor;
+                if (!validRange(cursor, clip.frames, frameLimit)) return false;
+                cursor += clip.frames;
+                start = boundary;
+            }
+            first = past;
+        }
+    }
+    return true;
+}
+
 bool EJCutRestore(EJCut *cut, uint64_t rev, const EJPlacement *clips, ptrdiff_t count,
                   EJFormat format, int64_t frameLimit) {
     if (!cut->accepts(rev) || !cut->layered || count < 1 || size_t(count) > segmentLimit ||
@@ -395,20 +457,7 @@ bool EJCutImport(EJCut *cut, uint64_t rev, const EJImport *items,
         // existing interval onto the first video's clock in the same undo step.
         if (!next.empty() && !next.format.width && format.width) {
             if (!rescaledLengths || size_t(rescaledCount) != next.size()) return false;
-            const double scale = double(format.numerator) / format.denominator / 30.0;
-            for (size_t i = 0; i < next.size(); ++i) {
-                auto &c = next[i];
-                const auto start = std::llround(c.position * scale);
-                const auto end = std::llround((c.position + c.frames) * scale);
-                // The audio file's old last frame may include padding. Clamp
-                // to actual media length on the new grid without slipping a trim.
-                if (rescaledLengths[i] < 1) return false;
-                c.sourceFrames = rescaledLengths[i];
-                c.start = std::min<int64_t>(std::llround(c.start * scale), c.sourceFrames - 1);
-                c.frames = std::min(c.sourceFrames - c.start, std::max<int64_t>(1, end - start));
-                c.position = start;
-            }
-            if (!validPositions(next, frameLimit)) return false;
+            if (!regridAudio(next, format, rescaledLengths, frameLimit)) return false;
         }
         next.format = format;
         if (next.size() + size_t(count) > segmentLimit) return false;

@@ -103,6 +103,8 @@ private func projectURL(in folder: URL? = nil) -> URL {
     await #expect(throws: MissingMedia.self) {
       try await ProjectFile.read(file, replacements: [missing.id: incompatible.url])
     }
+    #expect(!ProjectFile.acceptsVolume(isLocal: false, explicitlyChosen: false))
+    #expect(ProjectFile.acceptsVolume(isLocal: false, explicitlyChosen: true))
     let restored = try await ProjectFile.read(file, replacements: [missing.id: audio.url])
     #expect(restored.clips.first?.media?.name == audio.name)
   }
@@ -112,6 +114,40 @@ private func projectURL(in folder: URL? = nil) -> URL {
   await #expect(throws: (any Error).self) {
     try await ProjectFile.read(file, replacements: [6: audio.url])
   }
+}
+
+@Test func duplicateSourceNamesRequireLocateWhenBookmarksAreMissing() async throws {
+  let audio = try await MediaFixtures.audio()
+  let clips = (0..<2).map { index in
+    Clip(
+      id: index + 1, art: 6 + index, title: audio.name, duration: 1, gain: 1, layer: index,
+      sourceFrames: audio.frames, media: audio)
+  }
+  let snapshot = ProjectSnapshot(
+    clips: clips, format: nil, playhead: 0, selected: 0, unmuteGains: [1, 1])
+  let data = try await ProjectFile.encode(snapshot)
+  var json = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+  var media = try #require(json["media"] as? [[String: Any]])
+  let file = projectURL(in: audio.url.deletingLastPathComponent())
+  defer { try? FileManager.default.removeItem(at: file) }
+  // Both IDs have the same metadata. One adjacent WAV must never fill both slots.
+  for index in media.indices { media[index].removeValue(forKey: "bookmark") }
+  media[1]["name"] = audio.name.uppercased()
+  json["media"] = media
+  try JSONSerialization.data(withJSONObject: json).write(to: file)
+  var replacements = [Int: URL]()
+  for id in Studio.reel.count..<(Studio.reel.count + 2) {
+    do {
+      _ = try await ProjectFile.read(file, replacements: replacements)
+      Issue.record("An ambiguous sibling must require Locate for each unresolved source")
+      return
+    } catch let missing as MissingMedia {
+      #expect(missing.id == id)
+      replacements[id] = audio.url
+    }
+  }
+  let restored = try await ProjectFile.read(file, replacements: replacements)
+  #expect(restored.clips.count == 2)
 }
 
 @Test func projectRejectsMalformedAndOutOfRangeEditLists() async throws {

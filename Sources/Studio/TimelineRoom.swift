@@ -207,6 +207,9 @@ struct TimelineRoom: View {
         focus = MonitorFocus()
       }
       #if os(macOS)
+        .background {
+          if !capture { ProjectWindow(workspace: projects, studio: studio, skim: skim) }
+        }
         .overlay {
           if droppingFiles {
             RoundedRectangle(cornerRadius: 12).strokeBorder(d.focus, lineWidth: 3)
@@ -232,6 +235,7 @@ struct TimelineRoom: View {
         isPresented: $importer.choosing, allowedContentTypes: projects.picker.types,
         allowsMultipleSelection: projects.picker == .media
       ) { result in
+        defer { projects.picker = .media }
         switch result {
         case .success(let files):
           guard let file = files.first else { return }

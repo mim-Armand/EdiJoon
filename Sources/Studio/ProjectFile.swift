@@ -14,8 +14,14 @@ struct ProjectSnapshot: Sendable {
 struct MissingMedia: LocalizedError {
   let id: Int
   let name: String
+  var rejected: String? = nil
   var errorDescription: String? {
-    "Locate “\(name)” to reopen this project. Choose the original file or a compatible replacement."
+    if let rejected {
+      return
+        "“\(rejected)” couldn’t replace “\(name)”. Choose a readable file with the same audio and video tracks and at least the original duration."
+    }
+    return
+      "Locate “\(name)” to reopen this project. Choose the original file or a compatible replacement."
   }
 }
 
@@ -81,7 +87,7 @@ enum ProjectFile {
         bookmarkDataIsStale: &stale)
     }
 
-    func open(in folder: URL, id: Int, replacement: URL?, rate: FrameRate) async throws
+    func open(in folder: URL?, id: Int, replacement: URL?, rate: FrameRate) async throws
       -> MediaSource
     {
       // Never accept an absolute path or directory traversal from the JSON.
@@ -90,7 +96,7 @@ enum ProjectFile {
       if let replacement {
         candidates = [replacement]
       } else {
-        candidates = [resolveBookmark(), folder.appendingPathComponent(name, isDirectory: false)]
+        candidates = [resolveBookmark(), folder?.appendingPathComponent(name, isDirectory: false)]
           .compactMap { $0 }
       }
       for url in candidates where ProjectFile.isLocal(url) {
@@ -100,7 +106,10 @@ enum ProjectFile {
         guard
           let info = try? url.resourceValues(
             forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey, .volumeIsLocalKey]),
-          info.isRegularFile == true, info.isSymbolicLink != true, info.volumeIsLocal != false
+          info.isRegularFile == true, info.isSymbolicLink != true,
+          // Locate can explicitly select an imported file on a mounted network share.
+          ProjectFile.acceptsVolume(
+            isLocal: info.volumeIsLocal, explicitlyChosen: replacement != nil)
         else { continue }
         // Don't silently substitute unrelated footage with a matching name.
         if replacement == nil, let bytes, info.fileSize != bytes { continue }
@@ -114,7 +123,7 @@ enum ProjectFile {
         return media
       }
       try Task.checkCancellation()
-      throw MissingMedia(id: id, name: name)
+      throw MissingMedia(id: id, name: name, rejected: replacement?.lastPathComponent)
     }
   }
 
@@ -250,12 +259,19 @@ enum ProjectFile {
     return data
   }
 
+  static func acceptsVolume(isLocal: Bool?, explicitlyChosen: Bool) -> Bool {
+    explicitlyChosen || isLocal != false
+  }
+
   private static func isLocal(_ url: URL) -> Bool {
     url.isFileURL && (url.host?.isEmpty != false || url.host == "localhost")
   }
 
   private static func decode(_ url: URL) throws -> Archive {
-    let info = try url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+    // Reusing a URL after an atomic save can return the previous file's cached size.
+    var fresh = url
+    fresh.removeAllCachedResourceValues()
+    let info = try fresh.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
     guard info.isRegularFile == true else { throw Failure.invalid }
     guard (info.fileSize ?? 0) <= byteLimit else { throw Failure.tooLarge }
     let handle = try FileHandle(forReadingFrom: url)
@@ -276,11 +292,18 @@ enum ProjectFile {
     defer { if scoped { url.stopAccessingSecurityScopedResource() } }
     let archive = try decode(url)
     let rate = archive.format?.rate ?? .standard
+    // Equal-duration recordings can have identical metadata and file sizes.
+    // When several sources share a name, only bookmarks or Locate can disambiguate.
+    let folder = url.deletingLastPathComponent()
+    let nameCounts = archive.media.reduce(into: [String: Int]()) { counts, reference in
+      counts[reference.name.lowercased(), default: 0] += 1
+    }
     var media: [Int: MediaSource] = [:]
     for (index, reference) in archive.media.enumerated() {
       let id = firstSource + index
+      let uniqueName = nameCounts[reference.name.lowercased()] == 1
       media[id] = try await reference.open(
-        in: url.deletingLastPathComponent(), id: id, replacement: replacements[id], rate: rate)
+        in: uniqueName ? folder : nil, id: id, replacement: replacements[id], rate: rate)
     }
     try Task.checkCancellation()
     let clips = archive.clips.map { edit in

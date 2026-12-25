@@ -34,6 +34,31 @@ struct ExportPage: View {
         Spacer()
         IconKey("xmark", "Cancel export") { dismiss() }.keyboardShortcut(.cancelAction)
       }
+      #if os(iOS)
+        ScrollView { details }
+          .scrollDismissesKeyboard(.interactively)
+      #else
+        details
+      #endif
+      HStack {
+        Spacer()
+        Pill("Export…", "square.and.arrow.up", bg: d.focus, ink: d.surface) {
+          submit(filename)
+          dismiss()
+        }.disabled(!valid).keyboardShortcut(.defaultAction)
+      }
+    }.padding(22).tint(d.focus)
+      #if os(macOS)
+        .frame(width: 414)
+      #else
+        .presentationDetents([.height(450), .large])
+        .presentationDragIndicator(.visible)
+      #endif
+      .background(d.surface.ignoresSafeArea()).preferredColorScheme(.dark)
+  }
+
+  private var details: some View {
+    VStack(alignment: .leading, spacing: 20) {
       VStack(alignment: .leading, spacing: 8) {
         Text("File name").font(.callout.weight(.medium)).foregroundStyle(.secondary)
         HStack {
@@ -54,20 +79,7 @@ struct ExportPage: View {
         Divider()
         row("Full timeline", duration)
       }.padding(16).background(.white.opacity(0.045), in: .rect(cornerRadius: 12))
-      HStack {
-        Spacer()
-        Pill("Export…", "square.and.arrow.up", bg: d.focus, ink: d.surface) {
-          submit(filename)
-          dismiss()
-        }.disabled(!valid).keyboardShortcut(.defaultAction)
-      }
-    }.padding(22).tint(d.focus)
-      #if os(macOS)
-        .frame(width: 414)
-      #else
-        .presentationDetents([.medium, .large])
-      #endif
-      .background(d.surface.ignoresSafeArea()).preferredColorScheme(.dark)
+    }
   }
 
   private func row(_ title: String, _ value: String) -> some View {
@@ -89,7 +101,7 @@ struct ExportPage: View {
 
     func makeCoordinator() -> Coordinator { Coordinator(completion) }
     func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
-      let controller = UIDocumentPickerViewController(forExporting: [file], asCopy: true)
+      let controller = UIDocumentPickerViewController(forExporting: [file], asCopy: false)
       controller.delegate = context.coordinator
       return controller
     }
@@ -143,14 +155,15 @@ struct ProjectDialogs: ViewModifier {
         }
       #endif
       .alert("Unsaved changes", isPresented: $workspace.confirmSwitch) {
-        Button("Cancel", role: .cancel) {}
+        Button("Save") {
+          DispatchQueue.main.async { workspace.saveAndProceed(studio: studio, skim: skim) }
+        }.keyboardShortcut(.defaultAction)
+        Button("Cancel", role: .cancel) { workspace.cancelSwitch() }
         Button("Discard Changes", role: .destructive) {
-          workspace.proceed(studio: studio, skim: skim)
+          DispatchQueue.main.async { workspace.proceed(studio: studio, skim: skim) }
         }
       } message: {
-        Text(
-          "Opening another project will discard unsaved edits. Cancel to save the current project first."
-        )
+        Text("Save changes to “\(workspace.name ?? "Untitled")” before continuing?")
       }
       .alert(
         "Locate missing media",
@@ -160,8 +173,10 @@ struct ProjectDialogs: ViewModifier {
       ) { missing in
         Button("Cancel", role: .cancel) {}
         Button("Locate…") {
-          workspace.picker = .replacement(missing.id)
-          importer.choosing = true
+          DispatchQueue.main.async {
+            workspace.picker = .replacement(missing.id)
+            importer.choosing = true
+          }
         }
       } message: { missing in
         Text(missing.localizedDescription)

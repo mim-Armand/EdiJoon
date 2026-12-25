@@ -67,13 +67,15 @@ final class MediaSource: Hashable, @unchecked Sendable {
 }
 
 enum ImportError: LocalizedError {
-  case notLocal, protected, unsupported, tooLong, limit
+  case notLocal, protected, unsupported, tooLong, limit, changedRate
   var errorDescription: String? {
     switch self {
     case .notLocal: "Choose a local movie or audio file."
     case .protected: "Protected media can’t be edited."
     case .unsupported: "This file has no playable, editable audio or video."
     case .tooLong: "Choose a file shorter than 24 hours."
+    case .changedRate:
+      "The audio edits won’t fit at this video’s frame rate. Check for very short cuts or a timeline over 24 hours."
     case .limit: "The import would exceed the 24-hour or 4,096-clip project limit."
     }
   }

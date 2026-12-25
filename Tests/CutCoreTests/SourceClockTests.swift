@@ -59,20 +59,68 @@ func sourceClockRemainsExactThroughTheLastFrameOfALongEdit(rate: FrameRate) thro
   #expect(studio.format == movie.format && studio.clips == combined)
 }
 
-@Test func regriddingAudioDropsOnlyThePaddingBeyondTheLastSample() async throws {
-  // At 48 kHz, 47,000 samples fill 30 frames at 30 fps but only 59 at
-  // 59.94 fps. Scaling the padded 30-frame extent would request 60.
+@Test func slowerFirstVideoKeepsOneFrameAudioEditsAndContiguousSamples() async throws {
+  let studio = Studio(motion: true, independent: true)
+  try studio.importMedia([try await MediaFixtures.audio()])
+  // Both 2 and 3 round to frame 2 at 24 fps. At the other end the
+  // final three edits must have one frame each before the recording ends.
+  for frame in [2, 3, 27, 28, 29] {
+    studio.seek(Double(frame) / studio.rate.fps)
+    studio.split()
+  }
+  let original = studio.clips
+  try #require(original.map(\.frames) == [2, 1, 24, 1, 1, 1])
+  let rate = FrameRate(numerator: 24, denominator: 1)
+  let movie = try await MediaFixtures.movie(rate: rate, size: CGSize(width: 320, height: 180))
+  try studio.importMedia([movie])
+  let audio = studio.clips.dropLast()
+  #expect(audio.map(\.id) == original.map(\.id))
+  #expect(audio.map(\.position) == [0, 2, 3, 21, 22, 23])
+  #expect(audio.map(\.sourceOffset) == audio.map(\.position))
+  #expect(audio.map(\.frames) == [2, 1, 18, 1, 1, 1])
+  studio.undo()
+  #expect(studio.clips == original)
+}
+
+private func shortenedAudio(samples: AVAudioFrameCount) async throws -> MediaSource {
   let sound = try await MediaFixtures.audio()
   let url = sound.url.deletingLastPathComponent().appendingPathComponent("\(UUID()).wav")
-  defer { try? FileManager.default.removeItem(at: url) }
   let input = try AVAudioFile(forReading: sound.url)
   let buffer = try #require(
-    AVAudioPCMBuffer(pcmFormat: input.processingFormat, frameCapacity: 47_000))
+    AVAudioPCMBuffer(pcmFormat: input.processingFormat, frameCapacity: samples))
   try input.read(into: buffer)
   let output = try AVAudioFile(forWriting: url, settings: input.fileFormat.settings)
   try output.write(from: buffer)
   output.close()
-  let audio = try await MediaSource.open(url)
+  return try await MediaSource.open(url)
+}
+
+@Test func slowerFirstVideoPreservesPartialLastAudioFrameAcrossAdjacentFiles() async throws {
+  // At 48 kHz, 44,800 samples are exactly 28 frames at 30 fps but 22.4
+  // frames at 24 fps. Rounding down would discard the last 800 samples.
+  let audio = try await shortenedAudio(samples: 44_800)
+  defer { try? FileManager.default.removeItem(at: audio.url) }
+  let rate = FrameRate(numerator: 24, denominator: 1)
+  let movie = try await MediaFixtures.movie(rate: rate, size: CGSize(width: 320, height: 180))
+  let studio = Studio(motion: true, independent: true)
+  try studio.importMedia([audio, audio])
+  try #require(studio.clips.map(\.frames) == [28, 28])
+  try studio.importMedia([movie])
+  #expect(studio.clips.map(\.frames) == [23, 23, 60])
+  #expect(studio.clips.map(\.position) == [0, 23, 0])
+  let cut = try await MediaComposer().build(studio.clips, format: studio.format, exporting: true)
+  let tracks = try await cut.asset.loadTracks(withMediaType: .audio)
+  let track = try #require(tracks.last)
+  let segments = try await track.load(.segments)
+  let durations = segments.filter { !$0.isEmpty }.map { $0.timeMapping.source.duration }
+  #expect(durations == Array(repeating: CMTime(value: 44_800, timescale: 48_000), count: 2))
+}
+
+@Test func regriddingAudioDropsOnlyThePaddingBeyondTheLastSample() async throws {
+  // At 48 kHz, 47,000 samples fill 30 frames at 30 fps but only 59 at
+  // 59.94 fps. Scaling the padded 30-frame extent would request 60.
+  let audio = try await shortenedAudio(samples: 47_000)
+  defer { try? FileManager.default.removeItem(at: audio.url) }
   let rate = FrameRate(numerator: 60_000, denominator: 1001)
   let movie = try await MediaFixtures.movie(rate: rate, size: CGSize(width: 320, height: 180))
   let studio = Studio(motion: true, independent: true)
@@ -159,4 +207,27 @@ func sourceClockRemainsExactThroughTheLastFrameOfALongEdit(rate: FrameRate) thro
   #expect(format == VideoFormat(rate: rate, size: size))
   #expect(range.duration == rate.time(3))
   #expect(!sound.isEmpty)
+}
+
+@Test func unrepresentableCutsCannotBringTrimmedAudioBack() async throws {
+  let studio = Studio(motion: true, independent: true)
+  let audio = try await MediaFixtures.audio()
+  try studio.importMedia([audio])
+  for boundary in 10...20 {
+    studio.seek(Double(boundary) / studio.rate.fps)
+    studio.split()
+  }
+  studio.select(studio.clips.count - 1)
+  studio.remove()
+  studio.select(0)
+  studio.remove()
+  let original = studio.clips
+  try #require(original.map(\.sourceOffset) == Array(10..<20))
+  let frame = studio.playheadFrame
+  let revision = studio.revision
+  let movie = try await MediaFixtures.movie(
+    rate: FrameRate(numerator: 24, denominator: 1), size: CGSize(width: 320, height: 180))
+  #expect(throws: ImportError.changedRate) { try studio.importMedia([movie]) }
+  #expect(studio.revision == revision && studio.playheadFrame == frame)
+  #expect(studio.clips == original && studio.format == nil)
 }

@@ -131,6 +131,8 @@ final class Studio: ObservableObject {
   private var sources: [Int: MediaSource] = [:]
   private var nextSourceID = Studio.reel.count
   private(set) var lookup: TimelineIndex
+  /// Includes media only reachable through history or the clipboard.
+  var retainedMediaURLs: [URL] { sources.values.map(\.url) }
   // A transaction either replaces the whole sample or appends real files.
   // Clearing the clipboard across this boundary keeps both kinds disjoint.
   var imported: Bool { clips.first?.media != nil }
@@ -200,7 +202,9 @@ final class Studio: ObservableObject {
   /// cuts, clipboard operations, undo and redo, even for repeated filenames.
   func importMedia(_ items: [MediaSource]) throws {
     guard !items.isEmpty else { return }
-    guard items.count <= 4096, nextSourceID <= Int(Int32.max) - items.count else {
+    guard items.count <= 4096 - (imported ? clips.count : 0),
+      nextSourceID <= Int(Int32.max) - items.count
+    else {
       throw ImportError.limit
     }
     let output = format ?? items.lazy.compactMap { $0.format }.first
@@ -226,7 +230,7 @@ final class Studio: ObservableObject {
             output?.core ?? EJFormat(), lengths.baseAddress, lengths.count)
         }
       })
-    else { throw ImportError.limit }
+    else { throw rescaled.isEmpty ? ImportError.limit : ImportError.changedRate }
     nextSourceID += items.count
     for (i, source) in items.enumerated() { sources[base + i] = source }
     playing = false
