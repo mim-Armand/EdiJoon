@@ -9,6 +9,9 @@ enum TimelineEvent: Equatable {
   case pan(CGFloat)
   case coast(CGFloat)
   case zoom(CGFloat, CGFloat)
+  case rangeStart(CGPoint)
+  case rangeDrag(CGPoint)
+  case rangeEnd(CGPoint?)
   case reorderStart(CGPoint)
   case reorderDrag(CGPoint)
   case reorderEnd(CGPoint?)
@@ -17,14 +20,16 @@ enum TimelineEvent: Equatable {
 struct TimelineInput {
   let moveTool: Bool
   let isHandle: (CGPoint) -> Bool
+  var canSelect: (CGPoint) -> Bool = { _ in false }
+  var canMove: (CGPoint) -> Bool = { _ in true }
   let event: (TimelineEvent) -> Void
 }
 
 /// One arbitration path for fingers, stylus and mouse. Only a completed seek
-/// sends .commit. Once a press becomes a pan, move or pinch it cannot seek.
+/// sends .commit. A pan, range selection, clip move or pinch never seeks.
 @MainActor
 final class TimelineGestureDriver {
-  private enum Mode { case idle, pressed, inspecting, panning, moving }
+  private enum Mode { case idle, pressed, inspecting, panning, selecting, moving }
   private var mode = Mode.idle
   var input: TimelineInput?
   var size = CGSize.zero
@@ -36,6 +41,7 @@ final class TimelineGestureDriver {
   private var threshold: CGFloat = 0
   private var grabbed = false
   private var handle = false
+  private var selectable = false
   private var moved = false
   private var hold: Task<Void, Never>?
   private var singleTap: Task<Void, Never>?
@@ -57,7 +63,7 @@ final class TimelineGestureDriver {
     if let point, inside(point) { send(.hover(point)) } else { send(.leave) }
   }
 
-  func down(_ p: CGPoint, time: TimeInterval, mouse: Bool, double: Bool) {
+  func down(_ p: CGPoint, time: TimeInterval, mouse: Bool, double: Bool, panOnly: Bool = false) {
     guard idle, inside(p), let input else { return }
     // A second tap close to the first belongs to the move gesture even
     // when the platform does not supply a tap count for pointer events.
@@ -74,9 +80,13 @@ final class TimelineGestureDriver {
     #if os(macOS)
       doubleTapDelay = mouse ? .seconds(NSEvent.doubleClickInterval) : .milliseconds(350)
     #endif
-    handle = input.isHandle(p)
-    grabbed = input.moveTool || double || repeated || (mouse && handle)
-    if input.moveTool {
+    // Resolve the intent once, before the pointer can cross another row or
+    // hover magnification changes the geometry beneath a stationary press.
+    let movable = !panOnly && input.canMove(p)
+    handle = movable && input.isHandle(p)
+    grabbed = movable && (input.moveTool || double || repeated || (mouse && handle))
+    selectable = !panOnly && !handle && !grabbed && input.canSelect(p)
+    if input.moveTool && movable {
       beginMove()
       return
     }
@@ -100,6 +110,12 @@ final class TimelineGestureDriver {
     send(.leave)
   }
 
+  // A range stays on its original clip when crossing rows or leaving the
+  // viewport. Keep the final x inside the timeline's half-open bounds.
+  private func rangePoint(_ p: CGPoint) -> CGPoint {
+    CGPoint(x: max(0, min(size.width.nextDown, p.x)), y: p.y)
+  }
+
   func drag(_ p: CGPoint, time: TimeInterval) {
     guard !idle else { return }
     if hypot(p.x - origin.x, p.y - origin.y) >= threshold { moved = true }
@@ -107,6 +123,9 @@ final class TimelineGestureDriver {
       hold?.cancel()
       if grabbed {
         beginMove()
+      } else if selectable {
+        mode = .selecting
+        send(.rangeStart(origin))
       } else {
         mode = .panning
         send(.leave)
@@ -121,6 +140,7 @@ final class TimelineGestureDriver {
       velocity = dt > 0.1 ? speed : 0.64 * velocity + 0.36 * speed
       sampledAt = time
       if dx != 0 { send(.pan(dx)) }
+    case .selecting: send(.rangeDrag(rangePoint(p)))
     case .moving: send(.reorderDrag(p))
     case .inspecting: send(inside(p) ? .hover(p) : .leave)
     case .idle, .pressed: break
@@ -163,6 +183,9 @@ final class TimelineGestureDriver {
       send(.coast(v))
     case .moving:
       send(.reorderEnd(moved && inside(p) ? p : nil))
+    case .selecting:
+      send(.rangeEnd(rangePoint(p)))
+      if !inside(p) { send(.leave) }
     case .idle: break
     }
   }
@@ -178,6 +201,7 @@ final class TimelineGestureDriver {
     hold?.cancel()
     cancelTap()
     if mode == .moving { send(.reorderEnd(nil)) }
+    if mode == .selecting { send(.rangeEnd(nil)) }
     mode = .idle
     send(.coast(0))
     send(.leave)
@@ -253,7 +277,8 @@ final class TimelineGestureDriver {
     override func mouseDown(with event: NSEvent) {
       window?.makeFirstResponder(self)
       driver.down(
-        position(event), time: event.timestamp, mouse: true, double: event.clickCount == 2)
+        position(event), time: event.timestamp, mouse: true, double: event.clickCount == 2,
+        panOnly: event.modifierFlags.contains(.option))
     }
     override func mouseDragged(with event: NSEvent) {
       driver.drag(position(event), time: event.timestamp)

@@ -1,22 +1,29 @@
 # EdiJoon
 
-**Tandem** is the default EdiJoon editor on Mac, iPad and iPhone. It pairs four expandable viewers with two independent video layers and an overview of the finished cut.
+**Tandem** is the default EdiJoon editor on Mac, iPad and iPhone. It pairs a large playhead view and a reference monitor with small OUT and IN previews. The timeline has two independent video layers and their linked audio.
 
 ## Edit in Tandem
 
-[Watch the 12-second demo](Design/TandemLayers.mp4) of moving shots, comparing layers and filling the window. The recording uses scripted gestures in the native prototype.
+[Watch the 13-second demo](Design/TandemRanges.mp4) of folding tracks, hovering over audio and selecting clip ranges. The silent recording uses scripted gestures in the native prototype.
 
-![Deep blue on V2 above First light on V1 at six seconds](Design/TandemLayers.png)
+![Four iPhone portraits showing expanded tracks, folded tracks, a video range and an audio range](Design/TandemPortrait.png)
 
-Double-click or double-tap a viewer, or use its corner arrows, to give it the entire viewing area. The timeline stays available. Use **Fill window** for the whole workspace with playback controls. On tall screens the crop button switches between fitting the entire frame and filling the view. It only changes the preview.
+Open an iPhone simulator capture at full resolution: [All layers](Design/portrait/iphone-expanded.png) · [Collapsed](Design/portrait/iphone-folded.png) · [Video selection](Design/portrait/iphone-picture.png) · [Audio selection](Design/portrait/iphone-sound.png).
+
+Use the **V** and **A** chevrons independently. Fold video to see the visible cut on one row or audio to see the combined waveform. Hover over audio to give the waveform more room. The video rows return to their previous height when the pointer leaves.
+
+Drag across a clip body or waveform in either direction to select a range. The gold outline stays within that clip. The readout shows the track and frame count. Jump to either end, play the range with **Space**, or clear it with **×**. The playhead stays parked during selection. The striped grip still moves the shot.
+
+Double-click or double-tap the playhead or reference view, or use its corner arrows, to give it the entire viewing area. The timeline stays available. Tap OUT or IN to visit the adjacent frame. Use **Fill window** for the whole workspace with playback controls. On tall screens the crop button switches between fitting the entire frame and filling the view. It only changes the preview.
 
 | Shortcut | Result |
 | --- | --- |
-| 1, 2, 3, 4 | Maximize the playhead, reference, OUT or IN |
+| 1, 2 | Maximize the playhead or reference |
 | F | Maximize the playhead or restore all viewers |
 | Shift-F | Toggle the full window |
-| Esc | Step back from the full window or a maximized viewer |
-| L | Collapse the layers into the visible cut or reopen them |
+| Esc | Step back from a maximized view or clear the range |
+| L | Fold or expand video layers |
+| W | Fold or expand audio layers |
 | M | Toggle the Move tool |
 
 Drag the striped grip on **Deep blue** left until it sits above **First light** at six seconds. **V2** plays over **V1**. The reference shows the same instant on V1 during an overlap unless you have pinned a frame or are skimming. Click the lower clip or its reference to select and edit it while V2 keeps playing on top. OUT and IN show adjacent visible shots, including the frame where V1 resumes.
@@ -51,7 +58,7 @@ Open [Design/index.html](Design/index.html) locally. **Grid** shows the collecti
 - **Skim** to see a candidate frame in the second view. The three-frame popover shows the exact frame at the hairline with its −1 and +1 neighbors. At the beginning and end of the sequence, unavailable frames stay blank.
 - **Pin** a reference with **P**. Move to another shot. A skim temporarily replaces the reference and leaving brings it back. Editing the sequence clears the pin.
 - **Inspect a cut** with **I**. OUT is the last frame of the preceding clip. IN is the first frame of the following clip. Tap one to visit that frame. Choose **Enlarge program** in the design menu for a single large viewer.
-- **Change the tracks** with **L** for independent rows and **W** for the waveform. Collapsing the rows preserves both layers and all their timing.
+- **Change the tracks** with **L** for video and **W** for audio. Folding preserves the layers and their timing.
 - **Navigate the whole edit** with the picture strip. Drag the highlighted region to pan, or pull either end to change zoom. Tap to center and double-tap to fit. The red marker shows the playhead. The other marker follows the skim.
 
 On smaller devices the design menu includes the pin, waveform and enlarged program controls. The playhead, cut and undo history stay with you as you change designs.
@@ -61,7 +68,7 @@ On smaller devices the design menu includes the pin, waveform and enlarged progr
 Run the macOS or iOS scheme in [EdiJoon.xcodeproj](EdiJoon.xcodeproj). Choose a timeline at the top left. On Mac, **⇧⌘[** and **⇧⌘]** cycle through the active collection. The question mark opens a gesture guide.
 
 - **Preview.** Hover or hold a finger still for 320 ms. A hairline shows the exact candidate frame above it. The timeline gradually expands nearby and compresses the surrounding area without losing the visible ends. Click or lift inside the strip to seek. Move the pointer away without clicking or lift outside to cancel.
-- **Navigate.** Drag immediately to pan with easing, scroll, or drag the overview. Pinch or use **⌘** or **⌥** with the scroll wheel to zoom around the pointer. Tap the zoom value to fit the full edit. Reduce Motion disables the animated warp and momentum.
+- **Navigate.** Drag the ruler, a gap or the overview to pan. On Mac, scroll or hold **⌥** while dragging. Pinch or use **⌘** or **⌥** with the scroll wheel to zoom around the pointer. Tap the zoom value to fit the full edit. Reduce Motion disables the animated warp and momentum.
 - **Read a clip.** Its first and last frames anchor the strip. If only one fits, the endpoint closest to the saved playhead wins. **K** marks a frame for priority. Remaining slots repeatedly divide the largest gaps. Markers follow their source frames across splits.
 - **Move.** Double-tap and drag, hold the striped grip, drag it directly with a mouse or enable **Move** with **M**. Drop the clip in free space on either video track. One **⌘Z** undoes the whole move.
 - **Edit.** Use the arrows for single frames, **Space** for playback and **B** to split. The extra tools include trim, mute, move and remove. **⌘J** opens Joon on Mac.

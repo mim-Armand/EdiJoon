@@ -11,12 +11,13 @@ struct TimelineRoom: View {
   @State private var archive = false
   @State private var layerOverride: Bool?
   @State private var soundOverride: Bool?
+  @State private var audioExpanded = true
   @State private var showCuts = false
   @State private var focus = MonitorFocus()
   var solo: Bool { focus.pane != nil }
   @State private var pin: ReelFrame?
   var layered: Bool { d.isPaired ? layerOverride ?? d.startsLayered : d.startsLayered }
-  var sound: Bool { soundOverride ?? d.startsWithSound }
+  var sound: Bool { d == .tandem || (soundOverride ?? d.startsWithSound) }
 
   @Environment(\.accessibilityReduceMotion) private var reduced
   var d: TimelineDesign { design }
@@ -24,8 +25,11 @@ struct TimelineRoom: View {
     GeometryReader { geo in
       let compact = geo.size.width < 700
       let short = geo.size.height < 535
-      let inset: CGFloat = compact ? (layered ? 21 : 14) : (d.immersive ? 22 : 32)
+      let inset: CGFloat =
+        compact ? (d == .tandem ? 12 : layered ? 21 : 14) : (d.immersive ? 22 : 32)
       let w = max(1, geo.size.width - 2 * inset)
+      let gutter: CGFloat = d == .tandem ? (compact ? 36 : 46) : 0
+      let railW = max(1, w - gutter)
       let bottom: CGFloat = compact ? 10 : 16
       let enlarged = solo && d == .tandem
       let head: CGFloat = short ? 40 : compact ? 54 : enlarged ? 50 : 60
@@ -36,10 +40,11 @@ struct TimelineRoom: View {
         : (d == .navigator ? 64 : 26)
       let trackH = trackHeight(height: geo.size.height, short: short, compact: compact)
       let layout = RailLayout(
-        design: d, width: w, height: trackH,
+        design: d, width: railW, height: trackH,
         layerOverride: d.isPaired ? layerOverride : nil,
-        soundOverride: d.isPaired ? soundOverride : nil, independent: studio.independent)
-      let map = skim.map(studio, d, width: w)
+        soundOverride: d.isPaired ? sound : nil, independent: studio.independent,
+        audioExpanded: audioExpanded, audioFocus: skim.audioFocus)
+      let map = skim.map(studio, d, width: railW)
       let parked = ReelFrame(studio.playheadFrame, in: studio.clips)
       let view = skim.pointer.map { x in
         let frame = map.frame(at: x)
@@ -48,7 +53,6 @@ struct TimelineRoom: View {
       let shots = ShotComparison(
         clips: studio.clips, playhead: parked.time, preview: view, pin: pin?.time,
         pinIndex: pin?.index, program: studio.program)
-      let available = Set(MonitorPane.allCases.filter { $0.image(in: shots) != nil })
       let shortBar: CGFloat = compact ? 47 : 50
       let controls = short ? shortBar : bar
       let mH =
@@ -71,7 +75,7 @@ struct TimelineRoom: View {
               ], startPoint: .top, endPoint: .bottom))
         }
         VStack(spacing: 0) {
-          if !focus.fullWindow { header(compact, w, available).frame(height: head) }
+          if !focus.fullWindow { header(compact, w).frame(height: head) }
           if !focus.fullWindow && d.isPaired && d.barPlacement == .abovePicture {
             navigator(height: nav, width: w, preview: view)
           }
@@ -82,6 +86,7 @@ struct TimelineRoom: View {
                 clips: studio.clips, showCuts: showCuts, focus: $focus,
                 seek: { frame in
                   idle()
+                  skim.clearRange()
                   studio.seek(Double(frame.time) / Studio.fps, preferring: frame.index)
                 },
                 pickReference: { frame in
@@ -95,6 +100,7 @@ struct TimelineRoom: View {
                 studio: studio, design: d, preview: view, picture: parked, phone: compact
               ) { frame in
                 idle()
+                skim.clearRange()
                 studio.seek(Double(frame) / Studio.fps)
               }
             }
@@ -103,22 +109,29 @@ struct TimelineRoom: View {
           if !focus.fullWindow {
             Color.clear.frame(height: 8)
             if d.barPlacement == .aboveTracks { navigator(height: nav, width: w, preview: view) }
-            FrameRail(studio: studio, skim: skim, d: d, layout: layout, map: map, preview: view)
-              .frame(width: w, height: trackH)
-              .overlay(alignment: .topLeading) {
-                if let view, let x = skim.pointer {
-                  ReviewBubble(
-                    d: d, f: view, x: x, width: w, clips: studio.clips, skimLayer: skim.skimLayer,
-                    clearance: bubbleClearance(width: w, height: mH, nav: nav)
-                  )
-                  .frame(height: 0, alignment: .bottom)
-                  .transition(
-                    reduced
-                      ? .identity : .opacity.combined(with: .scale(scale: 0.91, anchor: .bottom)))
-                }
+            HStack(spacing: 0) {
+              if d == .tandem {
+                TrackHeaders(layout: layout, width: gutter, video: toggleLayers, audio: toggleSound)
               }
-              .animation(reduced ? nil : .smooth(duration: 0.13), value: view != nil)
-              .zIndex(5)
+              FrameRail(studio: studio, skim: skim, d: d, layout: layout, map: map, preview: view)
+                .frame(width: railW, height: trackH)
+                .overlay(alignment: .topLeading) {
+                  if let view, let x = skim.pointer {
+                    ReviewBubble(
+                      d: d, f: view, x: x, width: railW, clips: studio.clips,
+                      skimLayer: skim.skimLayer,
+                      clearance: bubbleClearance(width: w, height: mH, nav: nav)
+                    )
+                    .frame(height: 0, alignment: .bottom)
+                    .transition(
+                      reduced
+                        ? .identity : .opacity.combined(with: .scale(scale: 0.91, anchor: .bottom)))
+                  }
+                }
+                .animation(reduced ? nil : .smooth(duration: 0.13), value: view != nil)
+            }
+            .animation(reduced ? nil : .smooth(duration: 0.16), value: skim.audioFocus)
+            .zIndex(5)
             if d.barPlacement == .belowTracks { navigator(height: nav, width: w, preview: view) }
             toolRow(compact: compact, short: short, width: w).frame(width: w, height: controls)
             Spacer(minLength: 0)
@@ -134,16 +147,16 @@ struct TimelineRoom: View {
       }
       .frame(width: geo.size.width, height: geo.size.height)
       .animation(reduced ? nil : .smooth(duration: 0.22), value: focus)
-      .focusedSceneValue(\.pairedMonitor, monitorCommands(available))
+      .focusedSceneValue(\.pairedMonitor, monitorCommands)
       .onChange(of: focus.fullWindow) { if focus.fullWindow { skim.stop() } }
       .onAppear {
         skim.reduced = reduced
-        skim.setUp(studio, design: d, width: w, reviewing: reviewing)
+        skim.setUp(studio, design: d, width: railW, reviewing: reviewing)
       }
       .onChange(of: geo.size) { skim.stop() }
       .onChange(of: reduced) { skim.reduced = reduced }
       .onChange(of: d) {
-        skim.setUp(studio, design: d, width: w, reviewing: reviewing, selectSample: false)
+        skim.setUp(studio, design: d, width: railW, reviewing: reviewing, selectSample: false)
       }
       .overlay(alignment: .bottom) {
         if let message = studio.notice {
@@ -176,6 +189,7 @@ struct TimelineRoom: View {
       }
       .onChange(of: studio.revision) {
         pin = nil
+        skim.clearRange()
         skim.stop()
         skim.follow(studio)
       }
@@ -189,16 +203,23 @@ struct TimelineRoom: View {
           do { try await Task.sleep(for: .milliseconds(32)) } catch { return }
           let now = clock.now
           let dt = (now - last).components
-          studio.seek(studio.time + Double(dt.seconds) + Double(dt.attoseconds) / 1e18)
+          let next = studio.time + Double(dt.seconds) + Double(dt.attoseconds) / 1e18
+          if let range = skim.selection.value, range.valid(in: studio) {
+            let last = Double(range.frames.upperBound - 1) / Studio.fps
+            studio.seek(min(last, next), preferring: range.index)
+            if next >= last { studio.playing = false }
+          } else {
+            studio.seek(next)
+          }
           last = now
           if studio.time >= studio.duration { studio.playing = false }
         }
       }
   }
-  func monitorCommands(_ available: Set<MonitorPane>) -> MonitorActions? {
+  var monitorCommands: MonitorActions? {
     guard d.isPaired, !archive, !help, !studio.sheet else { return nil }
     return MonitorActions(
-      focus: focus, tandem: d == .tandem, available: available, toggleProgram: toggleProgram,
+      focus: focus, tandem: d == .tandem, toggleProgram: toggleProgram,
       togglePane: { focus.toggle($0) }, toggleWindow: { focus.toggleWindow() },
       toggleSound: toggleSound, togglePin: togglePin)
   }
@@ -211,6 +232,9 @@ struct TimelineRoom: View {
   }
   func toggle() {
     skim.stop()
+    if !studio.playing, let range = skim.selection.value, range.valid(in: studio) {
+      studio.seek(Double(range.frames.lowerBound) / Studio.fps, preferring: range.index)
+    }
     studio.playing.toggle()
   }
   func choose(_ next: TimelineDesign) {
@@ -234,10 +258,13 @@ struct TimelineRoom: View {
       let desired: CGFloat = [203, 171, 143, 278, 184, 169, 112, 231, 158][d.id]
       return short ? max(96, min(150, desired * 0.68)) : min(desired, height * 0.345)
     }
-    if short { return min(height * 0.30, layered ? 119 : 100) }
-    if d == .tandem && solo {
-      return min(height * 0.316, (layered ? 120 : 82) + (sound ? 28 : 0))
+    if d == .tandem {
+      let video: CGFloat =
+        layered ? (solo ? 88 : compact ? 112 : 134) : (solo ? 54 : compact ? 79 : 92)
+      let audio: CGFloat = audioExpanded ? 65 : 40
+      return min(height * (short ? 0.36 : 0.334), video + audio + 27)
     }
+    if short { return min(height * 0.30, layered ? 119 : 100) }
     let video: CGFloat = layered ? (compact ? 126 : 143) : (d == .cinema ? 79 : compact ? 94 : 100)
     let waveform: CGFloat = sound ? (d == .balance ? 54 : layered ? 31 : 39) : 0
     return min(height * 0.316, video + waveform + 27)
@@ -250,9 +277,15 @@ struct TimelineRoom: View {
       overview(width: width, large: d == .navigator).frame(height: height)
     }
   }
+  func toggleLayers() {
+    idle()
+    withAnimation(reduced ? nil : .smooth(duration: 0.2)) { layerOverride = !layered }
+  }
   func toggleSound() {
     idle()
-    withAnimation(reduced ? nil : .smooth(duration: 0.2)) { soundOverride = !sound }
+    withAnimation(reduced ? nil : .smooth(duration: 0.2)) {
+      if d == .tandem { audioExpanded.toggle() } else { soundOverride = !sound }
+    }
   }
   func togglePin() {
     idle()
@@ -286,13 +319,17 @@ struct TimelineRoom: View {
           showCuts.toggle()
         }
       }
-      pairKey("square.3.layers.3d", "Show independent layers", "l", active: layered, small: compact)
-      {
-        idle()
-        withAnimation(reduced ? nil : .smooth(duration: 0.22)) { layerOverride = !layered }
+      if d != .tandem {
+        pairKey(
+          "square.3.layers.3d", "Show independent layers", "l", active: layered, small: compact
+        ) {
+          toggleLayers()
+        }
       }
       if !compact {
-        pairKey("waveform", "Show waveform", nil, active: sound, small: false) { toggleSound() }
+        if d != .tandem {
+          pairKey("waveform", "Show waveform", nil, active: sound, small: false) { toggleSound() }
+        }
         pairKey(
           pin == nil ? "pin" : "pin.fill", "Pin reference frame", nil, active: pin != nil,
           small: false
@@ -301,7 +338,7 @@ struct TimelineRoom: View {
     }.padding(compact ? 0 : 3)
       .background(compact ? .clear : d.ink.opacity(0.05), in: .rect(cornerRadius: 11))
   }
-  func header(_ compact: Bool, _ w: CGFloat, _ available: Set<MonitorPane>) -> some View {
+  func header(_ compact: Bool, _ w: CGFloat) -> some View {
     HStack(spacing: compact ? 1 : 6) {
       if desktop {
         HStack(spacing: 8) {
@@ -337,7 +374,7 @@ struct TimelineRoom: View {
             Menu("Maximize") {
               ForEach(MonitorPane.allCases, id: \.self) { pane in
                 Button(pane.menuTitle) { focus.toggle(pane) }
-                  .disabled(!available.contains(pane) || pane == focus.pane)
+                  .disabled(pane == focus.pane)
               }
             }
             Button("Fill window") { focus.toggleWindow() }
@@ -346,7 +383,14 @@ struct TimelineRoom: View {
           }
         }
         if d.isPaired && compact {
-          Button(sound ? "Hide waveform" : "Show waveform") { toggleSound() }
+          if d == .tandem {
+            Button(layered ? "Collapse video layers" : "Expand video layers") { toggleLayers() }
+            Button(audioExpanded ? "Collapse audio layers" : "Expand audio layers") {
+              toggleSound()
+            }
+          } else {
+            Button(sound ? "Hide waveform" : "Show waveform") { toggleSound() }
+          }
           Button(pin == nil ? "Pin current frame" : "Unpin reference") { togglePin() }
           if w <= 404 {
             Button("Redo") {
@@ -453,7 +497,8 @@ struct TimelineRoom: View {
       IconKey("backward.frame.fill", "Previous frame", size: 14, hit: 35) { step(-1) }
         .keyboardShortcut(.leftArrow, modifiers: [])
       IconKey(
-        studio.playing ? "pause.fill" : "play.fill", studio.playing ? "Pause" : "Play", size: 18,
+        studio.playing ? "pause.fill" : "play.fill",
+        studio.playing ? "Pause" : skim.hasRange ? "Play selection" : "Play", size: 18,
         hit: 40
       ) { toggle() }.keyboardShortcut(.space, modifiers: [])
       IconKey("forward.frame.fill", "Next frame", size: 14, hit: 35) { step(1) }.keyboardShortcut(
@@ -464,7 +509,24 @@ struct TimelineRoom: View {
     idle()
     studio.stepFrame(by)
   }
-  var editControls: some View {
+  @ViewBuilder var editControls: some View {
+    if skim.hasRange {
+      RangeTools(
+        selection: skim.selection, escape: !solo,
+        jump: { range, frame in
+          idle()
+          guard range.valid(in: studio) else { return }
+          studio.seek(Double(frame) / Studio.fps, preferring: range.index)
+        },
+        clear: {
+          idle()
+          skim.clearRange()
+        })
+    } else {
+      clipControls
+    }
+  }
+  var clipControls: some View {
     let f = ReelFrame(studio.playheadFrame, in: studio.clips, preferring: studio.selected)
     let overSelection = studio.hasSelection && studio.clip.contains(studio.playheadFrame)
     let marked = skim.keys[f.art]?.contains(f.frame) ?? false
@@ -623,7 +685,11 @@ struct TimelineRoom: View {
           if d == .tandem {
             helpRow(
               "arrow.up.left.and.arrow.down.right", "Maximize a view",
-              "Double-tap any picture or use its corner arrows. Press 1–4 for playhead, reference, OUT or IN. Choose Fill window or press ⇧F to hide the timeline. Esc steps back and F switches between the comparison and the main picture."
+              "Double-tap the playhead or reference picture, or press 1 or 2. Choose Fill window or press ⇧F to hide the timeline. Esc steps back. Tap OUT or IN to jump to the cut."
+            )
+            helpRow(
+              "waveform", "Audio and video rows",
+              "Use the arrows beside the tracks to expand or collapse video (L) and audio (W) separately. Hover over a waveform to give it more height. Each audio row follows its video layer."
             )
           } else {
             helpRow(
@@ -649,8 +715,12 @@ struct TimelineRoom: View {
           "Hover or hold a shot for a third of a second. Small movements inspect individual frames. Click or lift inside to set the playhead. Leave the strip to cancel."
         )
         helpRow(
+          "selection.pin.in.out", "Select part of a clip",
+          "Drag on a picture or waveform in either direction. The gold outline stays inside that clip. Jump to the first or last frame, press Play to preview the range, or tap × to clear it."
+        )
+        helpRow(
           "hand.draw", "Pan and zoom",
-          "Drag immediately or scroll to pan. Pinch or hold ⌘ while scrolling to zoom. Click the zoom value to fit. Drag the overview to jump."
+          "Drag the ruler, a gap or the overview to pan. On Mac, scroll or hold Option while dragging. Pinch or hold ⌘ while scrolling to zoom. Tap the zoom value to fit."
         )
         helpRow(
           "arrow.left.and.right", "Move a shot",
@@ -676,6 +746,34 @@ struct TimelineRoom: View {
         Text(title).font(.headline)
         Text(note).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
       }
+    }
+  }
+}
+
+private struct RangeTools: View {
+  @ObservedObject var selection: RangeSelection
+  let escape: Bool
+  let jump: (ClipRange, Int) -> Void
+  let clear: () -> Void
+  var body: some View {
+    if let range = selection.value {
+      HStack(spacing: 0) {
+        IconKey("backward.end.fill", "Go to first selected frame", size: 12, hit: 34) {
+          jump(range, range.frames.lowerBound)
+        }
+        Text("\(range.rowName)  \(range.frames.count)f")
+          .font(.system(size: 12, weight: .semibold, design: .monospaced))
+          .accessibilityLabel("\(range.rowName), \(range.frames.count) frames selected")
+          .help(
+            "\(stamp(Double(range.frames.lowerBound) / Studio.fps)) – \(stamp(Double(range.frames.upperBound - 1) / Studio.fps))"
+          )
+        IconKey("forward.end.fill", "Go to last selected frame", size: 12, hit: 34) {
+          jump(range, range.frames.upperBound - 1)
+        }
+        IconKey("xmark", "Clear selection", size: 13, hit: 34, action: clear)
+          .keyboardShortcut(escape ? .cancelAction : nil)
+      }.foregroundStyle(Color(hex: 0xffd765))
+        .background(Color(hex: 0x332d20), in: .rect(cornerRadius: 9))
     }
   }
 }

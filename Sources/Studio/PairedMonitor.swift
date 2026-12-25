@@ -41,26 +41,22 @@ struct ShotComparison {
   }
 }
 
-/// A pane follows its role as the playhead, pin and skim change. Enlarging one
-/// never copies a frame or moves the playhead.
+/// Only the two live viewers participate in focus, menus and shortcuts.
+/// OUT and IN are direct jumps to neighboring cut boundaries.
 enum MonitorPane: CaseIterable, Hashable {
-  case program, reference, outgoing, incoming
+  case program, reference
 
   var title: String {
     switch self {
     case .program: "playhead"
     case .reference: "reference"
-    case .outgoing: "OUT"
-    case .incoming: "IN"
     }
   }
 
-  func image(in shots: ShotComparison) -> ReelFrame? {
+  func image(in shots: ShotComparison) -> ReelFrame {
     switch self {
     case .program: shots.picture
     case .reference: shots.candidate
-    case .outgoing: shots.outgoing
-    case .incoming: shots.incoming
     }
   }
 
@@ -168,14 +164,13 @@ struct PairedMonitor: View {
 
   func tile(
     _ f: ReelFrame, _ title: String, w: CGFloat, h: CGFloat,
-    color: Color = .white, radius: CGFloat = 10, stroke: Bool = false
+    color: Color = .white, radius: CGFloat = 10, stroke: Bool = false, reserved: CGFloat = 0
   ) -> some View {
     MotionFrame(art: f.art, frame: f.frame)
       .frame(width: max(1, w), height: max(1, h))
       .overlay(alignment: .topLeading) {
         if w > 65 && h > 42 {
           let inset: CGFloat = w > 180 && h > 100 ? 12 : 5
-          let reserved: CGFloat = d != .tandem ? 0 : focus.pane != nil ? 128 : w < 185 ? 29 : 43
           tag(title, frame: f, color: color, compact: w - reserved < 181)
             .frame(maxWidth: max(1, w - reserved - 2 * inset), alignment: .leading)
             .padding(inset)
@@ -204,14 +199,16 @@ struct PairedMonitor: View {
 
   /// Let the second tap win before dispatching a seek. The corner controls sit
   /// beside the gesture surface so they never issue an accidental seek.
-  func tandemImage(_ pane: MonitorPane, _ frame: ReelFrame, _ w: CGFloat, _ h: CGFloat)
+  func tandemImage(_ pane: MonitorPane, _ w: CGFloat, _ h: CGFloat)
     -> some View
   {
+    let frame = pane.image(in: shots)
     let title = pane == .reference ? shots.label : pane.title.uppercased()
-    let color = pane == .program ? d.head : pane == .reference ? accent : Color.white
+    let color = pane == .program ? d.head : accent
+    let reserved: CGFloat = d != .tandem ? 0 : focus.pane != nil ? 128 : w < 185 ? 29 : 43
     return tile(
       frame, title, w: w, h: h, color: color, radius: focus.fullWindow ? 0 : 9,
-      stroke: pane == .reference && focus.pane == nil
+      stroke: pane == .reference && focus.pane == nil, reserved: reserved
     )
     .contentShape(.rect)
     .gesture(
@@ -232,23 +229,19 @@ struct PairedMonitor: View {
         : focus.pane == nil ? "Maximize playhead" : "Restore comparison")
   }
 
-  @ViewBuilder func tandemTile(_ pane: MonitorPane, _ w: CGFloat, _ h: CGFloat) -> some View {
-    if let frame = pane.image(in: shots) {
-      let small = w < 185 || h < 105
-      let hit: CGFloat = small ? 34 : 42
-      tandemImage(pane, frame, w, h)
-        .overlay(alignment: .topTrailing) {
-          IconKey(
-            "arrow.up.left.and.arrow.down.right", "Maximize " + pane.title,
-            size: small ? 11 : 14, hit: hit
-          ) { focus.toggle(pane) }
-          .foregroundStyle(.white)
-          .background { Circle().fill(.black.opacity(0.60)).padding(5) }
-          .padding(small ? 0 : 5)
-        }
-    } else {
-      jump(nil, pane.title, w, h)
-    }
+  func tandemTile(_ pane: MonitorPane, _ w: CGFloat, _ h: CGFloat) -> some View {
+    let small = w < 185 || h < 105
+    let hit: CGFloat = small ? 34 : 42
+    return tandemImage(pane, w, h)
+      .overlay(alignment: .topTrailing) {
+        IconKey(
+          "arrow.up.left.and.arrow.down.right", "Maximize " + pane.title,
+          size: small ? 11 : 14, hit: hit
+        ) { focus.toggle(pane) }
+        .foregroundStyle(.white)
+        .background { Circle().fill(.black.opacity(0.60)).padding(5) }
+        .padding(small ? 0 : 5)
+      }
   }
 
   func maximized(_ pane: MonitorPane, _ w: CGFloat, _ h: CGFloat) -> some View {
@@ -258,12 +251,7 @@ struct PairedMonitor: View {
     let height = fill ? h : min(h, w * 9 / 16)
     return ZStack {
       if focus.fullWindow { Color.black.ignoresSafeArea() }
-      if let frame = pane.image(in: shots) {
-        tandemImage(pane, frame, width, height)
-      } else {
-        Text(pane == .outgoing ? "Start of sequence" : "End of sequence")
-          .font(.headline).foregroundStyle(.secondary)
-      }
+      tandemImage(pane, width, height)
     }
     .frame(width: focus.fullWindow ? w : width, height: focus.fullWindow ? h : height)
     .overlay(alignment: .topTrailing) {
@@ -302,6 +290,7 @@ struct PairedMonitor: View {
     } label: {
       if let f {
         tile(f, name, w: w, h: h, color: color, radius: 8, stroke: border)
+          .contentShape(.rect)
       } else {
         RoundedRectangle(cornerRadius: 8).fill(d.ink.opacity(0.045))
           .frame(width: max(1, w), height: max(1, h))
@@ -334,8 +323,8 @@ struct PairedMonitor: View {
           tandemTile(.reference, right, major)
           if small > 32 {
             HStack(spacing: gap) {
-              tandemTile(.outgoing, (right - gap) / 2, small)
-              tandemTile(.incoming, (right - gap) / 2, small)
+              jump(shots.outgoing, "OUT", (right - gap) / 2, small)
+              jump(shots.incoming, "IN", (right - gap) / 2, small)
             }
           }
         }
@@ -347,15 +336,13 @@ struct PairedMonitor: View {
     let gap: CGFloat = w < 500 ? 5 : 10
     let edge = (w - gap * 2) * 0.265
     return HStack(spacing: gap) {
+      jump(shots.outgoing, "OUT", edge, h)
       if d == .tandem {
-        tandemTile(.outgoing, edge, h)
         tandemTile(.reference, w - gap * 2 - edge * 2, h)
-        tandemTile(.incoming, edge, h)
       } else {
-        jump(shots.outgoing, "OUT", edge, h)
         jump(second, shots.label, w - gap * 2 - edge * 2, h, accent, border: true)
-        jump(shots.incoming, "IN", edge, h)
       }
+      jump(shots.incoming, "IN", edge, h)
     }
   }
 
@@ -398,16 +385,12 @@ struct PairedMonitor: View {
     }
   }
 
-  @ViewBuilder func neighbor(
-    _ pane: MonitorPane, _ frame: ReelFrame?, _ skimming: Bool, _ w: CGFloat, _ h: CGFloat
+  func neighbor(
+    _ title: String, _ frame: ReelFrame?, _ skimming: Bool, _ w: CGFloat, _ h: CGFloat
   ) -> some View {
-    if d == .tandem {
-      tandemTile(pane, w, h)
-    } else {
-      jump(
-        frame, skimming ? shots.label : pane.title, w, h, skimming ? accent : .white,
-        border: skimming)
-    }
+    jump(
+      frame, skimming ? shots.label : title, w, h, skimming ? accent : .white,
+      border: skimming)
   }
 
   @ViewBuilder func neighbors(_ w: CGFloat, _ h: CGFloat, _ narrow: Bool, expanded: Bool)
@@ -425,8 +408,8 @@ struct PairedMonitor: View {
       VStack(spacing: gap) {
         program(w, major)
         HStack(spacing: gap) {
-          neighbor(.outgoing, left, leftSkim, (w - gap) / 2, minor)
-          neighbor(.incoming, right, rightSkim, (w - gap) / 2, minor)
+          neighbor("OUT", left, leftSkim, (w - gap) / 2, minor)
+          neighbor("IN", right, rightSkim, (w - gap) / 2, minor)
         }
       }
     } else {
@@ -434,9 +417,9 @@ struct PairedMonitor: View {
       let mid = w - 2 * gap - 2 * side
       let sh = min(h, side * (expanded ? 0.76 : 0.82))
       HStack(spacing: gap) {
-        neighbor(.outgoing, left, leftSkim, side, sh)
+        neighbor("OUT", left, leftSkim, side, sh)
         program(mid, min(h, mid * 0.69))
-        neighbor(.incoming, right, rightSkim, side, sh)
+        neighbor("IN", right, rightSkim, side, sh)
       }
     }
   }
