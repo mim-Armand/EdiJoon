@@ -11,10 +11,14 @@ struct ExportPage: View {
   private let audio: Bool
   private let format: VideoFormat?
   private let duration: String
-  private let submit: (String) -> Void
+  private let submit: (String, PhotoExport?) -> Void
+  @State private var toPhotos = false
   private let d = TimelineDesign.tandem
 
-  init(studio: Studio, title: String?, portable: Bool = false, submit: @escaping (String) -> Void) {
+  init(
+    studio: Studio, title: String?, portable: Bool = false,
+    submit: @escaping (String, PhotoExport?) -> Void
+  ) {
     self.portable = portable
     originals = portable ? Array(Set(studio.clips.compactMap { $0.media?.url })) : []
     _name = State(initialValue: (title ?? "My Edit") + (portable ? " Portable" : ""))
@@ -23,6 +27,22 @@ struct ExportPage: View {
     format = studio.format
     duration = stamp(studio.duration, rate: studio.rate)
     self.submit = submit
+  }
+
+  private var photoExport: PhotoExport? {
+    #if os(iOS)
+      if movie && !portable && toPhotos { return .library }
+    #endif
+    return nil
+  }
+
+  private var submitTitle: String {
+    if portable { return "Save Copy…" }
+    #if os(iOS)
+      return photoExport == nil ? "Save to Files…" : "Save to Photos"
+    #else
+      return "Export…"
+    #endif
   }
 
   private var filename: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -52,10 +72,10 @@ struct ExportPage: View {
       HStack {
         Spacer()
         Pill(
-          portable ? "Save Copy…" : "Export…", portable ? "shippingbox" : "square.and.arrow.up",
+          submitTitle, portable ? "shippingbox" : toPhotos ? "photo.on.rectangle" : "square.and.arrow.up",
           bg: d.focus, ink: d.surface
         ) {
-          submit(filename)
+          submit(filename, photoExport)
           dismiss()
         }.disabled(!valid).keyboardShortcut(.defaultAction)
       }
@@ -63,7 +83,7 @@ struct ExportPage: View {
       #if os(macOS)
         .frame(width: 414)
       #else
-        .presentationDetents([.height(450), .large])
+        .presentationDetents([.height(movie && !portable ? 508 : 450), .large])
         .presentationDragIndicator(.visible)
       #endif
       .background(d.surface.ignoresSafeArea()).preferredColorScheme(.dark)
@@ -84,6 +104,14 @@ struct ExportPage: View {
 
   private var details: some View {
     VStack(alignment: .leading, spacing: 20) {
+      #if os(iOS)
+        if movie && !portable {
+          Picker("Save to", selection: $toPhotos) {
+            Text("Files").tag(false)
+            Text("Photos").tag(true)
+          }.pickerStyle(.segmented)
+        }
+      #endif
       VStack(alignment: .leading, spacing: 8) {
         Text("File name").font(.callout.weight(.medium)).foregroundStyle(.secondary)
         HStack {
@@ -165,7 +193,7 @@ struct ProjectDialogs: ViewModifier {
   let studio: Studio
   let skim: Skimmer
   let importer: MediaImport
-  @State private var exportName: String?
+  @State private var exportRequest: (name: String, photos: PhotoExport?)?
   @State private var copyName: String?
   @State private var selectedProject: ProjectWorkspace.Switch?
 
@@ -180,9 +208,10 @@ struct ProjectDialogs: ViewModifier {
           } else if let copyName {
             self.copyName = nil
             workspace.copyWithMedia(studio, skim: skim, filename: copyName)
-          } else if let exportName {
-            self.exportName = nil
-            workspace.export(studio, skim: skim, filename: exportName)
+          } else if let exportRequest {
+            self.exportRequest = nil
+            workspace.export(
+              studio, skim: skim, filename: exportRequest.name, photos: exportRequest.photos)
           }
         }
       ) { page in
@@ -194,9 +223,11 @@ struct ProjectDialogs: ViewModifier {
             openRecent: { selectedProject = .recent($0) },
             openDraft: { selectedProject = .open($0) })
         case .portable:
-          ExportPage(studio: studio, title: workspace.name, portable: true) { copyName = $0 }
+          ExportPage(studio: studio, title: workspace.name, portable: true) { name, _ in
+            copyName = name
+          }
         case .export:
-          ExportPage(studio: studio, title: workspace.name) { exportName = $0 }
+          ExportPage(studio: studio, title: workspace.name) { exportRequest = ($0, $1) }
         }
       }
       .sheet(item: $workspace.management) { request in

@@ -52,6 +52,7 @@ enum ProjectFile {
   private struct Reference: Codable, Equatable {
     let name: String
     let bookmark: Data?
+    let photoImportID: UUID?
     let assetID: UUID?
     let bytes: Int?
     let frames: Int64
@@ -61,6 +62,7 @@ enum ProjectFile {
     init(_ media: MediaSource, rate: FrameRate, asset: PortableProject.Asset?) {
       name = media.name
       assetID = asset?.id
+      photoImportID = asset == nil ? PhotoImport.identifier(for: media.url) : nil
       bytes = asset?.bytes ?? (try? media.url.resourceValues(forKeys: [.fileSizeKey]).fileSize)
       frames = media.frameCount(at: rate)
       video = media.format
@@ -115,6 +117,9 @@ enum ProjectFile {
         candidates = [replacement]
       } else if let assetID, let folder {
         candidates = try [PortableProject.embeddedFile(in: folder, id: assetID, name: name)]
+          .compactMap { $0 }
+      } else if let photoImportID {
+        candidates = [PhotoImport.file(photoImportID, named: name), resolveBookmark()]
           .compactMap { $0 }
       } else {
         candidates = [resolveBookmark(), folder?.appendingPathComponent(name, isDirectory: false)]
@@ -200,7 +205,7 @@ enum ProjectFile {
       var assets = [UUID: Reference]()
       for file in media {
         guard (file.assetID != nil) == portable,
-          !portable || (file.bookmark == nil && (file.bytes ?? 0) > 0),
+          !portable || (file.bookmark == nil && file.photoImportID == nil && (file.bytes ?? 0) > 0),
           !file.name.isEmpty, file.name.utf8.count <= 1024,
           ![".", ".."].contains(file.name), !file.name.contains("/"), !file.name.contains("\0"),
           file.frames > 0, file.frames <= Int64(limit),

@@ -40,11 +40,13 @@ If Files grants access to just one document, EdiJoon may ask you to select its c
 
 ## Try your own media
 
-1. Choose **New Project → Import Media**. Select one or more movies or audio files in Files or Finder. On Mac, you can also drop files into the window.
+1. Choose **New Project**. On iPhone or iPad, tap **Photos** and select videos in timeline order, or tap **Files** for video and audio files. On Mac, choose **Import Media** or drop files into the window.
 2. The first import sets the starting timeline. Use **Import** on Mac or **+** on iPhone and iPad to add more clips. Later imports append video with linked sound on V1/A1 and standalone audio on A2. The two layers mix together. Undo removes the latest addition.
 3. Press **Play** or **Space**. Drag a selection to audition part of the edit. Check the waveform and try **Effects** to change the volume of a range.
 
-Keep the source files available when using linked projects and local drafts. The app reads them in place and leaves originals untouched. Compatibility depends on the tracks and codecs AVFoundation can play and compose. Try H.264/AAC in MP4, MOV, or a PCM WAV file.
+The Photos picker shares only the videos you select. EdiJoon stores a local copy of each imported video so a draft or linked project can reopen after you change or delete the original in Photos. These copies use device storage and remain after undo or project deletion because other projects can reference them. Use **Save a Copy with Media…** to transfer the edit to another device.
+
+Files and Finder imports stay in place. Keep those source files available for linked projects and local drafts. Compatibility depends on the tracks and codecs AVFoundation can play and compose. Try H.264/AAC in MP4, MOV, or a PCM WAV file.
 
 Mac automation can start a fresh process with absolute paths.
 
@@ -76,7 +78,9 @@ A portable copy includes the full audio and video files used in the timeline, in
 
 ## Export the edit
 
-Choose **Export** after importing media. Review the file name, resolution, frame rate and audio, then choose where to save the result. The entire timeline is rendered, including gaps, video effects and the edited audio mix. The export is a QuickTime movie with AAC sound when an audio track is present. Audio-only edits produce an M4A file. Cancelling during rendering leaves the destination untouched. On Mac, export protects source files, including clips retained for Undo. On iPhone and iPad, Files handles replacement confirmation. Choose a new name to preserve the original.
+Choose **Export** after importing media. Review the file name, resolution, frame rate and audio. On iPhone and iPad, choose **Photos → Save to Photos** to add a new movie to your library. Allow EdiJoon to add videos when prompted. You can always choose **Files** instead.
+
+EdiJoon renders the entire timeline, including gaps, video effects and the edited audio mix. The export is a QuickTime movie with AAC sound when an audio track is present. Audio-only edits produce an M4A file. Cancelling during rendering leaves the destination untouched. On Mac, export protects source files, including clips retained for Undo. On iPhone and iPad, Files handles replacement confirmation. Choose a new name to preserve the original.
 
 The first imported video sets the canvas and timeline clock. A 3840 × 2160 clip at 29.97 fps uses that resolution and the exact 30000/1001 rate. Portrait orientation is respected. Mixed formats fit inside the same canvas at their original speed. Variable-rate footage uses a constant project rate based on its nominal frame rate. The editor caps the live preview at 1080p. Export uses the project dimensions and reports unsupported formats if encoding fails.
 

@@ -103,6 +103,7 @@ extension URL {
   private var generatedName = false
   @Published private(set) var operation: String?
   @Published private(set) var progress: Double?
+  @Published private(set) var savingToPhotos = false
   @Published private var savedRevision: UInt64? = 0
   private var savedMarks: [Int: Set<Int>] = [:]
   private var job: Task<Void, Never>?
@@ -130,7 +131,10 @@ extension URL {
     savedRevision != studio.revision || savedMarks != skim.keys
   }
 
-  func cancel() { job?.cancel() }
+  func cancel() {
+    // A PhotoKit transaction can't be rolled back once submitted.
+    if !savingToPhotos { job?.cancel() }
+  }
 
   private func run(_ label: String, work: @escaping @MainActor () async throws -> Void) {
     guard !busy else { return }
@@ -327,22 +331,31 @@ extension URL {
     }
   }
 
-  func export(_ studio: Studio, skim: Skimmer, filename: String) {
+  func export(_ studio: Studio, skim: Skimmer, filename: String, photos: PhotoExport? = nil) {
     guard studio.imported, !busy else { return }
     let movie = studio.clips.contains(where: \.hasVideo)
+    guard movie || photos == nil else { return }
     let ext = movie ? "mov" : "m4a"
     let suggested = filename + "." + ext
     var destination: URL?
     #if os(macOS)
-      guard let chosen = Self.destination(suggested, type: movie ? .quickTimeMovie : .mpeg4Audio)
-      else { return }
-      destination = chosen
+      if photos == nil {
+        guard let chosen = Self.destination(suggested, type: movie ? .quickTimeMovie : .mpeg4Audio)
+        else { return }
+        destination = chosen
+      }
     #endif
     checkpoint(studio, skim: skim)
     run(movie ? "Exporting movie" : "Exporting audio") { [self] in
       let clips = studio.clips
       let protected = studio.retainedMediaURLs
       let format = studio.format
+      if let photos {
+        operation = "Checking Photos access"
+        try await photos.authorize()
+        try Task.checkCancellation()
+        operation = "Exporting movie"
+      }
       let target = try await ProjectStorage.prepareExport(destination, protecting: protected)
       let temp = try ProjectStorage.scratchFile(suggested, beside: destination)
       defer {
@@ -354,7 +367,14 @@ extension URL {
         await self?.report(value)
       }
       try Task.checkCancellation()
-      if let target {
+      if let photos {
+        savingToPhotos = true
+        defer { savingToPhotos = false }
+        progress = nil
+        operation = "Saving to Photos"
+        try await photos.save(temp)
+        studio.announce("Saved to Photos")
+      } else if let target {
         try await ProjectStorage.publish(temp, to: target)
         try await complete(target.url, kind: .media, studio: studio)
       } else {

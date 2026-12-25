@@ -1,10 +1,18 @@
 import SwiftUI
 import UniformTypeIdentifiers
+#if os(iOS)
+  import PhotosUI
+#endif
 
 struct TimelineRoom: View {
   @StateObject private var studio: Studio
   @StateObject var skim = Skimmer()
   @StateObject private var importer = MediaImport()
+  #if os(iOS)
+    @State private var choosingPhotos = false
+    @State private var photos: [PhotosPickerItem] = []
+    @State private var photoProjectID: UUID?
+  #endif
   @StateObject private var projects = ProjectWorkspace()
   @AppStorage(ProjectWorkspace.autosaveKey) private var autosave = true
   @AppStorage(LensSettings.enabledKey) private var lensEnabled = true
@@ -172,7 +180,9 @@ struct TimelineRoom: View {
           ProgressView().controlSize(.small)
         }
         Text(operation)
-        IconKey("xmark", "Cancel", hit: 32) { projects.cancel() }
+        if !projects.savingToPhotos {
+          IconKey("xmark", "Cancel", hit: 32) { projects.cancel() }
+        }
       }.font(.callout).padding(.horizontal, 14).frame(height: 42)
         .background(.regularMaterial, in: .capsule).padding(.bottom, 32)
     } else if importer.busy || playback.preparing {
@@ -203,8 +213,13 @@ struct TimelineRoom: View {
       )
       .disabled(importer.busy)
     case .empty:
-      EmptyProjectScreen(action: projectAction, importFiles: chooseFiles)
-        .disabled(importer.busy)
+      #if os(iOS)
+        EmptyProjectScreen(action: projectAction, importFiles: chooseFiles, importPhotos: choosePhotos)
+          .disabled(importer.busy)
+      #else
+        EmptyProjectScreen(action: projectAction, importFiles: chooseFiles)
+          .disabled(importer.busy)
+      #endif
     case .timeline: workspace
     }
   }
@@ -239,6 +254,11 @@ struct TimelineRoom: View {
         }
       }
       .onChange(of: studio.projectID) {
+        #if os(iOS)
+          // Opening a document through Files can replace the project under a picker.
+          choosingPhotos = false
+          photoProjectID = nil
+        #endif
         skim.stop()
         skim.clearRange()
         skim.viewport = TimeViewport()
@@ -268,6 +288,17 @@ struct TimelineRoom: View {
           return true
         } isTargeted: {
           droppingFiles = $0
+        }
+      #elseif os(iOS)
+        .photosPicker(
+          isPresented: $choosingPhotos, selection: $photos, maxSelectionCount: 4096,
+          selectionBehavior: .ordered, matching: .videos, preferredItemEncoding: .current
+        )
+        .onChange(of: photos) { _, selection in
+          guard !selection.isEmpty else { return }
+          photos = []
+          guard !projects.busy, photoProjectID == studio.projectID else { return }
+          importer.loadPhotos(selection, into: studio, imported: didImport)
         }
       #endif
       .fileImporter(
@@ -385,21 +416,38 @@ struct TimelineRoom: View {
     }
   }
   func chooseFiles() {
-    guard !projects.busy else { return }
+    guard !projects.busy, !importer.busy else { return }
     idle()
     projects.picker = .media
     importer.choosing = true
   }
   func loadFiles(_ files: [URL]) {
     idle()
-    importer.load(files, into: studio) {
-      skim.clearRange()
-      skim.stop()
-      skim.moveTool = false
-      skim.viewport = TimeViewport()
-      focus = MonitorFocus()
-    }
+    importer.load(files, into: studio, imported: didImport)
   }
+  func didImport() {
+    skim.clearRange()
+    skim.stop()
+    skim.moveTool = false
+    skim.viewport = TimeViewport()
+    focus = MonitorFocus()
+  }
+
+  #if os(iOS)
+    private func choosePhotos() {
+      guard !projects.busy, !importer.busy else { return }
+      idle()
+      photoProjectID = studio.projectID
+      choosingPhotos = true
+    }
+
+    @ViewBuilder private var importChoices: some View {
+      Button("Import from Photos", systemImage: "photo.on.rectangle", action: choosePhotos)
+        .keyboardShortcut("i", modifiers: [.command, .shift])
+      Button("Import from Files", systemImage: "folder", action: chooseFiles)
+        .keyboardShortcut("i")
+    }
+  #endif
   var monitorCommands: MonitorActions? {
     guard !help, !studio.sheet, !projects.busy, projects.page == nil, !importer.busy else {
       return nil
@@ -512,7 +560,11 @@ struct TimelineRoom: View {
           Button("Save a Copy with Media…", systemImage: "shippingbox") { projectAction(.portable) }
         }
         Divider()
-        Button("Import video or audio…", action: chooseFiles).disabled(importer.busy)
+        #if os(iOS)
+          importChoices.disabled(importer.busy)
+        #else
+          Button("Import video or audio…", action: chooseFiles).disabled(importer.busy)
+        #endif
         Button("Export…", systemImage: "square.and.arrow.up") { projectAction(.export) }.disabled(
           !studio.imported)
         Button("Settings…", systemImage: "gearshape") { projectAction(.settings) }
@@ -561,13 +613,27 @@ struct TimelineRoom: View {
           d.ink.opacity(0.075), in: .rect(cornerRadius: 9))
       }.menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
         .accessibilityLabel("Project, viewer and timeline options")
-      if compact || w < 800 {
-        IconKey("plus.square.fill", "Import video or audio", size: 18, hit: 35, action: chooseFiles)
-          .foregroundStyle(d.focus).keyboardShortcut("i").disabled(importer.busy)
-      } else {
-        Pill("Import", "plus", bg: d.focus, ink: d.surface, action: chooseFiles)
-          .keyboardShortcut("i").disabled(importer.busy)
-      }
+      #if os(iOS)
+        Menu { importChoices } label: {
+          if compact || w < 800 {
+            Image(systemName: "plus.square.fill").font(.system(size: 18, weight: .medium))
+              .frame(width: 35, height: 44).foregroundStyle(d.focus).contentShape(.rect)
+          } else {
+            Label("Import", systemImage: "plus").font(.system(size: 13, weight: .semibold))
+              .foregroundStyle(d.surface).padding(.horizontal, 15).frame(height: 36)
+              .background(d.focus, in: .capsule)
+          }
+        }.buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+          .accessibilityLabel("Import video or audio").disabled(importer.busy)
+      #else
+        if compact || w < 800 {
+          IconKey("plus.square.fill", "Import video or audio", size: 18, hit: 35, action: chooseFiles)
+            .foregroundStyle(d.focus).keyboardShortcut("i").disabled(importer.busy)
+        } else {
+          Pill("Import", "plus", bg: d.focus, ink: d.surface, action: chooseFiles)
+            .keyboardShortcut("i").disabled(importer.busy)
+        }
+      #endif
       Spacer()
       if compact { pairControls(true) }
       IconKey("arrow.uturn.backward", "Undo", hit: 34) {
@@ -859,7 +925,7 @@ struct TimelineRoom: View {
         Divider()
         helpRow(
           "plus.square", "Import video or audio",
-          "Choose local media with + or ⌘I, or drop files into the Mac editor. The first import replaces the sample reel. Video and its sound append to V1 and A1. Audio files append to A2. Undo reverses a batch. Keep originals available for reopening."
+          "Use + to choose Photos or Files on iPhone and iPad. On Mac, press ⌘I or drop files into the editor. The first import replaces the sample reel. Video and its sound append to V1 and A1. Audio files append to A2. Undo reverses a batch. Keep originals available for reopening."
         )
         helpRow(
           "folder", "Projects and export",

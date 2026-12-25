@@ -158,7 +158,10 @@ private func bundledIDs(_ package: URL) throws -> Set<String> {
   let data = try await ProjectFile.savePortable(
     studio.snapshotForSaving(), to: url, updating: false)
   let original = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
-  for damage in [["name": "../\(audio.name)"], ["assetID": "../../outside"], ["bookmark": "AAA="]] {
+  for damage in [
+    ["name": "../\(audio.name)"], ["assetID": "../../outside"], ["bookmark": "AAA="],
+    ["photoImportID": UUID().uuidString],
+  ] {
     var json = original
     var entries = try #require(json["media"] as? [[String: Any]])
     for (key, value) in damage { entries[0][key] = value }
