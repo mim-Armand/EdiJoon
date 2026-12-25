@@ -9,12 +9,33 @@ final class PhotoImport: Transferable {
   let url: URL
   private let committed = Mutex(false)
 
+  static let library = URL.applicationSupportDirectory
+    .appendingPathComponent(Bundle.main.bundleIdentifier ?? "EdiJoon", isDirectory: true)
+    .appendingPathComponent("Photo Imports", isDirectory: true)
+
+  /// The data container can move across app updates or device restores.
+  /// Only persist the UUID of an immediate child of our own library.
+  static func identifier(for url: URL, in root: URL = library) -> UUID? {
+    let directory = url.deletingLastPathComponent()
+    guard let id = UUID(uuidString: directory.lastPathComponent),
+      directory.deletingLastPathComponent().standardizedFileURL.path == root.standardizedFileURL.path
+    else { return nil }
+    return id
+  }
+
+  static func file(_ id: UUID, named name: String, in root: URL = library) -> URL? {
+    guard !name.isEmpty, !name.hasPrefix("."), !name.contains("/"), !name.contains("\0") else {
+      return nil
+    }
+    let directory = root.appendingPathComponent(id.uuidString, isDirectory: true)
+    guard (try? directory.resourceValues(forKeys: [.isSymbolicLinkKey]))?.isSymbolicLink == false
+    else { return nil }
+    return directory.appendingPathComponent(name, isDirectory: false)
+  }
+
   static var transferRepresentation: some TransferRepresentation {
     FileRepresentation(importedContentType: .movie) { received in
-      let library = URL.applicationSupportDirectory
-        .appendingPathComponent(Bundle.main.bundleIdentifier ?? "EdiJoon", isDirectory: true)
-        .appendingPathComponent("Photo Imports", isDirectory: true)
-      return try PhotoImport(copying: received.file, into: library)
+      try PhotoImport(copying: received.file, into: library)
     }
   }
 

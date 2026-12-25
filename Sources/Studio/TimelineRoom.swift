@@ -11,6 +11,7 @@ struct TimelineRoom: View {
   #if os(iOS)
     @State private var choosingPhotos = false
     @State private var photos: [PhotosPickerItem] = []
+    @State private var photoProjectID: UUID?
   #endif
   @StateObject private var projects = ProjectWorkspace()
   @AppStorage(ProjectWorkspace.autosaveKey) private var autosave = true
@@ -253,6 +254,11 @@ struct TimelineRoom: View {
         }
       }
       .onChange(of: studio.projectID) {
+        #if os(iOS)
+          // Opening a document through Files can replace the project under a picker.
+          choosingPhotos = false
+          photoProjectID = nil
+        #endif
         skim.stop()
         skim.clearRange()
         skim.viewport = TimeViewport()
@@ -291,7 +297,7 @@ struct TimelineRoom: View {
         .onChange(of: photos) { _, selection in
           guard !selection.isEmpty else { return }
           photos = []
-          guard !projects.busy else { return }
+          guard !projects.busy, photoProjectID == studio.projectID else { return }
           importer.loadPhotos(selection, into: studio, imported: didImport)
         }
       #endif
@@ -431,6 +437,7 @@ struct TimelineRoom: View {
     private func choosePhotos() {
       guard !projects.busy, !importer.busy else { return }
       idle()
+      photoProjectID = studio.projectID
       choosingPhotos = true
     }
 

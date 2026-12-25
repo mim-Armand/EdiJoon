@@ -53,6 +53,29 @@ private func photoImportFolder() throws -> URL {
   }
 }
 
+@Test func photosReferencesFollowTheLibraryWithoutAcceptingPathsFromAProject() async throws {
+  let files = FileManager.default
+  let folder = try photoImportFolder()
+  defer { try? files.removeItem(at: folder) }
+  let original = folder.appendingPathComponent("Original", isDirectory: true)
+  let restored = folder.appendingPathComponent("Restored", isDirectory: true)
+  let movie = try await MediaFixtures.movie()
+  let local = try PhotoImport(copying: movie.url, into: original)
+  local.commit()
+  let id = try #require(PhotoImport.identifier(for: local.url, in: original))
+  #expect(PhotoImport.identifier(for: local.url, in: restored) == nil)
+  try files.moveItem(at: original, to: restored)
+  let name = local.url.lastPathComponent
+  let relocated = try #require(PhotoImport.file(id, named: name, in: restored))
+  #expect(files.contentsEqual(atPath: relocated.path, andPath: movie.url.path))
+  #expect(PhotoImport.file(id, named: "../other.mov", in: restored) == nil)
+  let alias = UUID()
+  try files.createSymbolicLink(
+    at: restored.appendingPathComponent(alias.uuidString),
+    withDestinationURL: relocated.deletingLastPathComponent())
+  #expect(PhotoImport.file(alias, named: name, in: restored) == nil)
+}
+
 @Test func cancelledPhotosImportDropsCopiesAndLeavesOriginalIntact() async throws {
   let library = try photoImportFolder()
   let files = FileManager.default
