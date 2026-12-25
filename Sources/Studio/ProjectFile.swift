@@ -42,20 +42,27 @@ enum ProjectFile {
 
   /// Saving stores one reference per source, even when an edit contains
   /// hundreds of cuts from it. A bookmark follows moves on the same device.
-  private struct Reference: Codable {
+  private struct Reference: Codable, Equatable {
     let name: String
     let bookmark: Data?
+    let assetID: UUID?
     let bytes: Int?
     let frames: Int64
     let video: VideoFormat?
     let audio: Bool
 
-    init(_ media: MediaSource, rate: FrameRate) {
+    init(_ media: MediaSource, rate: FrameRate, asset: PortableProject.Asset?) {
       name = media.name
-      bytes = try? media.url.resourceValues(forKeys: [.fileSizeKey]).fileSize
+      assetID = asset?.id
+      bytes = asset?.bytes ?? (try? media.url.resourceValues(forKeys: [.fileSizeKey]).fileSize)
       frames = media.frameCount(at: rate)
       video = media.format
       audio = media.hasAudio
+      if asset != nil {
+        // A portable document must not disclose local URLs or access grants.
+        bookmark = nil
+        return
+      }
       #if os(macOS)
         let scoped = try? media.url.bookmarkData(
           options: [
@@ -95,6 +102,9 @@ enum ProjectFile {
       let candidates: [URL]
       if let replacement {
         candidates = [replacement]
+      } else if let assetID, let folder {
+        candidates = try [PortableProject.embeddedFile(in: folder, id: assetID, name: name)]
+          .compactMap { $0 }
       } else {
         candidates = [resolveBookmark(), folder?.appendingPathComponent(name, isDirectory: false)]
           .compactMap { $0 }
@@ -109,7 +119,7 @@ enum ProjectFile {
           info.isRegularFile == true, info.isSymbolicLink != true,
           // Locate can explicitly select an imported file on a mounted network share.
           ProjectFile.acceptsVolume(
-            isLocal: info.volumeIsLocal, explicitlyChosen: replacement != nil)
+            isLocal: info.volumeIsLocal, explicitlyChosen: replacement != nil || assetID != nil)
         else { continue }
         // Don't silently substitute unrelated footage with a matching name.
         if replacement == nil, let bytes, info.fileSize != bytes { continue }
@@ -163,21 +173,30 @@ enum ProjectFile {
 
     /// Validate the entire edit before opening referenced files or handing
     /// values to the C++ timeline. Subtract before comparing to avoid overflow.
-    func validate() throws {
-      guard version == 1 else { throw Failure.unsupportedVersion }
+    func validate(portable: Bool) throws {
+      guard version == (portable ? 2 : 1) else { throw Failure.unsupportedVersion }
       guard (1...4096).contains(clips.count), media.count <= clips.count,
         selected == -1 || clips.indices.contains(selected),
         format?.isValid != false, !media.isEmpty || format == nil
       else { throw Failure.invalid }
       let rate = format?.rate ?? .standard
       let limit = rate.frameLimit
+      var assets = [UUID: Reference]()
       for file in media {
-        guard !file.name.isEmpty, file.name.utf8.count <= 1024,
+        guard (file.assetID != nil) == portable,
+          !portable || (file.bookmark == nil && (file.bytes ?? 0) > 0),
+          !file.name.isEmpty, file.name.utf8.count <= 1024,
           ![".", ".."].contains(file.name), !file.name.contains("/"), !file.name.contains("\0"),
           file.frames > 0, file.frames <= Int64(limit),
           file.video?.isValid != false, file.video == nil || format != nil,
           file.video != nil || file.audio
         else { throw Failure.invalid }
+        if let id = file.assetID {
+          // Several timeline sources may share one asset, but never claim
+          // different filenames or track metadata for the same identity.
+          if let original = assets[id], original != file { throw Failure.invalid }
+          assets[id] = file
+        }
       }
       var ids = Set<Int>()
       var used = Set<Int>()
@@ -210,6 +229,12 @@ enum ProjectFile {
   }
 
   static func encode(_ snapshot: ProjectSnapshot) async throws -> Data {
+    try encode(snapshot, assets: nil)
+  }
+
+  private static func encode(_ snapshot: ProjectSnapshot, assets: [UUID: PortableProject.Asset]?)
+    throws -> Data
+  {
     guard snapshot.clips.count == snapshot.unmuteGains.count,
       (1...4096).contains(snapshot.clips.count), snapshot.format?.isValid != false
     else { throw Failure.invalid }
@@ -233,7 +258,9 @@ enum ProjectFile {
         if ids[clip.art] == nil {
           originals[clip.art] = source
           ids[clip.art] = firstSource + references.count
-          references.append(Reference(source, rate: rate))
+          let asset = assets?[source.id]
+          guard assets == nil || asset != nil else { throw Failure.invalid }
+          references.append(Reference(source, rate: rate, asset: asset))
         }
       } else {
         ids[clip.art] = clip.art
@@ -249,9 +276,10 @@ enum ProjectFile {
       if let id = ids[source] { marks[id] = positions.sorted() }
     }
     let archive = Archive(
-      version: 1, format: snapshot.format, playhead: snapshot.playhead, selected: snapshot.selected,
+      version: assets == nil ? 1 : 2, format: snapshot.format, playhead: snapshot.playhead,
+      selected: snapshot.selected,
       media: references, clips: edits, marks: marks)
-    try archive.validate()
+    try archive.validate(portable: assets != nil)
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.sortedKeys]
     let data = try encoder.encode(archive)
@@ -267,7 +295,7 @@ enum ProjectFile {
     url.isFileURL && (url.host?.isEmpty != false || url.host == "localhost")
   }
 
-  private static func decode(_ url: URL) throws -> Archive {
+  static func manifestData(_ url: URL) throws -> Data {
     // Reusing a URL after an atomic save can return the previous file's cached size.
     var fresh = url
     fresh.removeAllCachedResourceValues()
@@ -278,19 +306,67 @@ enum ProjectFile {
     defer { try? handle.close() }
     let data = try handle.read(upToCount: min(byteLimit, info.fileSize ?? byteLimit) + 1) ?? Data()
     guard data.count <= byteLimit else { throw Failure.tooLarge }
+    return data
+  }
+
+  private static func decode(_ data: Data, portable: Bool) throws -> Archive {
     guard let archive = try? JSONDecoder().decode(Archive.self, from: data) else {
       throw Failure.invalid
     }
-    try archive.validate()
+    try archive.validate(portable: portable)
     return archive
   }
 
+  static func manifestURL(_ url: URL) -> URL {
+    PortableProject.isPackage(url)
+      ? url.appendingPathComponent("Project.json", isDirectory: false) : url
+  }
+
+  @discardableResult
+  static func savePortable(
+    _ snapshot: ProjectSnapshot, to url: URL, updating: Bool, expectedManifest: Data? = nil,
+    progress: @escaping @Sendable (Double) async -> Void = { _ in }
+  ) async throws -> Data {
+    try Task.checkCancellation()
+    guard isLocal(url), PortableProject.isPackage(url) else { throw Failure.invalid }
+    let scoped = url.startAccessingSecurityScopedResource()
+    defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+    // Keep the source file grants alive until the last original has been copied.
+    defer { withExtendedLifetime(snapshot) {} }
+    let previous: Data?
+    if updating {
+      try PortableProject.validateLayout(url)
+      let current = try manifestData(manifestURL(url))
+      guard expectedManifest == nil || current == expectedManifest else {
+        throw PortableProject.Failure.changed
+      }
+      _ = try decode(current, portable: true)
+      previous = current
+    } else {
+      try PortableProject.validateNewDestination(url)
+      previous = nil
+    }
+    let plan = try PortableProject(snapshot, updating: updating ? url : nil)
+    let data = try encode(snapshot, assets: plan.assets)
+    try await plan.write(data, to: url, replacing: previous, progress: progress)
+    return data
+  }
+
   static func read(_ url: URL, replacements: [Int: URL] = [:]) async throws -> ProjectSnapshot {
+    try await readVersioned(url, replacements: replacements).snapshot
+  }
+
+  static func readVersioned(_ url: URL, replacements: [Int: URL] = [:]) async throws
+    -> (snapshot: ProjectSnapshot, manifest: Data)
+  {
     try Task.checkCancellation()
     guard isLocal(url) else { throw Failure.invalid }
     let scoped = url.startAccessingSecurityScopedResource()
     defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-    let archive = try decode(url)
+    let portable = PortableProject.isPackage(url)
+    if portable { try PortableProject.validateLayout(url) }
+    let manifest = try manifestData(manifestURL(url))
+    let archive = try decode(manifest, portable: portable)
     let rate = archive.format?.rate ?? .standard
     // Equal-duration recordings can have identical metadata and file sizes.
     // When several sources share a name, only bookmarks or Locate can disambiguate.
@@ -299,11 +375,20 @@ enum ProjectFile {
       counts[reference.name.lowercased(), default: 0] += 1
     }
     var media: [Int: MediaSource] = [:]
+    var embedded: [UUID: MediaSource] = [:]
     for (index, reference) in archive.media.enumerated() {
+      try Task.checkCancellation()
       let id = firstSource + index
+      if let assetID = reference.assetID, let opened = embedded[assetID] {
+        media[id] = opened
+        continue
+      }
       let uniqueName = nameCounts[reference.name.lowercased()] == 1
-      media[id] = try await reference.open(
-        in: uniqueName ? folder : nil, id: id, replacement: replacements[id], rate: rate)
+      let directory = portable ? url : (uniqueName ? folder : nil)
+      let opened = try await reference.open(
+        in: directory, id: id, replacement: replacements[id], rate: rate)
+      media[id] = opened
+      if let assetID = reference.assetID { embedded[assetID] = opened }
     }
     try Task.checkCancellation()
     let clips = archive.clips.map { edit in
@@ -315,8 +400,9 @@ enum ProjectFile {
         look: VideoLook(rawValue: edit.look) ?? .original,
         sourceFrames: source?.frameCount(at: rate) ?? 150, media: source, rate: rate)
     }
-    return ProjectSnapshot(
+    let snapshot = ProjectSnapshot(
       clips: clips, format: archive.format, playhead: archive.playhead, selected: archive.selected,
       unmuteGains: archive.clips.map(\.unmuteGain), marks: archive.marks.mapValues { Set($0) })
+    return (snapshot, manifest)
   }
 }

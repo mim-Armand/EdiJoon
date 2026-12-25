@@ -18,7 +18,12 @@ private func storageFolder() throws -> URL {
   let file = folder.appendingPathComponent("A cut.edijoon")
   let studio = Studio(motion: true, independent: true)
   let skim = Skimmer()
-  let workspace = ProjectWorkspace()
+  let suite = "EdiJoon.Tests." + UUID().uuidString
+  let defaults = try #require(UserDefaults(suiteName: suite))
+  defer { defaults.removePersistentDomain(forName: suite) }
+  let workspace = ProjectWorkspace(
+    recents: RecentProjects(defaults: defaults),
+    draftFolder: folder.appendingPathComponent("Drafts"))
   #expect(!workspace.dirty(studio, skim))
   try await ProjectStorage.save(ProjectFile.encode(studio.snapshotForSaving()), to: file)
   workspace.request(.open(file), studio: studio, skim: skim)

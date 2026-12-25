@@ -4,7 +4,7 @@ import SwiftUI
 
 /// Retain the file grant for readers, preview jobs and undo history. Work
 /// with original media in place, without copying it into the app or RAM.
-private final class FileAccess: @unchecked Sendable {
+final class FileAccess: @unchecked Sendable {
   let url: URL
   private let scoped: Bool
   init(_ url: URL) {

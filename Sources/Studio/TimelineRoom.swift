@@ -6,6 +6,7 @@ struct TimelineRoom: View {
   @StateObject var skim = Skimmer()
   @StateObject private var importer = MediaImport()
   @StateObject private var projects = ProjectWorkspace()
+  @AppStorage(ProjectWorkspace.autosaveKey) private var autosave = true
   @AppStorage(LensSettings.enabledKey) private var lensEnabled = true
   @AppStorage(LensSettings.strengthKey) private var lensStrength = 1.0
   @StateObject private var playback = MediaPlayback()
@@ -196,7 +197,7 @@ struct TimelineRoom: View {
       .disabled(studio.sheet || help || projects.page != nil)
       .modifier(ProjectDialogs(workspace: projects, studio: studio, skim: skim, importer: importer))
       .onOpenURL { url in
-        if url.pathExtension.lowercased() == "edijoon", !importer.busy {
+        if url.isEdiJoonProject, !importer.busy {
           idle()
           projects.request(.open(url), studio: studio, skim: skim)
         }
@@ -220,7 +221,7 @@ struct TimelineRoom: View {
           guard !importer.busy, !projects.busy, !urls.isEmpty, urls.allSatisfy(\.isFileURL) else {
             return false
           }
-          if urls.count == 1, let file = urls.first, file.pathExtension.lowercased() == "edijoon" {
+          if urls.count == 1, let file = urls.first, file.isEdiJoonProject {
             idle()
             projects.request(.open(file), studio: studio, skim: skim)
           } else {
@@ -268,7 +269,12 @@ struct TimelineRoom: View {
       }
       .sheet(isPresented: $studio.sheet) { AgentReview(studio: studio) }
       .sheet(isPresented: $help) { guide }
+      .onChange(of: autosave, initial: true) {
+        projects.configureAutosave(autosave && !capture, studio: studio, skim: skim)
+      }
+      .onChange(of: skim.keys) { projects.edited(studio, skim: skim) }
       .onChange(of: studio.revision) {
+        projects.edited(studio, skim: skim)
         pin = nil
         placement = nil
         skim.clearRange()
@@ -280,6 +286,7 @@ struct TimelineRoom: View {
         if phase == .background {
           studio.playing = false
           playback.pause()
+          projects.background(studio, skim: skim)
         }
       }
       .onDisappear {
@@ -325,6 +332,9 @@ struct TimelineRoom: View {
     case .open:
       projects.picker = .project
       importer.choosing = true
+    case .recents: projects.page = .recents
+    case .recent(let entry): projects.request(.recent(entry), studio: studio, skim: skim)
+    case .portable: if studio.imported { projects.page = .portable }
     case .save, .saveAs: projects.save(studio, skim: skim, asCopy: action == .saveAs)
     case .export: if studio.imported { projects.page = .export }
     case .settings: projects.page = .settings
@@ -444,13 +454,17 @@ struct TimelineRoom: View {
         }.frame(width: 66, alignment: .leading)
       }
       Menu {
-        Text((projects.name ?? "Untitled") + (projects.dirty(studio, skim) ? " • Edited" : ""))
+        Text((projects.name ?? "Untitled") + " · " + projects.status(studio, skim))
         if let format = studio.format { Text(format.label) }
         Divider()
         Button("New Project", systemImage: "doc") { projectAction(.new) }
         Button("Open Project…", systemImage: "folder") { projectAction(.open) }
+        Button("Open Recent…", systemImage: "clock.arrow.circlepath") { projectAction(.recents) }
         Button("Save Project", systemImage: "square.and.arrow.down") { projectAction(.save) }
         Button("Save Project As…", systemImage: "doc.on.doc") { projectAction(.saveAs) }
+        if studio.imported {
+          Button("Save a Copy with Media…", systemImage: "shippingbox") { projectAction(.portable) }
+        }
         Divider()
         Button("Import video or audio…", action: chooseFiles).disabled(importer.busy)
         Button("Export…", systemImage: "square.and.arrow.up") { projectAction(.export) }.disabled(
@@ -490,7 +504,12 @@ struct TimelineRoom: View {
           Text(projects.name ?? "EdiJoon").font(.system(size: 14, weight: .semibold))
             .lineLimit(1).truncationMode(.middle).frame(
               maxWidth: projects.name == nil ? nil : compact ? 75 : 135)
-          if projects.dirty(studio, skim) { Circle().fill(d.focus).frame(width: 5, height: 5) }
+          if projects.autosaveIssue != nil {
+            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+              .accessibilityLabel("Autosave failed")
+          } else if projects.dirty(studio, skim) {
+            Circle().fill(d.focus).frame(width: 5, height: 5)
+          }
           Image(systemName: "chevron.down").font(.system(size: 10, weight: .medium))
         }.padding(.horizontal, 10).frame(height: 32).background(
           d.ink.opacity(0.075), in: .rect(cornerRadius: 9))

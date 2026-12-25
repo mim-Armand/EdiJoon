@@ -3,6 +3,7 @@ import SwiftUI
 struct EditorSettings: View {
   @Environment(\.dismiss) private var dismiss
   @Environment(\.accessibilityReduceMotion) private var reducedMotion
+  @AppStorage(ProjectWorkspace.autosaveKey) private var autosave = true
   @AppStorage(LensSettings.enabledKey) private var enabled = true
   @AppStorage(LensSettings.strengthKey) private var strength = 1.0
   private let design = TimelineDesign.tandem
@@ -20,6 +21,16 @@ struct EditorSettings: View {
       .padding(.horizontal, 22).padding(.top, 22).padding(.bottom, 18)
       ScrollView {
         VStack(alignment: .leading, spacing: 14) {
+          Label("Projects", systemImage: "folder")
+            .font(.headline).foregroundStyle(design.focus)
+          VStack(alignment: .leading, spacing: 8) {
+            Toggle("Autosave", isOn: $autosave)
+              .font(.body.weight(.medium)).toggleStyle(.switch)
+            Text(
+              "Save edits after a short pause. Find untitled projects in Open Recent → Drafts on this device."
+            )
+            .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+          }.padding(16).background(design.ink.opacity(0.055), in: .rect(cornerRadius: 16))
           Label("Timeline", systemImage: "rectangle.split.3x1")
             .font(.headline).foregroundStyle(design.focus)
           VStack(alignment: .leading, spacing: 16) {
@@ -68,9 +79,9 @@ struct EditorSettings: View {
     .tint(design.focus).background(design.surface)
     .environment(\.colorScheme, .dark)
     #if os(macOS)
-      .frame(width: 480, height: 456)
+      .frame(width: 480, height: 620)
     #else
-      .presentationDetents([.height(520), .large])
+      .presentationDetents([.height(670), .large])
       .presentationDragIndicator(.visible)
     #endif
   }
