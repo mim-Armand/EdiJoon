@@ -1,8 +1,14 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct TimelineRoom: View {
   @StateObject var studio = Studio(motion: true, independent: true)
   @StateObject var skim = Skimmer()
+  @StateObject private var importer = MediaImport()
+  @StateObject private var playback = MediaPlayback()
+  @Environment(\.scenePhase) private var phase
+  @State private var droppingFiles = false
+  @State private var handledLaunchFiles = false
   let d: TimelineDesign = .tandem
   var desktop = false
   var capture = false
@@ -16,7 +22,7 @@ struct TimelineRoom: View {
   var solo: Bool { focus.pane != nil }
   @State private var pin: ReelFrame?
   @Environment(\.accessibilityReduceMotion) private var reduced
-  var body: some View {
+  private var workspace: some View {
     GeometryReader { geo in
       let compact = geo.size.width < 700
       let short = geo.size.height < 535
@@ -35,14 +41,14 @@ struct TimelineRoom: View {
         layerOverride: layered, independent: studio.independent,
         audioExpanded: audioExpanded, audioFocus: skim.audioFocus)
       let map = skim.map(studio, d, width: railW)
-      let parked = ReelFrame(studio.playheadFrame, in: studio.clips)
       let view = skim.pointer.map { x in
         let frame = map.frame(at: x)
         return ReelFrame(frame, in: studio.clips, skimLayer: skim.skimLayer)
       }
       let shots = ShotComparison(
-        clips: studio.clips, playhead: parked.time, preview: view, pin: pin?.time,
-        pinIndex: pin?.index, program: studio.program)
+        clips: studio.clips, playhead: studio.playheadFrame, preview: view, pin: pin?.time,
+        pinIndex: pin?.index, program: studio.program, lookup: studio.lookup,
+        playing: studio.playing)
       let shortBar: CGFloat = compact ? 47 : 50
       let controls = short ? shortBar : bar
       let mH =
@@ -54,7 +60,7 @@ struct TimelineRoom: View {
         VStack(spacing: 0) {
           if !focus.fullWindow { header(compact, w).frame(height: head) }
           PairedMonitor(
-            d: d, shots: shots,
+            d: d, shots: shots, livePlayer: playback.active ? playback.player : nil,
             showCuts: showCuts, focus: $focus, placing: placement != nil,
             seek: { frame in
               idle()
@@ -121,16 +127,43 @@ struct TimelineRoom: View {
       .onAppear {
         skim.reduced = reduced
         skim.setUp(studio, design: d, width: railW, reviewing: reviewing)
+        if !capture && !handledLaunchFiles {
+          handledLaunchFiles = true
+          let args = CommandLine.arguments.dropFirst()
+          if args.first == "--import" {
+            let files = args.dropFirst().prefix { $0.hasPrefix("/") }.map {
+              URL(fileURLWithPath: $0)
+            }
+            if !files.isEmpty { loadFiles(files) }
+          }
+        }
       }
       .onChange(of: geo.size) { skim.stop() }
       .onChange(of: reduced) { skim.reduced = reduced }
-      .overlay(alignment: .bottom) {
-        if let message = studio.notice {
-          Text(message).font(.callout).padding(12).background(.regularMaterial, in: .capsule)
-            .shadow(radius: 6).padding(.bottom, 32).allowsHitTesting(false)
+      .overlay(alignment: .bottom) { progress }
+    }
+  }
+
+  @ViewBuilder private var progress: some View {
+    if importer.busy || playback.preparing {
+      HStack(spacing: 10) {
+        ProgressView().controlSize(.small)
+        if importer.busy {
+          Text("Importing \(importer.completed) of \(importer.total)").monospacedDigit()
+          IconKey("xmark", "Cancel import", hit: 32) { importer.cancel() }
+        } else {
+          Text("Preparing playback")
         }
-      }
-    }.environment(\.colorScheme, .dark)
+      }.font(.callout).padding(.horizontal, 14).frame(height: 40)
+        .background(.regularMaterial, in: .capsule).padding(.bottom, 32)
+    } else if let message = studio.notice {
+      Text(message).font(.callout).padding(12).background(.regularMaterial, in: .capsule)
+        .shadow(radius: 6).padding(.bottom, 32).allowsHitTesting(false)
+    }
+  }
+
+  var body: some View {
+    workspace.environment(\.colorScheme, .dark)
       .transaction {
         if reduced || capture {
           $0.disablesAnimations = true
@@ -138,6 +171,47 @@ struct TimelineRoom: View {
         }
       }
       .disabled(studio.sheet || help)
+      .overlay {
+        if droppingFiles {
+          RoundedRectangle(cornerRadius: 12).strokeBorder(d.focus, lineWidth: 3)
+            .background(d.focus.opacity(0.08)).allowsHitTesting(false)
+        }
+      }
+      .dropDestination(for: URL.self) { urls, _ in
+        guard !importer.busy, !urls.isEmpty, urls.allSatisfy(\.isFileURL) else { return false }
+        loadFiles(urls)
+        return true
+      } isTargeted: {
+        droppingFiles = $0
+      }
+      .fileImporter(
+        isPresented: $importer.choosing, allowedContentTypes: [.movie, .audio],
+        allowsMultipleSelection: true
+      ) { result in
+        switch result {
+        case .success(let files): loadFiles(files)
+        case .failure(let error):
+          if (error as? CocoaError)?.code != .userCancelled {
+            importer.problem = error.localizedDescription
+          }
+        }
+      }
+      .alert(
+        importer.problem != nil ? "Import issue" : "Playback issue",
+        isPresented: Binding(
+          get: { importer.problem != nil || playback.problem != nil },
+          set: {
+            if !$0 {
+              importer.problem = nil
+              playback.problem = nil
+            }
+          }
+        )
+      ) {
+        Button("OK", role: .cancel) {}
+      } message: {
+        Text(importer.problem ?? playback.problem ?? "")
+      }
       .sheet(isPresented: $studio.sheet) { AgentReview(studio: studio) }
       .sheet(isPresented: $help) { guide }
       .onChange(of: studio.revision) {
@@ -148,8 +222,33 @@ struct TimelineRoom: View {
         skim.follow(studio)
       }
       .onChange(of: studio.playheadFrame) { skim.follow(studio) }
+      .onChange(of: phase) {
+        if phase == .background {
+          studio.playing = false
+          playback.pause()
+        }
+      }
+      .onDisappear {
+        importer.cancel()
+        studio.playing = false
+        playback.reset()
+      }
+      .task(id: studio.revision) {
+        await playback.prepare(studio) { skim.selection.value }
+      }
       .task(id: studio.playing) {
-        guard studio.playing else { return }
+        guard studio.playing else {
+          playback.pause()
+          return
+        }
+        if studio.imported {
+          if playback.player.currentItem == nil && !playback.preparing {
+            await playback.prepare(studio) { skim.selection.value }
+          } else {
+            playback.play(studio, selection: skim.selection.value)
+          }
+          return
+        }
         if studio.time >= studio.duration { studio.seek(0) }
         let clock = ContinuousClock()
         var last = clock.now
@@ -162,6 +261,20 @@ struct TimelineRoom: View {
           last = now
         }
       }
+  }
+  func chooseFiles() {
+    idle()
+    importer.choosing = true
+  }
+  func loadFiles(_ files: [URL]) {
+    idle()
+    importer.load(files, into: studio) {
+      skim.clearRange()
+      skim.stop()
+      skim.moveTool = false
+      skim.viewport = TimeViewport()
+      focus = MonitorFocus()
+    }
   }
   var monitorCommands: MonitorActions? {
     guard !help, !studio.sheet else { return nil }
@@ -210,7 +323,9 @@ struct TimelineRoom: View {
     }
     pin =
       pin == nil
-      ? ReelFrame(studio.playheadFrame, in: studio.clips, preferring: studio.selected) : nil
+      ? ReelFrame(
+        studio.playheadFrame, in: studio.clips, preferring: studio.selected, lookup: studio.lookup)
+      : nil
     studio.announce(pin == nil ? "Reference released" : "Pinned " + stamp(studio.frameTime))
   }
   func pairKey(
@@ -255,6 +370,14 @@ struct TimelineRoom: View {
         }.frame(width: 66, alignment: .leading)
       }
       Menu {
+        Button("Import video or audio…", action: chooseFiles).disabled(importer.busy)
+        if compact && w <= 342 {
+          Button("Gesture guide") {
+            idle()
+            help = true
+          }
+        }
+        Divider()
         if solo { Button("Restore comparison") { toggleProgram() } }
         Menu("Maximize") {
           ForEach(MonitorPane.allCases, id: \.self) { pane in
@@ -285,6 +408,13 @@ struct TimelineRoom: View {
           d.ink.opacity(0.075), in: .rect(cornerRadius: 9))
       }.menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
         .accessibilityLabel("Viewer and timeline options")
+      if compact || w < 800 {
+        IconKey("plus.square.fill", "Import video or audio", size: 18, hit: 35, action: chooseFiles)
+          .foregroundStyle(d.focus).keyboardShortcut("i").disabled(importer.busy)
+      } else {
+        Pill("Import", "plus", bg: d.focus, ink: d.surface, action: chooseFiles)
+          .keyboardShortcut("i").disabled(importer.busy)
+      }
       Spacer()
       if compact { pairControls(true) }
       IconKey("arrow.uturn.backward", "Undo", hit: 34) {
@@ -297,9 +427,11 @@ struct TimelineRoom: View {
           studio.redo()
         }.disabled(!studio.canRedo).keyboardShortcut("z", modifiers: [.command, .shift])
       }
-      IconKey("questionmark.circle", "Gesture guide", hit: 35) {
-        idle()
-        help = true
+      if !compact || w > 342 {
+        IconKey("questionmark.circle", "Gesture guide", hit: 35) {
+          idle()
+          help = true
+        }
       }
       if compact {
         IconKey("sparkles", "Review with Joon", hit: 35) {
@@ -466,7 +598,8 @@ struct TimelineRoom: View {
     }
   }
   var clipControls: some View {
-    let f = ReelFrame(studio.playheadFrame, in: studio.clips, preferring: studio.selected)
+    let f = ReelFrame(
+      studio.playheadFrame, in: studio.clips, preferring: studio.selected, lookup: studio.lookup)
     let overSelection = studio.hasSelection && studio.clip.contains(studio.playheadFrame)
     let marked = skim.keys[f.art]?.contains(f.frame) ?? false
     return HStack(spacing: 1) {
@@ -487,13 +620,14 @@ struct TimelineRoom: View {
         idle()
         skim.mark(studio.clip, at: f.frame)
         studio.announce(marked ? "Frame unmarked" : "Priority frame marked")
-      }.foregroundStyle(marked ? d.focus : d.ink).disabled(!overSelection).keyboardShortcut(
-        "k", modifiers: [])
+      }.foregroundStyle(marked ? d.focus : d.ink).disabled(!overSelection || !studio.clip.hasVideo)
+        .keyboardShortcut(
+          "k", modifiers: [])
       Menu {
         if let clip = studio.selectedClip {
           let other = 1 - clip.layer
-          Text("\(clip.title) · V\(clip.layer + 1)")
-          Button("Move to V\(other + 1) at same time") {
+          Text("\(clip.title) · \(clip.track)")
+          Button("Move to \(clip.hasVideo ? "V" : "A")\(other + 1) at same time") {
             idle()
             studio.place(id: clip.id, layer: other, at: clip.position)
           }.disabled(!studio.canPlace(id: clip.id, layer: other, at: clip.position))
@@ -513,7 +647,7 @@ struct TimelineRoom: View {
           Button(clip.gain == 0 ? "Unmute shot" : "Mute shot") {
             idle()
             studio.toggleMute()
-          }
+          }.disabled(!clip.hasAudio)
           Button("Remove shot", role: .destructive) {
             idle()
             studio.remove()
@@ -567,6 +701,10 @@ struct TimelineRoom: View {
           IconKey("xmark", "Close") { help = false }
         }
         Divider()
+        helpRow(
+          "plus.square", "Import video or audio",
+          "Choose local media with + or ⌘I, or drop files into the editor. The first import replaces the sample reel. Video and its sound append to V1 and A1. Audio files append to A2. Undo reverses a batch. This session uses your original files in place and closes without saving."
+        )
         helpRow(
           "arrow.up.left.and.arrow.down.right", "Maximize a view",
           "Double-tap the playhead or reference picture, or press 1 or 2. Choose Fill window or press ⇧F to hide the timeline. Esc steps back. Tap OUT or IN to jump to the cut."

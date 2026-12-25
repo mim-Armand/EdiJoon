@@ -119,11 +119,36 @@ extension ShotSpan {
     func position(_ frame: Int) -> CGFloat {
       map.x(Double(start + frame) + 0.5) - left - 1.5
     }
+    // At 48× zoom almost the entire strip may be offscreen. Keep the
+    // neighbors on both sides that define the visible cells' boundaries.
+    func lowerBound(_ x: CGFloat) -> Int {
+      var low = 0
+      var high = sample.count
+      while low < high {
+        let mid = (low + high) / 2
+        if position(sample[mid]) < x { low = mid + 1 } else { high = mid }
+      }
+      return low
+    }
+    let magnifying = map.lens.strength > 0
+    let margin = minimum + 2
+    let endsHidden = left < -margin && right > map.width + margin
+    var visible = sample.indices
+    // Marked endpoints under a lens need the exact expanded cell count
+    // for their reserve, unless both ends are outside the viewport.
+    if sample.count > 64 && (points.isEmpty || !magnifying || endsHidden) {
+      let first = left < -margin ? max(0, lowerBound(-left - 1.5) - 2) : 0
+      let last =
+        right > map.width + margin
+        ? min(sample.count, lowerBound(map.width - left - 1.5) + 2) : sample.count
+      visible = first..<last
+    }
     // Subdivide especially wide gaps inside an active lens. Use the same
     // temporal coordinates as the ticks, hairline and priority diamonds.
     var displayed: [Int] = []
-    for v in sample {
-      if let previous = displayed.last, map.lens.strength > 0 {
+    displayed.reserveCapacity(visible.count)
+    for v in sample[visible] {
+      if let previous = displayed.last, magnifying {
         let gap = position(v) - position(previous)
         let count = min(v - previous, max(1, Int(gap / minimum)))
         for j in 1..<count {
@@ -134,7 +159,8 @@ extension ShotSpan {
     }
     // A priority key one frame from a cut can push the endpoint entirely
     // into the inter-clip gutter. Give the endpoints first claim on space.
-    let reserve = points.isEmpty ? 0 : min(minimum * 0.5, usable / CGFloat(displayed.count + 1))
+    let cells = magnifying ? displayed.count : sample.count
+    let reserve = points.isEmpty ? 0 : min(minimum * 0.5, usable / CGFloat(cells + 1))
     var a: CGFloat = 0
     for (i, v) in displayed.enumerated() {
       let b: CGFloat
@@ -155,6 +181,7 @@ extension ShotSpan {
 struct Miniature: View, Equatable {
   let art: Int
   let frame: Int
+  var media: MediaSource?
   @MainActor static let cache: NSCache<NSNumber, ImageBox> = {
     let cache = NSCache<NSNumber, ImageBox>()
     cache.countLimit = 256
@@ -176,7 +203,9 @@ struct Miniature: View, Equatable {
   }
   var body: some View {
     GeometryReader { geo in
-      if let cg = bitmap() {
+      if let media {
+        MediaStill(source: media, frame: frame, quality: .thumbnail)
+      } else if let cg = bitmap() {
         Image(decorative: cg, scale: 1).resizable().scaledToFill()
           .frame(width: geo.size.width, height: geo.size.height).clipped()
       }
@@ -201,7 +230,7 @@ private struct FilmClip: View, Equatable {
     let origin = max(0, -span.left)
     ZStack(alignment: .topLeading) {
       ForEach(thumbs) { t in
-        Miniature(art: span.clip.art, frame: t.frame).equatable()
+        Miniature(art: span.clip.art, frame: t.frame, media: span.clip.media).equatable()
           .frame(width: t.rect.width, height: t.rect.height)
           .overlay(alignment: .leading) { Rectangle().fill(.black.opacity(0.3)).frame(width: 0.7) }
           .videoLook(span.clip.look).offset(x: t.rect.minX)
@@ -285,7 +314,10 @@ extension ShotSpan {
   // Keep the same envelope through splits and trims of the six 5 s sources.
   private static let envelopes = Studio.reel.indices.map { Studio.wave(600, seed: 11 + $0) }
   var audioBins: ArraySlice<Double> {
-    Self.envelopes[clip.art][source * 4..<(source + clip.frames) * 4]
+    guard clip.media == nil, Self.envelopes.indices.contains(clip.art),
+      source >= 0, source + clip.frames <= Self.envelopes[clip.art].count / 4
+    else { return [] }
+    return Self.envelopes[clip.art][source * 4..<(source + clip.frames) * 4]
   }
 }
 
@@ -300,10 +332,25 @@ struct AudioDrawing {
     let count = Int(min(8192, max(1, map.width / 2)))
     pitch = max(1, map.width) / CGFloat(count)
     levels = Array(repeating: 0, count: count)
-    for shot in shots where shot.clip.gain > 0 {
+    var edges: [Double] = []
+    for shot in shots where shot.clip.hasAudio && shot.clip.gain > 0 {
       let columns = self.columns(for: shot)
       guard !columns.isEmpty else { continue }
+      if let media = shot.clip.media {
+        guard let envelope = media.waveform.envelope else { continue }
+        if edges.isEmpty { edges = Self.columnTimes(map, count: count) }
+        let start = shot.clip.sourceStart
+        let end = min(media.duration, start + shot.clip.duration)
+        let offset = start - Double(shot.start) / Studio.fps
+        for i in columns {
+          let peak = envelope.peak(
+            from: max(start, edges[i] + offset), to: min(end, edges[i + 1] + offset))
+          add(peak * shot.clip.gain, at: i, mixed: mixed)
+        }
+        continue
+      }
       let bins = shot.audioBins
+      guard !bins.isEmpty else { continue }
       let visible = Self.visibleBins(shot, map: map)
       var column = columns.lowerBound
       var previousX = shot.left
@@ -328,6 +375,29 @@ struct AudioDrawing {
     }
   }
 
+  /// Sweep the forward lens once at display resolution. Inverting the lens
+  /// independently for every bar would require 48 evaluations per edge.
+  static func columnTimes(_ map: TimelineMap, count: Int) -> [Double] {
+    let duration = Double(map.frames) / Studio.fps
+    let start = map.viewport.offset * duration
+    let delta = duration / map.viewport.zoom / Double(count)
+    let pitch = map.width / CGFloat(count)
+    var times = [Double](repeating: start, count: count + 1)
+    var left: CGFloat = 0
+    var edge = 1
+    for i in 1...count {
+      let right = i == count ? map.width : map.lens.warp(CGFloat(i) * pitch)
+      while edge <= count && CGFloat(edge) * pitch <= right {
+        let part = (CGFloat(edge) * pitch - left) / max(0.000001, right - left)
+        times[edge] = start + (Double(i - 1) + part) * delta
+        edge += 1
+      }
+      left = right
+    }
+    times[count] = start + Double(count) * delta
+    return times
+  }
+
   static func visibleBins(_ shot: ShotSpan, map: TimelineMap) -> Range<Int> {
     // The lens leaves the viewport endpoints fixed.
     let first = Double(map.frames) * map.viewport.offset
@@ -341,10 +411,14 @@ struct AudioDrawing {
   func center(_ column: Int) -> CGFloat { (CGFloat(column) + 0.5) * pitch }
 
   func columns(for shot: ShotSpan) -> Range<Int> {
+    columns(left: shot.left, right: shot.right)
+  }
+
+  func columns(left: CGFloat, right: CGFloat) -> Range<Int> {
     func edge(_ x: CGFloat) -> Int {
       min(levels.count, max(0, Int(ceil(x / pitch - 0.5))))
     }
-    return edge(shot.left)..<edge(shot.right)
+    return edge(left)..<edge(right)
   }
 
   private mutating func add(_ value: Double, at column: Int, mixed: Bool) {
@@ -353,23 +427,57 @@ struct AudioDrawing {
     let level = mixed && levels[column] > 0 ? hypot(levels[column], value) : value
     levels[column] = min(1, level)
   }
+
+  struct Region {
+    let left: CGFloat
+    var right: CGFloat
+    var label: String?
+  }
+
+  /// Audio can continue under a silent video or across a black frame.
+  /// Join overlapping regions in the mix, leaving butt edits and gaps intact.
+  static func regions(_ shots: [ShotSpan], mixed: Bool) -> [Region] {
+    var regions: [Region] = []
+    for shot in (mixed ? shots.sorted { $0.left < $1.left } : shots) where shot.clip.hasAudio {
+      var label: String?
+      if let media = shot.clip.media {
+        if media.waveform.failed {
+          label = "Waveform unavailable"
+        } else if media.waveform.envelope == nil {
+          label = "Reading audio…"
+        } else if !media.hasVideo {
+          label = media.name
+        }
+      }
+      if mixed, let last = regions.indices.last, shot.left < regions[last].right {
+        regions[last].right = max(shot.right, regions[last].right)
+        if regions[last].label == nil { regions[last].label = label }
+      } else {
+        regions.append(Region(left: shot.left, right: shot.right, label: label))
+      }
+    }
+    return regions
+  }
 }
 
-private struct SoundLane: View, Equatable {
+struct SoundLane: View, Equatable {
   let map: TimelineMap
   let d: TimelineDesign
   let shots: [ShotSpan]
-  var mixedSegments: [ShotSpan]? = nil
+  var mixed = false
 
   /// The normalized paths survive height-only changes during hover expansion.
-  private func paths() -> [(shot: ShotSpan, bars: Path)] {
-    let drawing = AudioDrawing(map: map, shots: shots, mixed: mixedSegments != nil)
-    return (mixedSegments ?? shots).map { shot in
+  private func paths() -> [(region: AudioDrawing.Region, bars: Path)] {
+    let drawing = AudioDrawing(map: map, shots: shots, mixed: mixed)
+    let useLogScale = shots.contains { $0.clip.media != nil }
+    return AudioDrawing.regions(shots, mixed: mixed).map { shot in
       var bars = Path()
-      for i in drawing.columns(for: shot) {
+      for i in drawing.columns(left: shot.left, right: shot.right) {
         let x = drawing.center(i)
         guard x >= shot.left + 1.5, x <= shot.right - 1.5 else { continue }
-        let amplitude = max(0.012, drawing.levels[i]) * 0.44
+        let level = drawing.levels[i]
+        let display = useLogScale ? log1p(99 * level) / log(100.0) : level
+        let amplitude = max(0.012, display) * 0.44
         bars.move(to: CGPoint(x: x, y: 0.5 - amplitude))
         bars.addLine(to: CGPoint(x: x, y: 0.5 + amplitude))
       }
@@ -379,6 +487,7 @@ private struct SoundLane: View, Equatable {
 
   var body: some View {
     let segments = paths()
+    let sources = Set(shots.compactMap { $0.clip.media })
     return Canvas { ctx, size in
       let track = Path(roundedRect: CGRect(origin: .zero, size: size), cornerRadius: 5)
       ctx.fill(track, with: .color(d.ink.opacity(0.038)))
@@ -396,8 +505,22 @@ private struct SoundLane: View, Equatable {
         ctx.stroke(
           bars.applying(scale), with: .color(color.opacity(0.94)),
           style: StrokeStyle(lineWidth: 1.35, lineCap: .round))
+        if let label = s.label, lane.width > 90, lane.height >= 23 {
+          let text = ctx.resolve(
+            Text(label).font(.system(size: 10, weight: .semibold)).foregroundStyle(d.ink))
+          let bounds = CGRect(
+            x: lane.minX + 5, y: 3,
+            width: min(lane.width - 10, text.measure(in: size).width + 10), height: 16)
+          ctx.fill(
+            Path(roundedRect: bounds, cornerRadius: 4), with: .color(d.surface.opacity(0.84)))
+          ctx.draw(text, in: bounds.insetBy(dx: 5, dy: 1))
+        }
       }
-    }.accessibilityHidden(true)
+    }
+    .task(id: sources) {
+      for source in sources { source.waveform.start(source) }
+    }
+    .accessibilityHidden(true)
   }
 }
 
@@ -421,7 +544,8 @@ private struct PlacementPreview: View {
     let position = max(62, min(layout.width - 62, drag.point.x))
     ZStack(alignment: .topLeading) {
       Miniature(
-        art: clip.art, frame: Int((clip.sourceStart * Studio.fps).rounded()) + drag.grabOffset
+        art: clip.art, frame: Int((clip.sourceStart * Studio.fps).rounded()) + drag.grabOffset,
+        media: clip.media
       )
       .videoLook(clip.look)
       .frame(width: w, height: h).clipShape(shape)
@@ -549,7 +673,31 @@ private struct RangeHighlight: View {
   }
 }
 
+/// Geometry depends on the cut, viewport and lens. Playback changes none
+/// of those until the viewport follows the playhead across its edge.
+private final class RailProjection {
+  private var previous: (UUID, UInt64, TimelineMap, Bool)?
+  private(set) var video: [ShotSpan] = []
+  private(set) var audio: [ShotSpan] = []
+  private(set) var lanes: [[ShotSpan]] = [[], []]
+
+  func update(_ studio: Studio, _ map: TimelineMap, layered: Bool) -> RailProjection {
+    let key = (studio.projectID, studio.revision, map, layered)
+    if let previous, previous == key { return self }
+    previous = key
+    let all = map.spans(studio.clips)
+    let pictures =
+      studio.independent && !layered
+      ? map.spans(studio.clips, program: studio.program) : all
+    video = pictures.filter { $0.clip.hasVideo }
+    audio = all.filter { $0.clip.hasAudio }
+    lanes = [audio.filter { $0.clip.layer == 0 }, audio.filter { $0.clip.layer == 1 }]
+    return self
+  }
+}
+
 struct FrameRail: View {
+  @State private var projection = RailProjection()
   @ObservedObject var studio: Studio
   @ObservedObject var skim: Skimmer
   let d: TimelineDesign
@@ -557,12 +705,8 @@ struct FrameRail: View {
   let map: TimelineMap
   let preview: ReelFrame?
   var body: some View {
-    let all = map.spans(studio.clips)
-    let needsProgram = !layout.layered || (layout.drawsAudio && !layout.splitAudio)
-    let program =
-      studio.independent && needsProgram
-      ? map.spans(studio.clips, program: studio.program) : nil
-    let spans = layout.layered ? all : program ?? all
+    let tracks = projection.update(studio, map, layered: layout.layered)
+    let spans = tracks.video
     let w = layout.width
     let h = layout.height
     let head = map.x(Double(studio.playheadFrame) + 0.5)
@@ -587,15 +731,16 @@ struct FrameRail: View {
           .opacity(s.id == skim.drag?.id ? 0.28 : 1)
       }
       if layout.drawsAudio {
+        let audio = tracks.audio
         if layout.splitAudio {
           ForEach(0..<2, id: \.self) { layer in
             let row = layout.audioRect(layer)
-            SoundLane(map: map, d: d, shots: all.filter { $0.clip.layer == layer }).equatable()
+            SoundLane(map: map, d: d, shots: tracks.lanes[layer]).equatable()
               .frame(width: w, height: row.height).offset(y: row.minY)
           }
         } else {
           let row = layout.audioRect(0)
-          SoundLane(map: map, d: d, shots: all, mixedSegments: program).equatable()
+          SoundLane(map: map, d: d, shots: audio, mixed: studio.independent).equatable()
             .frame(width: w, height: row.height).offset(y: row.minY)
         }
       }
@@ -639,7 +784,8 @@ struct FrameRail: View {
           },
           canMove: { point in
             guard let row = layout.row(at: point.y), row.kind == .video else { return false }
-            return studio.clips.shot(at: map.frame(at: point.x), layer: row.layer) != nil
+            return studio.clips.shot(at: map.frame(at: point.x), layer: row.layer, kind: .video)
+              != nil
           }
         ) {
           event in
@@ -673,7 +819,7 @@ struct FrameRail: View {
             }
             Button(studio.independent ? "Nudge one frame later" : "Move later") { studio.move(1) }
             if studio.independent {
-              Button("Move to V\(2 - clip.layer)") {
+              Button("Move to \(clip.hasVideo ? "V" : "A")\(2 - clip.layer)") {
                 if !studio.place(id: clip.id, layer: 1 - clip.layer, at: clip.position) {
                   studio.announce("The other layer is occupied")
                 }
@@ -686,22 +832,26 @@ struct FrameRail: View {
         if !studio.independent, let drag = skim.drag,
           let clip = studio.clips.first(where: { $0.id == drag.id })
         {
-          Miniature(art: clip.art, frame: Int((clip.sourceStart * 30).rounded()) + clip.frames / 2)
-            .frame(width: 134, height: 76).clipShape(.rect(cornerRadius: 9))
-            .overlay(RoundedRectangle(cornerRadius: 9).stroke(d.focus, lineWidth: 2))
-            .overlay(alignment: .bottom) {
-              Text(clip.title).foregroundStyle(.white).font(.caption.bold()).padding(5).background(
-                .black.opacity(0.6), in: .capsule
-              ).padding(4)
-            }
-            .rotationEffect(.degrees(-4)).shadow(color: .black.opacity(0.4), radius: 12, y: 5)
-            .position(x: max(68, min(w - 68, drag.point.x)), y: drag.point.y - 44).allowsHitTesting(
-              false)
+          Miniature(
+            art: clip.art, frame: Int((clip.sourceStart * 30).rounded()) + clip.frames / 2,
+            media: clip.media
+          )
+          .frame(width: 134, height: 76).clipShape(.rect(cornerRadius: 9))
+          .overlay(RoundedRectangle(cornerRadius: 9).stroke(d.focus, lineWidth: 2))
+          .overlay(alignment: .bottom) {
+            Text(clip.title).foregroundStyle(.white).font(.caption.bold()).padding(5).background(
+              .black.opacity(0.6), in: .capsule
+            ).padding(4)
+          }
+          .rotationEffect(.degrees(-4)).shadow(color: .black.opacity(0.4), radius: 12, y: 5)
+          .position(x: max(68, min(w - 68, drag.point.x)), y: drag.point.y - 44).allowsHitTesting(
+            false)
         }
       }
   }
   private var selectionTitle: String {
     guard studio.hasSelection else { return "Video timeline, gap" }
-    return "Video timeline, \(studio.clip.title), V\(studio.clip.layer + 1)"
+    let kind = studio.clip.hasVideo ? "Video" : "Audio"
+    return "\(kind) timeline, \(studio.clip.title), \(studio.clip.track)"
   }
 }

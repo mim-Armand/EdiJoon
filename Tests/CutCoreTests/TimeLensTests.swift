@@ -79,6 +79,38 @@ func lensPreservesFocusAndTimelineOrder(profile: Int) {
   #expect(huge == [0, Int.max / 2, Int.max - 1])
 }
 
+@Test func longFilmstripKeepsEarlierTiesAndRoundsOddGapsUp() {
+  let samples = TimeLens.samples(
+    frames: 38, width: 800, minimum: 100, current: 0, keys: [27, 9, 18, 9])
+  #expect(samples == [0, 5, 9, 14, 18, 27, 32, 37])
+
+  // One cell short of a complete subdivision. The last gap must split last.
+  let capped = TimeLens.samples(
+    frames: 1_048_577, width: 48 * 8192, minimum: 90, current: 0)
+  let expected = (0..<4095).map { $0 * 256 } + [1_048_576]
+  #expect(capped == expected)
+}
+
+@Test func longFilmstripCullsAt48TimesZoomWithoutMovingCellBoundaries() throws {
+  let frames = 1_048_577
+  let clip = Clip(
+    id: 1, art: 0, title: "Long take", duration: Double(frames) / Studio.fps, gain: 1,
+    sourceStart: 1, sourceFrames: Int64(frames + 30))
+  let map = TimelineMap(
+    viewport: TimeViewport(zoom: 48, offset: 0.25),
+    lens: TimeLens(width: 2048, focus: nil, strength: 0, profile: 0), frames: frames)
+  let span = try #require(map.spans([clip]).first)
+  let thumbs = span.thumbnails(map, minimum: 96, playhead: 0, keys: [], height: 72)
+  let expected = (256...277).map { 30 + $0 * 1024 }
+  #expect(thumbs.map(\.frame) == expected)
+  let cellWidth = map.width * 48 * 1024 / CGFloat(frames)
+  for thumb in thumbs {
+    let center = map.x(Double(thumb.frame - 30) + 0.5)
+    #expect(abs(thumb.rect.midX + 1.5 + span.left - center) < 0.001)
+    #expect(abs(thumb.rect.width - cellWidth) < 0.001)
+  }
+}
+
 @Test func viewportAnchorsMagnificationAndBoundsInertialPan() {
   var viewport = TimeViewport()
   let anchor = 0.625

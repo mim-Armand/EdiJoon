@@ -21,8 +21,7 @@ struct ReviewBubble: View {
           ForEach(-1...1, id: \.self) { offset in
             let frame =
               offset == 0 ? f : ReelFrame(f.time + offset, in: clips, skimLayer: skimLayer)
-            MotionFrame(art: frame.art, frame: frame.frame)
-              .videoLook(frame.look)
+            MediaPicture(frame: frame)
               .opacity(offset == 0 ? 1 : 0.56)
               .overlay(alignment: .bottom) {
                 if offset != 0 {

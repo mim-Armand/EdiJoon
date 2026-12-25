@@ -15,6 +15,7 @@ enum TimelineDesign: CaseIterable {
 }
 
 struct ReelFrame: Equatable {
+  let media: MediaSource?
   let art: Int
   let frame: Int
   let name: String
@@ -26,14 +27,19 @@ struct ReelFrame: Equatable {
     self.init(projectFrame, in: clips, preferring: hit)
   }
 
-  init(_ projectFrame: Int, in clips: [Clip], preferring preferred: Int? = nil) {
-    let end = clips.reduce(0) { max($0, $1.end) }
+  init(
+    _ projectFrame: Int, in clips: [Clip], preferring preferred: Int? = nil,
+    lookup: TimelineIndex? = nil
+  ) {
+    let end = lookup?.end ?? clips.reduce(0) { max($0, $1.end) }
     let point = max(0, min(projectFrame, end - 1))
     time = point
     let hit = preferred.flatMap {
       clips.indices.contains($0) && clips[$0].contains(point) ? $0 : nil
     }
-    guard let i = hit ?? clips.shot(at: point) else {
+    guard let i = hit ?? (lookup == nil ? clips.shot(at: point) : lookup?.shot(point, in: clips))
+    else {
+      media = nil
       art = -1
       index = -1
       frame = 0
@@ -42,6 +48,7 @@ struct ReelFrame: Equatable {
       return
     }
     let c = clips[i]
+    media = c.media
     art = c.art
     name = c.title
     look = c.look
@@ -95,7 +102,8 @@ extension TimelineMap {
       let part = Clip(
         id: c.id, art: c.art, title: c.title, duration: Double(run.end - run.start) / Studio.fps,
         gain: c.gain, sourceStart: c.sourceStart + Double(run.start - c.position) / Studio.fps,
-        position: run.start, layer: c.layer, look: c.look, sourceFrames: c.sourceFrames)
+        position: run.start, layer: c.layer, look: c.look, sourceFrames: c.sourceFrames,
+        media: c.media)
       return ShotSpan(clip: part, index: i, start: run.start, left: left, right: right)
     }
   }
@@ -130,9 +138,9 @@ struct TrackRow: Equatable {
   // A muted upper shot must not mask the only audible contributor in a mix.
   // Explicit rows remain addressable even when muted.
   func target(at frame: Int, in clips: [Clip]) -> Int? {
-    guard let i = clips.shot(at: frame, layer: layer) else { return nil }
+    guard let i = clips.shot(at: frame, layer: layer, kind: kind) else { return nil }
     if kind == .audio, layer == nil, clips[i].layer == 1, clips[i].gain == 0,
-      let lower = clips.shot(at: frame, layer: 0), clips[lower].gain > 0
+      let lower = clips.shot(at: frame, layer: 0, kind: .audio), clips[lower].gain > 0
     {
       return lower
     }
@@ -621,7 +629,7 @@ struct LayerDrop: Equatable {
         return
       }
       let layer = studio.independent ? layout.layer(at: pt.y) : nil
-      guard let i = studio.clips.shot(at: frame, layer: layer) else { return }
+      guard let i = studio.clips.shot(at: frame, layer: layer, kind: .video) else { return }
       clearRange()
       inertia?.cancel()
       animation?.cancel()
