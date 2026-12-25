@@ -1,0 +1,533 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		05A7F8EAB03B931A5F19E240 /* 0.png in Resources */ = {isa = PBXBuildFile; fileRef = 0C04F512FAD87264CF1141CA /* 0.png */; };
+		15CDDC1765931AB23FF99C6C /* 1.png in Resources */ = {isa = PBXBuildFile; fileRef = C8835FFEEAE128D72D9A0493 /* 1.png */; };
+		1DE3537CB2B57A8A9A7C2031 /* Alternate.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB624013707A15AC24EC8B7D /* Alternate.swift */; };
+		250C1BD2C629B818F59F1E49 /* Timeline.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF372C9D55C98955C423B5AD /* Timeline.swift */; };
+		255BF908951EA2A4A5529370 /* 5.png in Resources */ = {isa = PBXBuildFile; fileRef = 141854485A65C146A90AACF6 /* 5.png */; };
+		2774B426554A85FE11DC5526 /* CutCore.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 6FDBF297EBE8C6D6C2B79680 /* CutCore.cpp */; };
+		3B7345561FF6542134440E06 /* App.swift in Sources */ = {isa = PBXBuildFile; fileRef = 752E5B84F22CCC24282AEEE1 /* App.swift */; };
+		40FD7C76C2FC54F7A9620970 /* 2.png in Resources */ = {isa = PBXBuildFile; fileRef = 212B4BB9753420D09654122F /* 2.png */; };
+		45512D2EC4BEF15240ABE927 /* Workspaces.swift in Sources */ = {isa = PBXBuildFile; fileRef = 502C0EFC625FEA83CEEC4357 /* Workspaces.swift */; };
+		45C18457A43B1BD8548B9C85 /* App.swift in Sources */ = {isa = PBXBuildFile; fileRef = 752E5B84F22CCC24282AEEE1 /* App.swift */; };
+		56607DE7DDE8A09D0C9B3BAF /* Agent.swift in Sources */ = {isa = PBXBuildFile; fileRef = 44AE85A24BAA458927745EE0 /* Agent.swift */; };
+		5A2A4F455A2452FC2C8C861F /* Components.swift in Sources */ = {isa = PBXBuildFile; fileRef = 25CC3E08751DB52F9ECDAB0B /* Components.swift */; };
+		6D8ECCC5118E60C75B3C026E /* 5.png in Resources */ = {isa = PBXBuildFile; fileRef = 141854485A65C146A90AACF6 /* 5.png */; };
+		70DB36DC09591DEF4EE1553F /* Components.swift in Sources */ = {isa = PBXBuildFile; fileRef = 25CC3E08751DB52F9ECDAB0B /* Components.swift */; };
+		7197B0B4A96B2FF9481E99B4 /* Capture.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0C46B4A87AECFA7224B58510 /* Capture.swift */; };
+		7D5B9535D6AB80FE2AF3453D /* Timeline.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF372C9D55C98955C423B5AD /* Timeline.swift */; };
+		8378F551E92A642CB78C4DA3 /* Finishing.swift in Sources */ = {isa = PBXBuildFile; fileRef = 79ACAC0807C31861903C5319 /* Finishing.swift */; };
+		8899AD7A452237825006BEF2 /* 3.png in Resources */ = {isa = PBXBuildFile; fileRef = B531101F3E818B516CC971DD /* 3.png */; };
+		8EE61609AF3D487DE5A015DA /* 4.png in Resources */ = {isa = PBXBuildFile; fileRef = 594F61E18D716E62E22CEDAC /* 4.png */; };
+		96DC4DC72A1EB3557D0943DB /* 0.png in Resources */ = {isa = PBXBuildFile; fileRef = 0C04F512FAD87264CF1141CA /* 0.png */; };
+		973DFBB0C1BD2B12D405B17E /* Agent.swift in Sources */ = {isa = PBXBuildFile; fileRef = 44AE85A24BAA458927745EE0 /* Agent.swift */; };
+		A3BEACD80D84D27193D859EA /* Workspaces.swift in Sources */ = {isa = PBXBuildFile; fileRef = 502C0EFC625FEA83CEEC4357 /* Workspaces.swift */; };
+		B4F82CB7497B6964E8E42563 /* Studio.swift in Sources */ = {isa = PBXBuildFile; fileRef = FEACA769BFF7D6E75120C78A /* Studio.swift */; };
+		BA9A35A2B00FFFDEBE5B1419 /* 4.png in Resources */ = {isa = PBXBuildFile; fileRef = 594F61E18D716E62E22CEDAC /* 4.png */; };
+		BF95AA7F095C6CB3A7BCD3FE /* Studio.swift in Sources */ = {isa = PBXBuildFile; fileRef = FEACA769BFF7D6E75120C78A /* Studio.swift */; };
+		C3176CAD6BEE6966898813BD /* CutCore.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 6FDBF297EBE8C6D6C2B79680 /* CutCore.cpp */; };
+		D010797C01CDF24FAAE4711F /* 3.png in Resources */ = {isa = PBXBuildFile; fileRef = B531101F3E818B516CC971DD /* 3.png */; };
+		D9C8D5B7A9271AFE450A195E /* 1.png in Resources */ = {isa = PBXBuildFile; fileRef = C8835FFEEAE128D72D9A0493 /* 1.png */; };
+		E2522C4A154D579CBCB69DCD /* Alternate.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB624013707A15AC24EC8B7D /* Alternate.swift */; };
+		E671921D74363945BA7EDECC /* Finishing.swift in Sources */ = {isa = PBXBuildFile; fileRef = 79ACAC0807C31861903C5319 /* Finishing.swift */; };
+		F55BB0DB4A2526D98709238C /* Capture.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0C46B4A87AECFA7224B58510 /* Capture.swift */; };
+		F79D56DE7A88ADE5D7E22B47 /* 2.png in Resources */ = {isa = PBXBuildFile; fileRef = 212B4BB9753420D09654122F /* 2.png */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		0C04F512FAD87264CF1141CA /* 0.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = 0.png; sourceTree = "<group>"; };
+		0C46B4A87AECFA7224B58510 /* Capture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Capture.swift; sourceTree = "<group>"; };
+		141854485A65C146A90AACF6 /* 5.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = 5.png; sourceTree = "<group>"; };
+		20E353F3DD3124AA204D151B /* module.modulemap */ = {isa = PBXFileReference; lastKnownFileType = "sourcecode.module-map"; path = module.modulemap; sourceTree = "<group>"; };
+		212B4BB9753420D09654122F /* 2.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = 2.png; sourceTree = "<group>"; };
+		25CC3E08751DB52F9ECDAB0B /* Components.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Components.swift; sourceTree = "<group>"; };
+		430E60216DFF1A921CFA4FC8 /* CutCore.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = CutCore.h; sourceTree = "<group>"; };
+		44612BCE4A4DBB2B20EE9A5C /* EdiJoon.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = EdiJoon.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		44AE85A24BAA458927745EE0 /* Agent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Agent.swift; sourceTree = "<group>"; };
+		44CA7461EFE5CF9560B82731 /* EdiJoon.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = EdiJoon.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		502C0EFC625FEA83CEEC4357 /* Workspaces.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Workspaces.swift; sourceTree = "<group>"; };
+		594F61E18D716E62E22CEDAC /* 4.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = 4.png; sourceTree = "<group>"; };
+		6FDBF297EBE8C6D6C2B79680 /* CutCore.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = CutCore.cpp; sourceTree = "<group>"; };
+		752E5B84F22CCC24282AEEE1 /* App.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = App.swift; sourceTree = "<group>"; };
+		79ACAC0807C31861903C5319 /* Finishing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Finishing.swift; sourceTree = "<group>"; };
+		AB624013707A15AC24EC8B7D /* Alternate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Alternate.swift; sourceTree = "<group>"; };
+		B531101F3E818B516CC971DD /* 3.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = 3.png; sourceTree = "<group>"; };
+		BF372C9D55C98955C423B5AD /* Timeline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Timeline.swift; sourceTree = "<group>"; };
+		C8835FFEEAE128D72D9A0493 /* 1.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = 1.png; sourceTree = "<group>"; };
+		FEACA769BFF7D6E75120C78A /* Studio.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Studio.swift; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXGroup section */
+		16828B842540DBC924437CC4 = {
+			isa = PBXGroup;
+			children = (
+				542734349C9708A6CB49F1BB /* CutCore */,
+				62B374CEFF0B18FC9597988E /* Studio */,
+				6DF33EDD02D288E3B44856EB /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		4F8A811AD749D6DCFAD1D6EA /* Art */ = {
+			isa = PBXGroup;
+			children = (
+				0C04F512FAD87264CF1141CA /* 0.png */,
+				C8835FFEEAE128D72D9A0493 /* 1.png */,
+				212B4BB9753420D09654122F /* 2.png */,
+				B531101F3E818B516CC971DD /* 3.png */,
+				594F61E18D716E62E22CEDAC /* 4.png */,
+				141854485A65C146A90AACF6 /* 5.png */,
+			);
+			path = Art;
+			sourceTree = "<group>";
+		};
+		542734349C9708A6CB49F1BB /* CutCore */ = {
+			isa = PBXGroup;
+			children = (
+				6FDBF297EBE8C6D6C2B79680 /* CutCore.cpp */,
+				83F4FB2050982A7B9A2F2935 /* include */,
+			);
+			name = CutCore;
+			path = Sources/CutCore;
+			sourceTree = "<group>";
+		};
+		62B374CEFF0B18FC9597988E /* Studio */ = {
+			isa = PBXGroup;
+			children = (
+				44AE85A24BAA458927745EE0 /* Agent.swift */,
+				AB624013707A15AC24EC8B7D /* Alternate.swift */,
+				752E5B84F22CCC24282AEEE1 /* App.swift */,
+				0C46B4A87AECFA7224B58510 /* Capture.swift */,
+				25CC3E08751DB52F9ECDAB0B /* Components.swift */,
+				79ACAC0807C31861903C5319 /* Finishing.swift */,
+				FEACA769BFF7D6E75120C78A /* Studio.swift */,
+				BF372C9D55C98955C423B5AD /* Timeline.swift */,
+				502C0EFC625FEA83CEEC4357 /* Workspaces.swift */,
+				4F8A811AD749D6DCFAD1D6EA /* Art */,
+			);
+			name = Studio;
+			path = Sources/Studio;
+			sourceTree = "<group>";
+		};
+		6DF33EDD02D288E3B44856EB /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				44612BCE4A4DBB2B20EE9A5C /* EdiJoon.app */,
+				44CA7461EFE5CF9560B82731 /* EdiJoon.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		83F4FB2050982A7B9A2F2935 /* include */ = {
+			isa = PBXGroup;
+			children = (
+				430E60216DFF1A921CFA4FC8 /* CutCore.h */,
+				20E353F3DD3124AA204D151B /* module.modulemap */,
+			);
+			path = include;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		8ADDB23A60019255B9593BB8 /* EdiJoon_iOS */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = BA12C27543AEA55272A2B8AE /* Build configuration list for PBXNativeTarget "EdiJoon_iOS" */;
+			buildPhases = (
+				86D14245B40F38731CC6CD7D /* Sources */,
+				9CD86C33B989164044AF2E2F /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = EdiJoon_iOS;
+			packageProductDependencies = (
+			);
+			productName = EdiJoon_iOS;
+			productReference = 44612BCE4A4DBB2B20EE9A5C /* EdiJoon.app */;
+			productType = "com.apple.product-type.application";
+		};
+		C56A33FB9BC1241775BA37E7 /* EdiJoon_macOS */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = F539F22F17E0687C4A7CBD1D /* Build configuration list for PBXNativeTarget "EdiJoon_macOS" */;
+			buildPhases = (
+				9783DD32EB46046744FE3DF6 /* Sources */,
+				C2F0CDEBB07D80F2BB800C9E /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = EdiJoon_macOS;
+			packageProductDependencies = (
+			);
+			productName = EdiJoon_macOS;
+			productReference = 44CA7461EFE5CF9560B82731 /* EdiJoon.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		C43AE4F4F1492E89571EF362 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 1430;
+				TargetAttributes = {
+				};
+			};
+			buildConfigurationList = 56B7AF7D31A20B9B4D95AAD3 /* Build configuration list for PBXProject "EdiJoon" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				en,
+			);
+			mainGroup = 16828B842540DBC924437CC4;
+			minimizedProjectReferenceProxies = 1;
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 6DF33EDD02D288E3B44856EB /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				8ADDB23A60019255B9593BB8 /* EdiJoon_iOS */,
+				C56A33FB9BC1241775BA37E7 /* EdiJoon_macOS */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		9CD86C33B989164044AF2E2F /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				96DC4DC72A1EB3557D0943DB /* 0.png in Resources */,
+				15CDDC1765931AB23FF99C6C /* 1.png in Resources */,
+				F79D56DE7A88ADE5D7E22B47 /* 2.png in Resources */,
+				D010797C01CDF24FAAE4711F /* 3.png in Resources */,
+				BA9A35A2B00FFFDEBE5B1419 /* 4.png in Resources */,
+				6D8ECCC5118E60C75B3C026E /* 5.png in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		C2F0CDEBB07D80F2BB800C9E /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				05A7F8EAB03B931A5F19E240 /* 0.png in Resources */,
+				D9C8D5B7A9271AFE450A195E /* 1.png in Resources */,
+				40FD7C76C2FC54F7A9620970 /* 2.png in Resources */,
+				8899AD7A452237825006BEF2 /* 3.png in Resources */,
+				8EE61609AF3D487DE5A015DA /* 4.png in Resources */,
+				255BF908951EA2A4A5529370 /* 5.png in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		86D14245B40F38731CC6CD7D /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				973DFBB0C1BD2B12D405B17E /* Agent.swift in Sources */,
+				E2522C4A154D579CBCB69DCD /* Alternate.swift in Sources */,
+				45C18457A43B1BD8548B9C85 /* App.swift in Sources */,
+				7197B0B4A96B2FF9481E99B4 /* Capture.swift in Sources */,
+				5A2A4F455A2452FC2C8C861F /* Components.swift in Sources */,
+				C3176CAD6BEE6966898813BD /* CutCore.cpp in Sources */,
+				E671921D74363945BA7EDECC /* Finishing.swift in Sources */,
+				BF95AA7F095C6CB3A7BCD3FE /* Studio.swift in Sources */,
+				250C1BD2C629B818F59F1E49 /* Timeline.swift in Sources */,
+				45512D2EC4BEF15240ABE927 /* Workspaces.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		9783DD32EB46046744FE3DF6 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				56607DE7DDE8A09D0C9B3BAF /* Agent.swift in Sources */,
+				1DE3537CB2B57A8A9A7C2031 /* Alternate.swift in Sources */,
+				3B7345561FF6542134440E06 /* App.swift in Sources */,
+				F55BB0DB4A2526D98709238C /* Capture.swift in Sources */,
+				70DB36DC09591DEF4EE1553F /* Components.swift in Sources */,
+				2774B426554A85FE11DC5526 /* CutCore.cpp in Sources */,
+				8378F551E92A642CB78C4DA3 /* Finishing.swift in Sources */,
+				B4F82CB7497B6964E8E42563 /* Studio.swift in Sources */,
+				7D5B9535D6AB80FE2AF3453D /* Timeline.swift in Sources */,
+				A3BEACD80D84D27193D859EA /* Workspaces.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		0D907981C422E9FEC115B967 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				MACOSX_DEPLOYMENT_TARGET = 15.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		1442BFE74E47257A1BC6ED0B /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CLANG_CXX_LANGUAGE_STANDARD = "c++20";
+				COMBINE_HIDPI_IMAGES = YES;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_HARDENED_RUNTIME = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				HEADER_SEARCH_PATHS = "$(SRCROOT)/Sources/CutCore/include";
+				INFOPLIST_KEY_CFBundleDisplayName = EdiJoon;
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				MARKETING_VERSION = 0.1;
+				PRODUCT_BUNDLE_IDENTIFIER = "com.github.mim-Armand.EdiJoon";
+				PRODUCT_NAME = EdiJoon;
+				SDKROOT = macosx;
+				SWIFT_INCLUDE_PATHS = "$(SRCROOT)/Sources/CutCore/include";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		17262F85E3B39984D98C22EA /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CLANG_CXX_LANGUAGE_STANDARD = "c++20";
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_HARDENED_RUNTIME = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				HEADER_SEARCH_PATHS = "$(SRCROOT)/Sources/CutCore/include";
+				INFOPLIST_KEY_CFBundleDisplayName = EdiJoon;
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 0.1;
+				PRODUCT_BUNDLE_IDENTIFIER = "com.github.mim-Armand.EdiJoon";
+				PRODUCT_NAME = EdiJoon;
+				SDKROOT = iphoneos;
+				SWIFT_INCLUDE_PATHS = "$(SRCROOT)/Sources/CutCore/include";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		7F24A5387E5C4517468DA2C4 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CLANG_CXX_LANGUAGE_STANDARD = "c++20";
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_HARDENED_RUNTIME = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				HEADER_SEARCH_PATHS = "$(SRCROOT)/Sources/CutCore/include";
+				INFOPLIST_KEY_CFBundleDisplayName = EdiJoon;
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 0.1;
+				PRODUCT_BUNDLE_IDENTIFIER = "com.github.mim-Armand.EdiJoon";
+				PRODUCT_NAME = EdiJoon;
+				SDKROOT = iphoneos;
+				SWIFT_INCLUDE_PATHS = "$(SRCROOT)/Sources/CutCore/include";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		84795E0B6E07EC1317B97D49 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				MACOSX_DEPLOYMENT_TARGET = 15.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		95412BB6EDACD38BCA411FFC /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CLANG_CXX_LANGUAGE_STANDARD = "c++20";
+				COMBINE_HIDPI_IMAGES = YES;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_HARDENED_RUNTIME = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				HEADER_SEARCH_PATHS = "$(SRCROOT)/Sources/CutCore/include";
+				INFOPLIST_KEY_CFBundleDisplayName = EdiJoon;
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				MARKETING_VERSION = 0.1;
+				PRODUCT_BUNDLE_IDENTIFIER = "com.github.mim-Armand.EdiJoon";
+				PRODUCT_NAME = EdiJoon;
+				SDKROOT = macosx;
+				SWIFT_INCLUDE_PATHS = "$(SRCROOT)/Sources/CutCore/include";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		56B7AF7D31A20B9B4D95AAD3 /* Build configuration list for PBXProject "EdiJoon" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				84795E0B6E07EC1317B97D49 /* Debug */,
+				0D907981C422E9FEC115B967 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		BA12C27543AEA55272A2B8AE /* Build configuration list for PBXNativeTarget "EdiJoon_iOS" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				7F24A5387E5C4517468DA2C4 /* Debug */,
+				17262F85E3B39984D98C22EA /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		F539F22F17E0687C4A7CBD1D /* Build configuration list for PBXNativeTarget "EdiJoon_macOS" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				95412BB6EDACD38BCA411FFC /* Debug */,
+				1442BFE74E47257A1BC6ED0B /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = C43AE4F4F1492E89571EF362 /* Project object */;
+}

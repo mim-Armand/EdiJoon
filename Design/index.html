@@ -1,0 +1,646 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<title>EdiJoon · Design studies</title>
+<style>
+  :root {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    font-size: 14px;
+    color: #f5f6f7;
+    background: #111215;
+    --muted: #a6a9b1;
+    --accent: #9ae6ce;
+    --line: #ffffff1a;
+    --edge: clamp(16px, 2.6vw, 48px);
+    --ease: cubic-bezier(.22,.8,.3,1);
+    --bar-height: 68px;
+    --ratio: 1.6;
+    --radius: 11px;
+    --bezel: 0px;
+    --frame: 0 0 0 1px #ffffff24;
+  }
+  body[data-device="ipad"] {
+    --ratio: calc(1194 / 834);
+    --radius: 2.6% / 3.7%;
+    --bezel: 8px;
+    --frame: 0 0 0 5px #07080a, 0 0 0 6px #68696d, 0 0 0 7px #303035;
+  }
+  body[data-device="iphone"] {
+    --ratio: calc(402 / 874);
+    --radius: 12.5% / 5.75%;
+    --bezel: 10px;
+    --frame: 0 0 0 6px #08090a, 0 0 0 7px #343539, 0 0 0 8px #87898e, 0 0 0 9px #343539;
+  }
+  * { box-sizing: border-box }
+  body, figure, h1, p { margin: 0 }
+  body {
+    min-height: 100vh;
+    min-height: 100dvh;
+    background: radial-gradient(ellipse at 48% 40%, #26282e 0, #17191d 49%, #111215 87%);
+    -webkit-font-smoothing: antialiased;
+  }
+  [hidden] { display: none !important }
+  button, select { color: inherit; font: inherit; cursor: pointer; -webkit-tap-highlight-color: transparent }
+  button {
+    display: inline-flex; align-items: center; justify-content: center;
+    border: 0; padding: 0; background: none; border-radius: 8px;
+    transition: color .16s, background .16s, transform .22s var(--ease);
+  }
+  button:active { transform: scale(.97) }
+  button:focus-visible, .jump:focus-within, .viewport:focus-visible, a:focus-visible {
+    outline: 2px solid var(--accent); outline-offset: 3px;
+  }
+  svg { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap }
+  .mono { font-family: ui-monospace, "SFMono-Regular", Menlo, monospace; font-size: 12px; font-weight: 500; font-variant-numeric: tabular-nums }
+  .bar {
+    display: grid; grid-template-columns: 1fr auto auto 1fr; align-items: center;
+    height: var(--bar-height); padding: 0 var(--edge); background: #111215ee;
+    column-gap: clamp(12px,2.2vw,40px);
+    border-bottom: 1px solid #ffffff0d;
+  }
+  .brand, .tools, .modes, .caption, .jump, .gesture, .counter { display: flex; align-items: center }
+  .brand { gap: 10px; font-size: 19px; font-weight: 650; letter-spacing: -.8px }
+  .brand svg { width: 26px; height: 26px; fill: var(--accent); stroke: none }
+  .brand small {
+    padding-left: 15px; margin-left: 5px; border-left: 1px solid #ffffff28;
+    font-size: 13px; font-weight: 450; color: var(--muted); letter-spacing: -.1px;
+  }
+  .devices {
+    display: grid; grid-template-columns: repeat(3, 1fr); position: relative;
+    align-self: stretch; width: 270px; align-items: center; justify-self: center;
+  }
+  .devices button {
+    height: 36px; gap: 7px; color: var(--muted); font-size: 13px;
+    font-weight: 540; letter-spacing: -.1px;
+  }
+  .devices button[aria-pressed=true] { color: var(--accent) }
+  .devices::after {
+    content: ""; position: absolute; bottom: -1px; height: 2px;
+    width: calc(100% / 3); left: calc(var(--position,0) * 100% / 3);
+    background: var(--accent); border-radius: 2px;
+    box-shadow: 0 -2px 18px #71dfba52; transition: left .32s var(--ease);
+  }
+  .modes { padding: 3px; gap: 2px; border-radius: 12px; background: #202126; border: 1px solid #ffffff0a }
+  .modes button {
+    gap: 7px; height: 31px; padding: 0 14px; color: #b7b9c0;
+    font-size: 13px; font-weight: 520; letter-spacing: -.15px;
+  }
+  .modes svg { width: 16px; height: 16px }
+  .modes [aria-pressed=true] { color: #fff; background: #393b42; box-shadow: 0 1px 4px #0003, inset 0 1px #ffffff0f }
+  .tools { justify-self: end; gap: 5px }
+  .tool { width: 36px; height: 36px; color: #c4c7cf }
+  .tool[aria-pressed=true] { color: var(--accent) }
+  @media (hover: hover) {
+    .tool:hover, .devices button[aria-pressed=false]:hover, .modes button[aria-pressed=false]:hover, .step:hover { background: #ffffff10; color: #fff }
+    .jump:hover { color: var(--accent) }
+  }
+  main {
+    height: calc(100vh - var(--bar-height)); height: calc(100dvh - var(--bar-height));
+    min-height: 390px; display: flex; flex-direction: column;
+  }
+  .display {
+    flex: 1 1 auto; min-height: 0; display: grid; gap: 18px;
+    grid-template-columns: 1fr; grid-template-rows: minmax(0,1fr);
+    padding: clamp(14px, 2.7vh, 34px) var(--edge) 0;
+    max-width: 2400px; width: 100%; margin: auto;
+  }
+  figure { min-width: 0; min-height: 0; display: flex; flex-direction: column }
+  .viewport {
+    min-height: 0; flex: 1 1 auto; display: flex; container-type: size;
+    border-radius: 10px; cursor: zoom-in; touch-action: pan-y pinch-zoom; padding: var(--bezel);
+  }
+  .shot {
+    display: block; width: min(100cqw, calc(100cqh * var(--ratio)));
+    height: auto; max-width: 100%; max-height: 100%; align-self: flex-start;
+    flex: none; margin: auto; border-radius: var(--radius);
+    box-shadow: var(--frame), 0 13px 40px #0007, 0 2px 7px #0002;
+    user-select: none; -webkit-user-select: none; -webkit-user-drag: none;
+  }
+  .error { margin: auto; color: var(--muted); padding: 20px; text-align: center }
+  .caption {
+    width: 100%; max-width: 1480px; margin: 0 auto; gap: clamp(18px,2.8vw,48px);
+    min-height: 108px; padding: 22px 0 24px;
+  }
+  .info { display: flex; align-items: center; gap: 18px; flex-shrink: 0 }
+  .counter { color: var(--muted); gap: 7px }
+  .counter strong { font-weight: 500; color: var(--accent) }
+  .counter span { color: #757882 }
+  .jump { position: relative; gap: 8px; border-radius: 5px; transition: color .18s }
+  .jump b { font-size: 19px; font-weight: 580; letter-spacing: -.55px }
+  .jump svg { width: 15px; height: 15px; color: var(--muted) }
+  select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0 }
+  .notes { flex: 1; line-height: 1.5; text-wrap: pretty }
+  .summary { color: #e3e5eb; letter-spacing: -.1px }
+  .gesture { gap: 6px; padding-top: 3px; color: #adb1bb; font-size: 13px }
+  .gesture svg { width: 14px; height: 14px; color: var(--accent) }
+  .steps { display: flex; gap: 8px; flex-shrink: 0 }
+  .step {
+    border-radius: 50%; background: #ffffff06; color: #e0e2e6;
+    width: 38px; height: 38px; border: 1px solid #ffffff21;
+  }
+  .step svg { width: 19px; height: 19px }
+  .comparing .display { grid-template-columns: repeat(2,minmax(0,1fr)); gap: clamp(16px,2vw,36px) }
+  .comparing .caption { display: grid; grid-template-columns: 1fr auto; gap: 6px 10px; align-content: start }
+  .comparing .notes { grid-column: 1 / -1; grid-row: 2 }
+  .comparing .step { width: 32px; height: 32px }
+  .comparing .info { gap: 12px }
+  .comparing .counter strong { color: var(--muted) }
+  .comparing figure.active .counter strong { color: var(--accent) }
+  .comparing figure.active .jump::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--accent) }
+  .zoomed .viewport { padding: 0; overflow: auto; cursor: grab; touch-action: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: #858893 #17181b }
+  .zoomed .viewport:active { cursor: grabbing }
+  .zoomed .shot { width: min(200cqw, calc(200cqh * var(--ratio))); max-width: none; max-height: none; border-radius: 0; box-shadow: none }
+  .focused .bar { position: fixed; z-index: 3; top: 12px; right: 12px; height: auto; display: flex; padding: 3px; border-radius: 11px; box-shadow: 0 1px 12px #0004 }
+  .focused .brand, .focused .devices, .focused .modes, .focused .caption, .focused #help { display: none }
+  .focused main { height: 100vh; height: 100dvh; min-height: 220px }
+  .focused .display { max-width: none; padding: 0; gap: 8px }
+  .focused .viewport, .focused .shot { border-radius: 0; padding: 0; box-shadow: none }
+  .grid {
+    overflow-y: auto; padding: clamp(20px,4vh,46px) var(--edge) 6vh; display: grid;
+    grid-template-columns: repeat(3,minmax(0,1fr)); gap: 32px clamp(22px,2vw,44px);
+    align-content: start; max-width: 2100px; width: 100%; margin: 0 auto;
+  }
+  .card { min-width: 0; flex-direction: column; align-items: stretch; gap: 14px; text-align: left }
+  .card:focus-visible { outline-offset: 8px }
+  .poster {
+    display: flex; align-items: center; justify-content: center; aspect-ratio: var(--ratio);
+    width: 100%; border-radius: var(--radius); background: #0c0d10; overflow: hidden;
+    box-shadow: var(--frame), 0 6px 20px #0004;
+    transition: transform .25s var(--ease), box-shadow .25s var(--ease);
+  }
+  .poster img { display: block; width: 100%; height: 100%; object-fit: contain }
+  .card[aria-current=true] .poster {
+    box-shadow: var(--frame), 0 0 0 calc(var(--bezel) + 2px) #111215, 0 0 0 calc(var(--bezel) + 4px) var(--accent);
+  }
+  .card[aria-current=true] .mono { color: var(--accent) }
+  .card-label { display: flex; gap: 11px; align-items: baseline; font-weight: 540; font-size: 16px; letter-spacing: -.3px }
+  .card-label .mono { color: var(--muted) }
+  .card-label svg { margin-left: auto; align-self: center; width: 16px; color: var(--muted) }
+  body:not([data-device="mac"]) .grid {
+    --frame: 0 0 0 4px #08090a, 0 0 0 5px #737479, 0 0 0 6px #303035;
+    --bezel: 6px;
+  }
+  body:not([data-device="mac"]) .card { gap: 20px }
+  body:not([data-device="mac"]) .card:focus-visible { outline-offset: 12px }
+  [data-device="iphone"] .grid {
+    grid-template-columns: repeat(var(--phones,6),minmax(0,1fr));
+    max-width: 1590px; gap: 32px clamp(26px,2.6vw,48px);
+  }
+  [data-device="iphone"] .card-label { gap: 8px; font-size: clamp(14px,1.15vw,16px) }
+  [data-device="iphone"] .caption { max-width: 980px }
+  [data-device="iphone"].comparing:not(.focused) .display { max-width: 1080px }
+  [data-device="iphone"].comparing .display { gap: clamp(26px,4vw,64px) }
+  @media (hover: hover) {
+    .card:hover .poster { transform: translateY(-4px) }
+    .card:hover .card-label svg { color: var(--accent) }
+  }
+  dialog { color: inherit; background: #202126; width: min(400px,92vw); border: 1px solid #ffffff21; border-radius: 18px; box-shadow: 0 18px 80px #0007; padding: 20px 24px }
+  dialog::backdrop { background: #060608a8; backdrop-filter: blur(8px) }
+  dialog h1 { font-weight: 600; font-size: 19px; letter-spacing: -.5px; line-height: 36px; margin-bottom: 14px }
+  dialog button { float: right; margin-right: -8px }
+  dialog p { display: flex; align-items: center; justify-content: space-between; gap: 18px; padding: 8px 0; color: #d3d5db }
+  kbd { display: inline-block; color: #fff; background: #ffffff0b; border: 1px solid #ffffff21; border-radius: 5px; padding: 3px 6px; font: 12px ui-monospace, monospace }
+  @media (max-width: 1150px) {
+    .brand small { display: none }
+    .modes button { padding: 0 11px }
+    :root { --phones: 5 }
+  }
+  @media (max-width: 1050px) {
+    .caption { display: grid; grid-template-columns: 1fr auto; gap: 6px; padding: 18px 0 22px }
+    .notes { grid-column: 1/-1; grid-row: 2 }
+    .jump b { font-size: 17px }
+    .comparing .counter { font-size: 11px }
+    .comparing .counter span, .comparing .counter em { display: none }
+    .comparing .notes { font-size: 13px }
+  }
+  @media (max-width: 940px) {
+    .modes button { width: 40px; height: 32px; padding: 0 }
+    .modes button span { display: none }
+    .modes svg { width: 18px; height: 18px }
+    .tools { gap: 0 }
+    :root { --phones: 4 }
+  }
+  @media (max-width: 780px) {
+    :root { --bar-height: 96px; --phones: 3 }
+    .bar { grid-template-columns: 1fr auto 1fr; grid-template-rows: 52px 43px }
+    .devices { grid-row: 2; grid-column: 1/-1; width: min(330px,100%) }
+    .grid { grid-template-columns: repeat(2,minmax(0,1fr)) }
+    .comparing .display { grid-template-columns: 1fr; grid-template-rows: repeat(2,minmax(0,1fr)); gap: 4px }
+    .comparing .caption { min-height: 0; padding: 10px 0 14px }
+    .comparing .gesture { display: none }
+    .comparing main { min-height: 550px }
+    .comparing.focused main { min-height: 320px }
+    [data-device="iphone"].comparing .display { grid-template-columns: repeat(2,minmax(0,1fr)); grid-template-rows: minmax(0,1fr) }
+    [data-device="iphone"].comparing .caption { grid-template-columns: 1fr; justify-items: center; text-align: center; gap: 10px; padding-top: 20px }
+    [data-device="iphone"].comparing .notes { grid-row: 3 }
+    [data-device="iphone"].comparing .info { gap: 6px }
+    [data-device="iphone"].comparing .jump b { font-size: 15px }
+    [data-device="iphone"].comparing main { min-height: 380px }
+  }
+  @media (max-width: 570px) {
+    :root { --phones: 2 }
+    .brand span, #help, [data-device="iphone"] .card-label svg { display: none }
+    .brand svg { width: 24px }
+    .info { display: block }
+    .counter { margin-bottom: 4px }
+    .caption { gap: 12px; padding: 16px 0 24px }
+    .comparing .info { display: flex }
+    .comparing .counter { margin: 0 }
+    .comparing .step { height: 36px; width: 36px }
+    .grid { grid-template-columns: 1fr; gap: 26px }
+    .card { gap: 11px }
+  }
+  @media (max-height: 650px) and (min-width: 781px) {
+    :root { --bar-height: 52px }
+    .caption { min-height: 0; padding: 10px 0 14px }
+    .summary { font-size: 13px }
+    .gesture { padding-top: 0; font-size: 12px }
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .shot, .card, dialog[open] { animation: reveal .27s var(--ease) both }
+    .card { animation-delay: calc(var(--index) * 16ms) }
+    @keyframes reveal { from { opacity: 0; transform: translateY(5px) scale(.994) } to { opacity: 1; transform: none } }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation: none !important; transition: none !important; transform: none !important }
+  }
+</style>
+</head>
+<body data-device="mac">
+<svg aria-hidden="true" style="position:absolute;width:0;height:0" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <symbol id="mac" viewBox="0 0 24 24"><rect x="2" y="3.5" width="20" height="13.5" rx="2"/><path d="M12 17v3.5m-4.5 0h9"/></symbol>
+    <symbol id="ipad" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2.5"/><path d="M10 17h4"/></symbol>
+    <symbol id="iphone" viewBox="0 0 24 24"><rect x="6" y="2" width="12" height="20" rx="3"/><path d="M11 5h2"/></symbol>
+    <symbol id="single" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/></symbol>
+    <symbol id="grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.4"/><rect x="14" y="3" width="7" height="7" rx="1.4"/><rect x="3" y="14" width="7" height="7" rx="1.4"/><rect x="14" y="14" width="7" height="7" rx="1.4"/></symbol>
+    <symbol id="compare" viewBox="0 0 24 24"><rect x="2" y="4" width="8" height="16" rx="2"/><rect x="14" y="4" width="8" height="16" rx="2"/></symbol>
+    <symbol id="expand" viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5M4 15v5h5m6 0h5v-5"/></symbol>
+    <symbol id="restore" viewBox="0 0 24 24"><path d="M4 9h5V4m6 0v5h5M4 15h5v5m6 0v-5h5"/></symbol>
+    <symbol id="plus" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="7.5"/><path d="m16 16 5 5M7.5 10.5h6m-3-3v6"/></symbol>
+    <symbol id="minus" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="7.5"/><path d="m16 16 5 5M7.5 10.5h6"/></symbol>
+    <symbol id="down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="left" viewBox="0 0 24 24"><path d="m14.5 5-7 7 7 7"/></symbol>
+    <symbol id="right" viewBox="0 0 24 24"><path d="m9.5 5 7 7-7 7"/></symbol>
+    <symbol id="pointer" viewBox="0 0 24 24"><path d="m5 4 16 7-7 2-3 8z"/></symbol>
+    <symbol id="diagonal" viewBox="0 0 24 24"><path d="M6 18 18 6M7 6h11v11"/></symbol>
+    <symbol id="question" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 4.2 1.8c-1 .8-1.7 1-1.7 2.4m0 3h.01"/></symbol>
+    <symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+  </defs>
+</svg>
+<header class="bar">
+  <div class="brand" aria-label="EdiJoon Design studies">
+    <svg aria-hidden="true" viewBox="0 0 32 32">
+      <path d="M8 3h22l-4.8 6H3.2zm-4.8 10h20l-4.8 6H3.2zm0 10H27l-4.8 6h-19z"/>
+    </svg>
+    <span>EdiJoon</span><small>Design studies</small>
+  </div>
+  <nav class="devices" aria-label="Device">
+    <button data-platform="mac" aria-pressed="true" title="Mac (1)"><svg aria-hidden="true"><use href="#mac"/></svg>Mac</button>
+    <button data-platform="ipad" aria-pressed="false" title="iPad (2)"><svg aria-hidden="true"><use href="#ipad"/></svg>iPad</button>
+    <button data-platform="iphone" aria-pressed="false" title="iPhone (3)"><svg aria-hidden="true"><use href="#iphone"/></svg>iPhone</button>
+  </nav>
+  <nav class="modes" aria-label="Viewing mode">
+    <button data-mode="single" aria-label="Single" aria-pressed="true" title="Single (S)"><svg aria-hidden="true"><use href="#single"/></svg><span>Single</span></button>
+    <button data-mode="grid" aria-label="Grid" aria-pressed="false" title="All designs (G)"><svg aria-hidden="true"><use href="#grid"/></svg><span>Grid</span></button>
+    <button data-mode="compare" aria-label="Compare" aria-pressed="false" title="Compare (C)"><svg aria-hidden="true"><use href="#compare"/></svg><span>Compare</span></button>
+  </nav>
+  <div class="tools">
+    <button class="tool" id="help" aria-label="Keyboard shortcuts" title="Keyboard shortcuts (?)"><svg aria-hidden="true"><use href="#question"/></svg></button>
+    <button class="tool" id="zoom" aria-label="Zoom in" aria-pressed="false" title="Zoom in (Z)"><svg aria-hidden="true"><use href="#plus"/></svg></button>
+    <button class="tool" id="focus" aria-label="Expand" aria-pressed="false" title="Expand (F)"><svg aria-hidden="true"><use href="#expand"/></svg></button>
+  </div>
+</header>
+<main>
+  <section class="display" aria-label="Selected designs"></section>
+  <section class="grid" aria-label="All designs" hidden></section>
+  <p class="sr" role="status" id="announcement"></p>
+</main>
+<template id="pane">
+  <figure>
+    <div class="viewport" role="button" tabindex="0"></div>
+    <figcaption class="caption">
+      <div class="info">
+        <div class="counter mono"><strong></strong><span>/</span><em style="font-style:normal"></em></div>
+        <label class="jump">
+          <b></b><svg aria-hidden="true"><use href="#down"/></svg>
+          <select></select>
+        </label>
+      </div>
+      <div class="notes">
+        <p class="summary"></p>
+        <p class="gesture"><svg aria-hidden="true"><use href="#pointer"/></svg><span></span></p>
+      </div>
+      <div class="steps">
+        <button class="step" aria-label="Previous design" title="Previous design (←)"><svg aria-hidden="true"><use href="#left"/></svg></button>
+        <button class="step" aria-label="Next design" title="Next design (→)"><svg aria-hidden="true"><use href="#right"/></svg></button>
+      </div>
+    </figcaption>
+  </figure>
+</template>
+<dialog aria-labelledby="shortcut-title">
+  <button class="tool" aria-label="Close keyboard shortcuts" autofocus><svg aria-hidden="true"><use href="#close"/></svg></button>
+  <h1 id="shortcut-title">Keyboard shortcuts</h1>
+  <p>Previous or next design <span><kbd>←</kbd> <kbd>→</kbd></span></p>
+  <p>First or last design <span><kbd>Home</kbd> <kbd>End</kbd></span></p>
+  <p>Mac, iPad or iPhone <span><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd></span></p>
+  <p>Single view <kbd>S</kbd></p>
+  <p>Grid <kbd>G</kbd></p>
+  <p>Compare <kbd>C</kbd></p>
+  <p>Switch comparison pane <kbd>P</kbd></p>
+  <p>Zoom in or fit <kbd>Z</kbd></p>
+  <p>Expand or restore <kbd>F</kbd></p>
+  <p>Go back <kbd>Esc</kbd></p>
+  <p>Keyboard shortcuts <kbd>?</kbd></p>
+</dialog>
+<script src="./concepts.js"></script>
+<script>
+(() => {
+  const concepts = window.concepts;
+  const $ = (selector, root = document) => root.querySelector(selector);
+  if (!Array.isArray(concepts) || !concepts.length) {
+    $('main').textContent = 'Open this page with concepts.js and the shots folder alongside it.';
+    $('.bar').hidden = true;
+    return;
+  }
+  const count = concepts.length;
+  const number = i => String(i + 1).padStart(2, '0');
+  const devices = [...document.querySelectorAll('[data-platform]')];
+  let device = devices[0];
+  const source = i => './shots/' + (device.dataset.platform === 'mac' ? '' : device.dataset.platform + '/') + number(i) + '.png';
+  const title = i => number(i) + '  ' + concepts[i].name;
+  const display = $('.display'), grid = $('.grid'), help = $('dialog');
+  const zoom = $('#zoom'), expand = $('#focus');
+  const modes = [...document.querySelectorAll('[data-mode]')];
+  let mode = 'single', active = 0, zoomed = false, expanded = false;
+  let indices = [0, 1 % count], center = [.5, .5];
+
+  function createShot(index, alt) {
+    const image = new Image();
+    image.alt = alt;
+    image.draggable = false;
+    image.onload = () => {
+      image.style.setProperty('--ratio', image.naturalWidth / image.naturalHeight);
+      if (zoomed && image.classList.contains('shot')) panAll();
+    };
+    image.onerror = () => {
+      const message = document.createElement('span');
+      message.className = 'error';
+      message.textContent = 'Missing preview · ' + number(index) + '.png';
+      image.replaceWith(message);
+    };
+    image.src = source(index);
+    return image;
+  }
+
+  function activate(side) {
+    active = side;
+    panes.forEach((pane, i) => pane.classList.toggle('active', i === side));
+  }
+
+  function choose(side, next) {
+    activate(side);
+    next = (next + count) % count;
+    if (next === indices[side]) return;
+    if (indices[1 - side] === next) indices[1 - side] = indices[side];
+    indices[side] = next;
+    render();
+  }
+
+  function chooseDevice(next) {
+    if (device === next) return;
+    if (zoomed) toggleZoom();
+    device = next;
+    document.body.dataset.device = device.dataset.platform;
+    $('.devices').style.setProperty('--position', devices.indexOf(device));
+    devices.forEach(button => button.setAttribute('aria-pressed', button === device));
+    render();
+    if (mode === 'grid') {
+      const target = cards.includes(document.activeElement) ? document.activeElement : cards[indices[0]];
+      target.scrollIntoView({block:'nearest'});
+    }
+  }
+
+  function changeMode(next, focusContent = false) {
+    if (next === mode) return;
+    if (zoomed) toggleZoom();
+    if (expanded) toggleExpand();
+    if (mode === 'compare' && active === 1) indices.reverse();
+    activate(0);
+    mode = next;
+    render();
+    const card = cards[indices[0]];
+    if (mode === 'grid') {
+      card.scrollIntoView({block:'nearest'});
+      if (focusContent) card.focus({preventScroll:true});
+    } else if (focusContent) {
+      $('.viewport', panes[0]).focus({preventScroll:true});
+    }
+  }
+
+  const cards = concepts.map((design, i) => {
+    const button = document.createElement('button');
+    button.className = 'card';
+    button.style.setProperty('--index', i);
+    button.innerHTML = '<span class="poster"></span><span class="card-label"><span class="mono"></span><span class="name"></span><svg aria-hidden="true"><use href="#diagonal"/></svg></span>';
+    $('.mono', button).textContent = number(i);
+    $('.name', button).textContent = design.name;
+    button.onclick = () => { choose(0, i); changeMode('single', true) };
+    grid.append(button);
+    return button;
+  });
+
+  const panes = [0,1].map(side => {
+    const pane = $('template').content.firstElementChild.cloneNode(true);
+    const picker = $('select', pane);
+    const view = $('.viewport', pane);
+    concepts.forEach((_, index) => picker.add(new Option(title(index), index)));
+    picker.onchange = () => choose(side, Number(picker.value));
+    $('em', pane).textContent = number(count - 1);
+    pane.querySelectorAll('.step').forEach((button, i) => {
+      button.onclick = () => choose(side, indices[side] + (i ? 1 : -1));
+    });
+    pane.onpointerdown = pane.onfocusin = () => activate(side);
+    view.onkeydown = event => {
+      if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault();
+        toggleZoom();
+      }
+    };
+    installPan(view, side);
+    display.append(pane);
+    return pane;
+  });
+
+  function render() {
+    const comparing = mode === 'compare';
+    const all = mode === 'grid';
+    document.body.classList.toggle('comparing', comparing);
+    zoom.hidden = expand.hidden = display.hidden = all;
+    grid.hidden = !all;
+    modes.forEach(button => button.setAttribute('aria-pressed', button.dataset.mode === mode));
+    cards.forEach((card, i) => {
+      card.setAttribute('aria-current', i === indices[0]);
+      if (all && card.dataset.file !== source(i)) {
+        $('.poster', card).replaceChildren(createShot(i, ''));
+        card.dataset.file = source(i);
+      }
+    });
+    panes.forEach((pane, side) => {
+      pane.hidden = !comparing && side === 1;
+      if (pane.hidden || all) return;
+      const i = indices[side], design = concepts[i];
+      $('select', pane).setAttribute('aria-label', comparing ? 'Choose design ' + (side + 1) : 'Choose design');
+      $('select', pane).value = i;
+      if (pane.dataset.file === source(i)) return;
+      pane.dataset.file = source(i);
+      const image = createShot(i, design.name + ' on ' + device.textContent);
+      image.className = 'shot';
+      $('.viewport', pane).replaceChildren(image);
+      $('strong', pane).textContent = number(i);
+      $('b', pane).textContent = design.name;
+      $('.summary', pane).textContent = design.summary;
+      $('.gesture span', pane).textContent = design.gesture || '';
+      $('.gesture', pane).hidden = !design.gesture;
+    });
+    updateTools();
+    const label = device.textContent + ' · ' + (all ? 'All designs' : (comparing ? indices.map(title).join(' and ') : title(indices[0])));
+    $('#announcement').textContent = label;
+    document.title = 'EdiJoon · ' + label;
+  }
+
+  function updateTools() {
+    for (const [button, on, label, key, icon] of [
+      [zoom, zoomed, zoomed ? 'Fit to window' : 'Zoom in', 'Z', zoomed ? 'minus' : 'plus'],
+      [expand, expanded, expanded ? 'Restore' : 'Expand', 'F', expanded ? 'restore' : 'expand']
+    ]) {
+      button.title = label + ' (' + key + ')';
+      button.setAttribute('aria-label', label);
+      button.setAttribute('aria-pressed', on);
+      $('use', button).setAttribute('href', '#' + icon);
+    }
+    panes.forEach((pane, side) => {
+      const name = concepts[indices[side]].name + ' on ' + device.textContent;
+      $('.viewport', pane).setAttribute('aria-label', (zoomed ? 'Fit to window, ' : 'Zoom in, ') + name);
+    });
+  }
+
+  function toggleExpand() {
+    expanded = !expanded;
+    document.body.classList.toggle('focused', expanded);
+    updateTools();
+    if (zoomed) panAll();
+  }
+  function toggleZoom(x = .5, y = .5) {
+    zoomed = !zoomed;
+    document.body.classList.toggle('zoomed', zoomed);
+    center = [x,y];
+    updateTools();
+    if (zoomed) panAll();
+  }
+  function panAll(except = null) {
+    for (const pane of panes) {
+      const view = $('.viewport', pane);
+      if (pane.hidden || view === except) continue;
+      view.scrollLeft = view.scrollWidth * center[0] - view.clientWidth / 2;
+      view.scrollTop = view.scrollHeight * center[1] - view.clientHeight / 2;
+    }
+  }
+  function installPan(view, side) {
+    let start, moved = false;
+    view.onpointerdown = event => {
+      if (!event.isPrimary || event.button !== 0) return;
+      moved = false;
+      start = [event.clientX, event.clientY, view.scrollLeft, view.scrollTop];
+      if (zoomed && event.pointerType === 'mouse') view.setPointerCapture(event.pointerId);
+    };
+    view.onpointermove = event => {
+      if (!start || !event.isPrimary || !zoomed || event.pointerType !== 'mouse') return;
+      const x = start[0] - event.clientX, y = start[1] - event.clientY;
+      if (Math.abs(x) + Math.abs(y) > 4) moved = true;
+      if (moved) { view.scrollLeft = start[2] + x; view.scrollTop = start[3] + y }
+    };
+    view.onpointercancel = () => { start = null };
+    view.onpointerup = event => {
+      if (!start || !event.isPrimary) return;
+      const dx = event.clientX - start[0], dy = event.clientY - start[1];
+      if (!zoomed && event.pointerType === 'touch' && Math.abs(dx) > Math.max(50, Math.abs(dy) * 1.5)) {
+        moved = true;
+        choose(side, indices[side] + (dx < 0 ? 1 : -1));
+      }
+      start = null;
+    };
+    view.onclick = event => {
+      if (moved) return;
+      if (!zoomed && event.target.tagName === 'IMG') {
+        const r = event.target.getBoundingClientRect();
+        toggleZoom((event.clientX-r.x) / r.width, (event.clientY-r.y) / r.height);
+      } else toggleZoom();
+    };
+    view.onscroll = () => {
+      if (!zoomed || side !== active) return;
+      center = [(view.scrollLeft + view.clientWidth / 2) / view.scrollWidth,
+                (view.scrollTop + view.clientHeight / 2) / view.scrollHeight];
+      if (mode === 'compare') panAll(view);
+    };
+    view.addEventListener('wheel', () => activate(side), {passive:true});
+  }
+
+  devices.forEach(button => button.onclick = () => chooseDevice(button));
+  modes.forEach(button => button.onclick = () => changeMode(button.dataset.mode));
+  zoom.onclick = () => toggleZoom();
+  expand.onclick = toggleExpand;
+  $('#help').onclick = () => help.showModal();
+  $('button', help).onclick = () => help.close();
+  help.onclick = event => {
+    const r = help.getBoundingClientRect();
+    if (event.clientX < r.left || event.clientX > r.right || event.clientY < r.top || event.clientY > r.bottom) help.close();
+  };
+  document.addEventListener('keydown', event => {
+    if (event.altKey || event.ctrlKey || event.metaKey || help.open) return;
+    const key = event.key.toLowerCase();
+    if (key === 'escape') {
+      if (zoomed) toggleZoom();
+      else if (expanded) toggleExpand();
+      else changeMode('single', true);
+      return;
+    }
+    if (event.target.tagName === 'SELECT') return;
+    if (key === '?') help.showModal();
+    else if (['1','2','3'].includes(key)) chooseDevice(devices[Number(key) - 1]);
+    else if (key === 's') changeMode('single', true);
+    else if (key === 'g') changeMode('grid', true);
+    else if (key === 'c') changeMode('compare', true);
+    else if (key === 'f' && mode !== 'grid') toggleExpand();
+    else if (key === 'z' && mode !== 'grid') toggleZoom();
+    else if (mode === 'compare' && key === 'p') {
+      $('.viewport', panes[1-active]).focus();
+    } else {
+      const inGrid = mode === 'grid';
+      const columns = inGrid ? getComputedStyle(grid).gridTemplateColumns.split(' ').length : 1;
+      const focused = cards.indexOf(document.activeElement);
+      const current = inGrid && focused >= 0 ? focused : indices[active];
+      let next;
+      if (key === 'home') next = 0;
+      else if (key === 'end') next = count - 1;
+      else if (key === 'arrowleft') next = current - 1;
+      else if (key === 'arrowright') next = current + 1;
+      else if (inGrid && key === 'arrowup') next = current - columns;
+      else if (inGrid && key === 'arrowdown') next = current + columns;
+      else return;
+      if (inGrid) cards[(next + count) % count].focus();
+      else choose(active, next);
+    }
+    event.preventDefault();
+  });
+  window.addEventListener('resize', () => { if (zoomed) panAll() });
+  activate(0);
+  render();
+})();
+</script>
+</body>
+</html>

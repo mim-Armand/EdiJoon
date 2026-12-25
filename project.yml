@@ -1,0 +1,28 @@
+name: EdiJoon
+options:
+  deploymentTarget:
+    iOS: "18.0"
+    macOS: "15.0"
+targets:
+  EdiJoon:
+    type: application
+    platform: [iOS, macOS]
+    sources:
+      - Sources/Studio
+      - Sources/CutCore
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.github.mim-Armand.EdiJoon
+        PRODUCT_NAME: EdiJoon
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
+        INFOPLIST_KEY_CFBundleDisplayName: EdiJoon
+        SWIFT_VERSION: "5.0"
+        CLANG_CXX_LANGUAGE_STANDARD: c++20
+        SWIFT_INCLUDE_PATHS: "$(SRCROOT)/Sources/CutCore/include"
+        HEADER_SEARCH_PATHS: "$(SRCROOT)/Sources/CutCore/include"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        MARKETING_VERSION: "0.1"
+        CURRENT_PROJECT_VERSION: 1
+        ENABLE_HARDENED_RUNTIME: YES
