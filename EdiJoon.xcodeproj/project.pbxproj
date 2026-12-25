@@ -10,6 +10,7 @@
 		00686DA3970C933C3F6CA34F /* RecentProjects.swift in Sources */ = {isa = PBXBuildFile; fileRef = E0BF386ACEA8A9A839D9E826 /* RecentProjects.swift */; };
 		016E24D31E912B40F67BD2EB /* TimelineInput.swift in Sources */ = {isa = PBXBuildFile; fileRef = 556BEF3F8FB06E4CCF818D8D /* TimelineInput.swift */; };
 		016F01188C3343DD1A7141D1 /* joon-chai.png in Resources */ = {isa = PBXBuildFile; fileRef = 3BCFCE4D6764306E237F512C /* joon-chai.png */; };
+		0206699D2E85FD731B9415F9 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = FF63F494A8B29B8A1F49CDF8 /* PrivacyInfo.xcprivacy */; };
 		02895B88E301FF995959F573 /* ProjectViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0DD83B9D676AC17076F48F53 /* ProjectViews.swift */; };
 		06E573EAE74AC10ECBFD351D /* VideoLook.swift in Sources */ = {isa = PBXBuildFile; fileRef = 848E941C522B3FD23F716FBB /* VideoLook.swift */; };
 		09D8629A76B1570A25EC7EDE /* Waveform.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAE5CECE71C1B66235B043A0 /* Waveform.swift */; };
@@ -28,6 +29,7 @@
 		3AC07A19AD9286253149A268 /* JoonArtwork.swift in Sources */ = {isa = PBXBuildFile; fileRef = 85A9297009588DEA943214E2 /* JoonArtwork.swift */; };
 		3B7345561FF6542134440E06 /* App.swift in Sources */ = {isa = PBXBuildFile; fileRef = 752E5B84F22CCC24282AEEE1 /* App.swift */; };
 		45C18457A43B1BD8548B9C85 /* App.swift in Sources */ = {isa = PBXBuildFile; fileRef = 752E5B84F22CCC24282AEEE1 /* App.swift */; };
+		479BC9B7F113B11FEF9AF39E /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = FF63F494A8B29B8A1F49CDF8 /* PrivacyInfo.xcprivacy */; };
 		4A5A7A2C9E0CB6DD4A6D12F3 /* ProjectCover.swift in Sources */ = {isa = PBXBuildFile; fileRef = 394A17608DC55E92919D8634 /* ProjectCover.swift */; };
 		4BC786D16F7DB5C0AE9D092B /* joon-colorist.png in Resources */ = {isa = PBXBuildFile; fileRef = 5E07DDE4588E8A33872489DB /* joon-colorist.png */; };
 		4DE3A6A1A8ADDB96F040B566 /* MotionReel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3F0BA53201F12457CC2C35BA /* MotionReel.swift */; };
@@ -149,6 +151,7 @@
 		82F9F235D89459E159439EC2 /* VideoFormat.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VideoFormat.swift; sourceTree = "<group>"; };
 		848E941C522B3FD23F716FBB /* VideoLook.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VideoLook.swift; sourceTree = "<group>"; };
 		85A9297009588DEA943214E2 /* JoonArtwork.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JoonArtwork.swift; sourceTree = "<group>"; };
+		8FAF34627D72641B7C1CBD01 /* Signing.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Signing.xcconfig; sourceTree = "<group>"; };
 		9DA35BD9A54CBD5B8CECE727 /* FrameRail.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FrameRail.swift; sourceTree = "<group>"; };
 		A29D08CB548656C3EF02D5F6 /* TimeLens.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TimeLens.swift; sourceTree = "<group>"; };
 		A5F8EFE4FBF26E3A6D2682A5 /* MediaPlayback.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MediaPlayback.swift; sourceTree = "<group>"; };
@@ -168,6 +171,7 @@
 		F6FB2380D869BF2A0D5E64AA /* PictureNavigator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PictureNavigator.swift; sourceTree = "<group>"; };
 		FA4C3CAFCCF18F886F415B27 /* ProjectBrowser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectBrowser.swift; sourceTree = "<group>"; };
 		FEACA769BFF7D6E75120C78A /* Studio.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Studio.swift; sourceTree = "<group>"; };
+		FF63F494A8B29B8A1F49CDF8 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXGroup section */
@@ -279,6 +283,8 @@
 			isa = PBXGroup;
 			children = (
 				EA4AD005449BD31D343E0E6E /* Icons.xcassets */,
+				FF63F494A8B29B8A1F49CDF8 /* PrivacyInfo.xcprivacy */,
+				8FAF34627D72641B7C1CBD01 /* Signing.xcconfig */,
 			);
 			path = Resources;
 			sourceTree = "<group>";
@@ -359,6 +365,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				36A4904826083DC486BBF018 /* Icons.xcassets in Resources */,
+				0206699D2E85FD731B9415F9 /* PrivacyInfo.xcprivacy in Resources */,
 				A338F19B9CCE1711129F50A6 /* joon-chai.png in Resources */,
 				8CB2783250DA96C77CDBF4CB /* joon-colorist.png in Resources */,
 				E7D7B1CF012244B12643087A /* joon-poet.png in Resources */,
@@ -371,6 +378,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				A1EEB14F3D01C2F28F3C638E /* Icons.xcassets in Resources */,
+				479BC9B7F113B11FEF9AF39E /* PrivacyInfo.xcprivacy in Resources */,
 				016F01188C3343DD1A7141D1 /* joon-chai.png in Resources */,
 				4BC786D16F7DB5C0AE9D092B /* joon-colorist.png in Resources */,
 				5B85A68B1BAEB4BBD29F3919 /* joon-poet.png in Resources */,
@@ -548,6 +556,7 @@
 		};
 		1442BFE74E47257A1BC6ED0B /* Release */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = 8FAF34627D72641B7C1CBD01 /* Signing.xcconfig */;
 			buildSettings = {
 				"ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES[sdk=iphone*]" = "JoonChai JoonTehran76 JoonPoet JoonColorist";
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
@@ -562,12 +571,13 @@
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				"INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad[sdk=iphone*]" = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				"INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone[sdk=iphone*]" = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
 				MARKETING_VERSION = 0.1;
-				PRODUCT_BUNDLE_IDENTIFIER = "com.github.mim-Armand.EdiJoon";
 				PRODUCT_NAME = EdiJoon;
 				SDKROOT = macosx;
 				SWIFT_INCLUDE_PATHS = "$(SRCROOT)/Sources/CutCore/include";
@@ -578,6 +588,7 @@
 		};
 		17262F85E3B39984D98C22EA /* Release */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = 8FAF34627D72641B7C1CBD01 /* Signing.xcconfig */;
 			buildSettings = {
 				"ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES[sdk=iphone*]" = "JoonChai JoonTehran76 JoonPoet JoonColorist";
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
@@ -592,12 +603,13 @@
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				"INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad[sdk=iphone*]" = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				"INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone[sdk=iphone*]" = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 0.1;
-				PRODUCT_BUNDLE_IDENTIFIER = "com.github.mim-Armand.EdiJoon";
 				PRODUCT_NAME = EdiJoon;
 				SDKROOT = iphoneos;
 				SWIFT_INCLUDE_PATHS = "$(SRCROOT)/Sources/CutCore/include";
@@ -608,6 +620,7 @@
 		};
 		7F24A5387E5C4517468DA2C4 /* Debug */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = 8FAF34627D72641B7C1CBD01 /* Signing.xcconfig */;
 			buildSettings = {
 				"ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES[sdk=iphone*]" = "JoonChai JoonTehran76 JoonPoet JoonColorist";
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
@@ -622,12 +635,13 @@
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				"INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad[sdk=iphone*]" = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				"INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone[sdk=iphone*]" = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 0.1;
-				PRODUCT_BUNDLE_IDENTIFIER = "com.github.mim-Armand.EdiJoon";
 				PRODUCT_NAME = EdiJoon;
 				SDKROOT = iphoneos;
 				SWIFT_INCLUDE_PATHS = "$(SRCROOT)/Sources/CutCore/include";
@@ -701,6 +715,7 @@
 		};
 		95412BB6EDACD38BCA411FFC /* Debug */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = 8FAF34627D72641B7C1CBD01 /* Signing.xcconfig */;
 			buildSettings = {
 				"ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES[sdk=iphone*]" = "JoonChai JoonTehran76 JoonPoet JoonColorist";
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
@@ -715,12 +730,13 @@
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				"INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad[sdk=iphone*]" = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				"INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone[sdk=iphone*]" = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
 				MARKETING_VERSION = 0.1;
-				PRODUCT_BUNDLE_IDENTIFIER = "com.github.mim-Armand.EdiJoon";
 				PRODUCT_NAME = EdiJoon;
 				SDKROOT = macosx;
 				SWIFT_INCLUDE_PATHS = "$(SRCROOT)/Sources/CutCore/include";
