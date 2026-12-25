@@ -14,6 +14,12 @@ EdiJoon opens to **Welcome** on Mac, iPad and iPhone. Choose **New Project** for
 
 Cards show the duration and a frame near the saved playhead, or a waveform for audio-only projects. If a preview is unavailable, you can still open the card to locate missing media. Opening a file from Finder or Files takes you straight to that project.
 
+### Find a project
+
+On Welcome or in **Open Recent…**, type part of a project name or press **⌘F** to focus search. Switch between **Recent projects** and **Drafts** to use the same search in either list. Words can appear in any order, and accents and capitalization don’t matter.
+
+Choose **Sort by** to order projects by name, date modified or timeline duration in either direction. EdiJoon remembers each tab’s order on this device. Choose **Recently opened** to restore the original history order. Projects with an unknown date or duration appear last.
+
 ### Manage a project
 
 Use the **…** button beside a project in **Recent projects** or **Drafts**. You can also right-click or long-press a card.

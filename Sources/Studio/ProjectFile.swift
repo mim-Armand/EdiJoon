@@ -1,3 +1,4 @@
+import CoreMedia
 import Foundation
 
 /// Freeze the edit on the UI thread. File access, bookmark resolution and
@@ -10,6 +11,11 @@ struct ProjectSnapshot: Sendable {
   let unmuteGains: [Double]
   var marks: [Int: Set<Int>] = [:]
   var thumbnailFrame: Int?
+}
+
+struct ProjectMetadata: Sendable, Equatable {
+  let modified: Date?
+  let duration: Double?
 }
 
 struct MissingMedia: LocalizedError {
@@ -166,6 +172,9 @@ enum ProjectFile {
     let clips: [Edit]
     let marks: [Int: [Int]]
     var thumbnailFrame: Int?
+
+    /// Use the last edit boundary across all tracks, including gaps and audio tails.
+    var frameCount: Int { clips.reduce(0) { max($0, $1.position + $1.frames) } }
 
     private func length(of source: Int) throws -> Int {
       if media.isEmpty {
@@ -432,7 +441,7 @@ enum ProjectFile {
     private let lanes: [[Edit]]
 
     init(_ archive: Archive) {
-      frameCount = archive.clips.map { $0.position + $0.frames }.max() ?? 0
+      frameCount = archive.frameCount
       let sample = archive.media.isEmpty
       let video = archive.clips.filter {
         sample || archive.media[$0.source - firstSource].video != nil
@@ -568,7 +577,7 @@ enum ProjectFile {
       let media = kind == .sample ? nil : try await recording(edit.source)
       try Task.checkCancellation()
       return ProjectThumbnail.Input(
-        kind: kind, duration: Double(frameCount) / rate.fps, art: edit.source,
+        kind: kind, duration: rate.time(frameCount).seconds, art: edit.source,
         frame: edit.start + frame - edit.position,
         range: edit.start..<(edit.start + edit.frames),
         rate: rate, look: VideoLook(rawValue: edit.look) ?? .original, media: media,
@@ -607,16 +616,45 @@ enum ProjectFile {
     return try ThumbnailSession(access: FileAccess(url), manifest: manifest)
   }
 
-  static func thumbnailInput(_ url: URL) async throws -> ProjectThumbnail.Input {
-    try Task.checkCancellation()
-    guard isLocal(url) else { throw Failure.invalid }
-    let access = FileAccess(url)
+  private static func previewManifest(_ root: URL) throws -> URL {
+    var url = root
+    url.removeAllCachedResourceValues()
     guard availableForPreview(url) else { throw Failure.invalid }
     let manifest = manifestURL(url)
     if PortableProject.isPackage(url) {
       try PortableProject.validateLayout(url)
       guard availableForPreview(manifest) else { throw Failure.invalid }
     }
+    return manifest
+  }
+
+  /// Sorting must never resolve media bookmarks, open recordings or download media.
+  /// A damaged edit can still be sorted by its manifest's modification date.
+  static func metadata(_ url: URL, includeDuration: Bool) async throws -> ProjectMetadata {
+    try Task.checkCancellation()
+    guard isLocal(url), url.isEdiJoonProject else { throw Failure.invalid }
+    let access = FileAccess(url)
+    defer { withExtendedLifetime(access) {} }
+    let manifest = try previewManifest(url)
+    let attributes = try FileManager.default.attributesOfItem(atPath: manifest.path)
+    guard attributes[.type] as? FileAttributeType == .typeRegular else { throw Failure.invalid }
+    let modified = attributes[.modificationDate] as? Date
+    try Task.checkCancellation()
+    var duration: Double?
+    if includeDuration,
+      let archive = try? decode(manifestData(manifest), portable: PortableProject.isPackage(url))
+    {
+      duration = (archive.format?.rate ?? .standard).time(archive.frameCount).seconds
+    }
+    try Task.checkCancellation()
+    return ProjectMetadata(modified: modified, duration: duration)
+  }
+
+  static func thumbnailInput(_ url: URL) async throws -> ProjectThumbnail.Input {
+    try Task.checkCancellation()
+    guard isLocal(url) else { throw Failure.invalid }
+    let access = FileAccess(url)
+    let manifest = try previewManifest(url)
     let session = try ThumbnailSession(access: access, manifest: manifestData(manifest))
     return try await session.input(
       at: session.initialFrame, markPosition: session.customFrame != nil)

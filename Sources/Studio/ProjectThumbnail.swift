@@ -47,15 +47,17 @@ struct ProjectThumbnail: Sendable {
       }
     }
     try Task.checkCancellation()
-    let seconds = max(1, Int(input.duration))
-    let label =
-      seconds >= 3600
-      ? String(format: "%d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60)
-      : String(format: "%02d:%02d", seconds / 60, seconds % 60)
     return ProjectThumbnail(
-      image: image, duration: label, kind: input.kind,
+      image: image, duration: durationLabel(input.duration), kind: input.kind,
       sampleArt: input.kind == .sample ? input.art : nil,
       sampleFrame: input.kind == .sample ? input.frame : nil, sampleLook: input.look)
+  }
+
+  static func durationLabel(_ duration: Double) -> String {
+    let seconds = max(1, Int(duration))
+    return seconds >= 3600
+      ? String(format: "%d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60)
+      : String(format: "%02d:%02d", seconds / 60, seconds % 60)
   }
 
   /// A filmstrip can request different excerpts concurrently. Serialize seeks

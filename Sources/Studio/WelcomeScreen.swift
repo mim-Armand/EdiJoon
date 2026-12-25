@@ -8,9 +8,7 @@ struct WelcomeScreen: View {
   @Binding var operation: ProjectOperation?
 
   private let d = TimelineDesign.tandem
-  @State private var showDrafts = false
-  @State private var drafts: [LocalDraft]?
-  @State private var draftError: String?
+  private var browser = ProjectBrowser()
   @Environment(\.dynamicTypeSize) private var textSize
 
   var body: some View {
@@ -24,6 +22,8 @@ struct WelcomeScreen: View {
         ? 1 : min(4, max(1, Int((width - 2 * inset + 16) / (compact ? 156 : 204))))
       let grid = Array(repeating: GridItem(.flexible(), spacing: compact ? 14 : 22), count: columns)
 
+      let inlineSearch = width - 2 * inset >= 730 && !textSize.isAccessibilitySize
+      let request = browser.request(recents)
       ScrollView {
         VStack(alignment: .leading, spacing: 0) {
           hero(compact: compact, inset: inset, height: height)
@@ -33,6 +33,7 @@ struct WelcomeScreen: View {
             tab("Recent projects", drafts: false, compact: compact)
             tab("Drafts", drafts: true, compact: compact)
             Spacer(minLength: 0)
+            if inlineSearch { browser.controls.frame(maxWidth: 400) }
             Menu {
               Button("Open Sample Project", systemImage: "play.rectangle") { action(.sample) }
               Button("Manage Recent Projects…", systemImage: "list.bullet") { action(.recents) }
@@ -45,38 +46,32 @@ struct WelcomeScreen: View {
           }
           .overlay(alignment: .bottom) { Rectangle().fill(.white.opacity(0.08)).frame(height: 1) }
           .padding(.horizontal, inset)
+          if !inlineSearch {
+            browser.controls.padding(.horizontal, inset).padding(.top, 12)
+          }
           Group {
-            if showDrafts {
-              if let draftError {
-                placeholder("Couldn’t load drafts", detail: draftError)
-              } else if let drafts {
-                if drafts.isEmpty {
-                  placeholder(
-                    "No drafts yet", detail: "Autosaved projects on this device will appear here.")
-                } else {
-                  LazyVGrid(columns: grid, spacing: 24) {
-                    ForEach(drafts) { draft in
-                      tile(
-                        .draft(draft), title: draft.url.deletingPathExtension().lastPathComponent,
-                        detail: draft.modified.formatted(date: .abbreviated, time: .shortened)
-                      ) {
-                        openDraft(draft.url)
-                      }
-                    }
-                  }
-                }
+            switch browser.results(for: request, recents: recents) {
+            case .loading:
+              ProgressView().padding(48).frame(maxWidth: .infinity)
+            case .failure(let message):
+              placeholder("Couldn’t load drafts", detail: message)
+            case .empty:
+              if browser.showDrafts {
+                placeholder(
+                  "No drafts yet", detail: "Autosaved projects on this device will appear here.")
               } else {
-                ProgressView().padding(48).frame(maxWidth: .infinity)
+                placeholder(
+                  "No recent projects", detail: "Projects you create or open will appear here.")
               }
-            } else if recents.entries.isEmpty {
-              placeholder(
-                "No recent projects", detail: "Projects you create or open will appear here.")
-            } else {
+            case .noMatches: browser.noMatches
+            case .items(let rows):
               LazyVGrid(columns: grid, spacing: 24) {
-                ForEach(recents.entries) { entry in
-                  let prefix = entry.isDraft ? "Draft · " : entry.isPortable ? "With media · " : ""
-                  tile(.recent(entry), title: entry.title, detail: prefix + entry.detail) {
-                    action(.recent(entry))
+                ForEach(rows) { row in
+                  tile(row.item, title: row.title, detail: row.detail(browser.displayedOrder)) {
+                    switch row.item {
+                    case .draft(let draft): openDraft(draft.url)
+                    case .recent(let entry): action(.recent(entry))
+                    }
                   }
                 }
               }
@@ -88,16 +83,9 @@ struct WelcomeScreen: View {
       }
       .ignoresSafeArea(edges: .top)
       .scrollBounceBehavior(.basedOnSize)
-      .task(id: showDrafts ? recents.draftRevision : nil) {
-        guard showDrafts else { return }
-        draftError = nil
-        do {
-          let items = try await LocalDraft.list(in: draftFolder)
-          try Task.checkCancellation()
-          drafts = items
-        } catch {
-          if !Task.isCancelled { draftError = error.localizedDescription }
-        }
+      .scrollDismissesKeyboard(.interactively)
+      .task(id: request) {
+        await browser.load(request, recents: recents, draftFolder: draftFolder)
       }
     }
     .background(d.surface.ignoresSafeArea()).foregroundStyle(d.ink)
@@ -141,9 +129,9 @@ struct WelcomeScreen: View {
   }
 
   private func tab(_ title: String, drafts: Bool, compact: Bool) -> some View {
-    let selected = drafts == showDrafts
+    let selected = drafts == browser.showDrafts
     return Button {
-      showDrafts = drafts
+      browser.showDrafts = drafts
     } label: {
       Text(title).font(.system(size: compact ? 17 : 20, weight: .semibold))
         .foregroundStyle(selected ? d.ink : d.ink.opacity(0.53))
@@ -208,7 +196,7 @@ struct WelcomeScreen: View {
 
   private func placeholder(_ title: String, detail: String) -> some View {
     VStack(spacing: 8) {
-      if !showDrafts {
+      if !browser.showDrafts {
         ZStack {
           ForEach([5, 3, 0], id: \.self) { art in
             let side: CGFloat = art == 0 ? 0 : (art == 5 ? -1 : 1)
@@ -226,7 +214,7 @@ struct WelcomeScreen: View {
       }
       Text(title).font(.title3.bold())
       Text(detail).foregroundStyle(.secondary).multilineTextAlignment(.center)
-      if !showDrafts {
+      if !browser.showDrafts {
         Button {
           action(.sample)
         } label: {
