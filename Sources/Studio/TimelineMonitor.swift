@@ -22,7 +22,10 @@ struct TimelineMonitor: View {
           HStack(spacing: phone ? 0 : 37) {
             if !phone {
               VStack(alignment: .leading, spacing: 10) {
-                Text("SHOT   /   " + String(format: "%02d", picture.index + 1)).tracking(1.8)
+                Text(
+                  picture.index < 0
+                    ? "GAP" : "SHOT   /   " + String(format: "%02d", picture.index + 1)
+                ).tracking(1.8)
                   .font(.system(size: 12, weight: .medium, design: .monospaced))
                 Text(picture.name).font(.custom("Baskerville", size: 44))
                 Divider().frame(width: 164)
@@ -64,21 +67,24 @@ struct TimelineMonitor: View {
               Text(picture.label).font(
                 .system(size: stacked ? 26 : 48, weight: .light, design: .monospaced)
               ).monospacedDigit()
-              HStack(spacing: w < 900 ? 6 : 12) {
-                IconKey(
-                  studio.clip.gain == 0 ? "speaker.slash.fill" : "speaker.wave.2.fill", "Mute clip",
-                  action: studio.toggleMute)
-                if w >= 320 && (w >= 900 || stacked) { Text("Clip gain").font(.system(size: 14)) }
-                ForEach([0.5, 1.0, 1.5], id: \.self) { gain in
-                  Button(gain.formatted(.percent)) { studio.volume(gain) }.buttonStyle(.plain)
-                    .font(.system(size: 12, weight: .semibold)).lineLimit(1).fixedSize().padding(
-                      .horizontal, w < 900 ? 7 : 10
-                    ).frame(
-                      height: 30
-                    )
-                    .foregroundStyle(studio.clip.gain == gain ? d.surface : d.ink)
-                    .background(
-                      studio.clip.gain == gain ? d.focus : d.ink.opacity(0.09), in: .capsule)
+              if studio.hasSelection {
+                HStack(spacing: w < 900 ? 6 : 12) {
+                  IconKey(
+                    studio.clip.gain == 0 ? "speaker.slash.fill" : "speaker.wave.2.fill",
+                    "Mute clip",
+                    action: studio.toggleMute)
+                  if w >= 320 && (w >= 900 || stacked) { Text("Clip gain").font(.system(size: 14)) }
+                  ForEach([0.5, 1.0, 1.5], id: \.self) { gain in
+                    Button(gain.formatted(.percent)) { studio.volume(gain) }.buttonStyle(.plain)
+                      .font(.system(size: 12, weight: .semibold)).lineLimit(1).fixedSize().padding(
+                        .horizontal, w < 900 ? 7 : 10
+                      ).frame(
+                        height: 30
+                      )
+                      .foregroundStyle(studio.clip.gain == gain ? d.surface : d.ink)
+                      .background(
+                        studio.clip.gain == gain ? d.focus : d.ink.opacity(0.09), in: .capsule)
+                  }
                 }
               }
             }.foregroundStyle(d.focus)
@@ -97,19 +103,23 @@ struct TimelineMonitor: View {
               color: .black.opacity(0.115), radius: 13, y: 6)
             if !phone {
               VStack(alignment: .leading, spacing: 12) {
-                Text(String(format: "%02d", picture.index + 1)).font(
-                  .system(size: min(h * 0.30, 100), weight: .black)
-                ).tracking(-5).foregroundStyle(d.focus)
-                Text(picture.name).font(.system(size: 29, weight: .semibold))
-                Text(
-                  String(format: "%.2f s  /  %d frames", studio.clip.duration, studio.clip.frames)
-                ).font(.system(size: 13, design: .monospaced)).foregroundStyle(.secondary)
-                HStack {
-                  IconKey("arrow.left", "Move shot earlier") { studio.move(-1) }.disabled(
-                    studio.selected == 0)
-                  IconKey("arrow.right", "Move shot later") { studio.move(1) }.disabled(
-                    studio.selected + 1 == studio.clips.count)
-                }.background(d.ink.opacity(0.055), in: .capsule)
+                if studio.hasSelection {
+                  Text(String(format: "%02d", studio.selected + 1)).font(
+                    .system(size: min(h * 0.30, 100), weight: .black)
+                  ).tracking(-5).foregroundStyle(d.focus)
+                  Text(studio.clip.title).font(.system(size: 29, weight: .semibold))
+                  Text(
+                    String(format: "%.2f s  /  %d frames", studio.clip.duration, studio.clip.frames)
+                  ).font(.system(size: 13, design: .monospaced)).foregroundStyle(.secondary)
+                  HStack {
+                    IconKey("arrow.left", "Move shot earlier") { studio.move(-1) }.disabled(
+                      studio.nudgeTarget(index: studio.selected, direction: -1) == nil)
+                    IconKey("arrow.right", "Move shot later") { studio.move(1) }.disabled(
+                      studio.nudgeTarget(index: studio.selected, direction: 1) == nil)
+                  }.background(d.ink.opacity(0.055), in: .capsule)
+                } else {
+                  Text("Gap").font(.title)
+                }
               }.frame(width: 216, alignment: .leading)
             }
           }
@@ -121,19 +131,15 @@ struct TimelineMonitor: View {
           monitor(picture)
         case .stagger:
           let count = phone ? 1 : 3
+          let shots = ShotComparison(
+            clips: studio.clips, playhead: picture.time,
+            preview: nil, pin: nil, program: studio.program)
           HStack(spacing: 12) {
             ForEach(0..<count, id: \.self) { i in
               let delta = phone ? 0 : i - 1
-              let index = studio.selected + delta
               let active = delta == 0
               let bw = phone ? w : w * (active ? 0.51 : 0.224)
-              if studio.clips.indices.contains(index) {
-                let shot =
-                  active
-                  ? picture
-                  : ReelFrame(
-                    Int((studio.start(index) * 30).rounded())
-                      + (delta < 0 ? studio.clips[index].frames - 1 : 0), in: studio.clips)
+              if let shot = active ? picture : (delta < 0 ? shots.outgoing : shots.incoming) {
                 Button {
                   seekFrame(shot.time)
                 } label: {
@@ -196,9 +202,8 @@ struct TimelineMonitor: View {
       .overlay(Text(text).font(.callout).foregroundStyle(.secondary))
   }
   var nextShot: ReelFrame? {
-    let i = studio.selected + 1
-    guard studio.clips.indices.contains(i) else { return nil }
-    return ReelFrame(Int((studio.start(i) * 30).rounded()), in: studio.clips)
+    studio.program.first { $0.start > picture.time && $0.index != nil }
+      .map { ReelFrame($0.start, in: studio.clips) }
   }
   func matchView(_ f: ReelFrame, title: String, color: Color) -> some View {
     monitor(f).overlay(alignment: .topLeading) { tag(title, f.label, color: color) }
@@ -225,6 +230,7 @@ struct ReviewBubble: View {
   let x: CGFloat
   let width: CGFloat
   let clips: [Clip]
+  let skimLayer: Int?
   let clearance: CGFloat
   var phone: Bool { width < 650 }
   var boxWidth: CGFloat {
@@ -260,7 +266,7 @@ struct ReviewBubble: View {
           VStack(spacing: 0) {
             HStack(spacing: 2) {
               ForEach(-sides...sides, id: \.self) { offset in
-                let frame = ReelFrame(f.time + offset, in: clips)
+                let frame = ReelFrame(f.time + offset, in: clips, skimLayer: skimLayer)
                 MotionFrame(art: frame.art, frame: frame.frame)
                   .opacity(offset == 0 ? 1 : 0.56)
                   .overlay(alignment: .bottom) {

@@ -7,28 +7,49 @@
 #include <vector>
 
 namespace {
-using Sequence = std::vector<EJSegment>;
+struct PlacedSegment : EJSegment {
+    explicit PlacedSegment(const EJSegment &segment) : EJSegment(segment) {}
+    int64_t position = 0;
+    int32_t layer = 0;
+};
+using Sequence = std::vector<PlacedSegment>;
 constexpr size_t historyLimit = 128;
 constexpr size_t segmentLimit = 4096;
 
-int64_t frameCount(const Sequence &clips) {
+bool pack(Sequence &clips, bool alternate) {
     int64_t sum = 0;
-    for (const auto &clip : clips) {
-        if (clip.frames < 1 || clip.frames > INT64_MAX - sum) return -1;
+    int32_t layer = 1;
+    for (auto &clip : clips) {
+        if (clip.frames < 1 || clip.frames > INT64_MAX - sum) return false;
+        clip.position = sum;
+        if (alternate) clip.layer = layer;
+        layer = 1 - layer;
         sum += clip.frames;
     }
-    return sum;
+    return true;
 }
 
 bool validGain(double gain) { return std::isfinite(gain) && gain >= 0 && gain <= 2; }
 bool validRange(int64_t start, int64_t frames, int64_t length) {
     return start >= 0 && frames >= 1 && frames <= length && start <= length - frames;
 }
+
+// Only placement and trim can introduce new intersections. Touching ends
+// are valid since the project and source intervals are both half-open.
+bool fits(const Sequence &clips, const PlacedSegment &moved) {
+    if (!validRange(moved.position, moved.frames, INT64_MAX)) return false;
+    return std::none_of(clips.begin(), clips.end(), [&](const auto &clip) {
+        return clip.id != moved.id && clip.layer == moved.layer &&
+               moved.position < clip.position + clip.frames &&
+               clip.position < moved.position + moved.frames;
+    });
+}
 } // namespace
 
 // Keep only edit decisions in history. Source media is immutable and never copied.
 struct EJCut {
     std::vector<Sequence> history;
+    bool layered = false;
     size_t cursor = 0;
     uint64_t revision = 0;
     uint64_t lastID = 0;
@@ -42,7 +63,8 @@ struct EJCut {
         try {
             Sequence next = clips();
             auto match = std::find_if(next.begin(), next.end(), [id](const auto &c) { return c.id == id; });
-            if (match == next.end() || !apply(next, match) || frameCount(next) < 1) return false;
+            if (match == next.end() || !apply(next, match)) return false;
+            if (!layered && !pack(next, false)) return false;
             // Capacity was reserved at creation, so commit cannot allocate or
             // discard a redo path on failure.
             history.erase(history.begin() + cursor + 1, history.end());
@@ -55,13 +77,14 @@ struct EJCut {
     }
 };
 
-EJCut *EJCutCreate(const EJSegment *clips, ptrdiff_t count) {
+static EJCut *createCut(const EJSegment *clips, ptrdiff_t count, bool layered) {
     if (count < 1 || size_t(count) > segmentLimit) return nullptr;
     try {
         auto cut = std::make_unique<EJCut>();
+        cut->layered = layered;
         cut->history.reserve(historyLimit + 2);
         cut->history.emplace_back(clips, clips + count);
-        if (frameCount(cut->clips()) < 1) return nullptr;
+        if (!pack(cut->history.front(), layered)) return nullptr;
         std::unordered_set<uint64_t> seen;
         for (const auto &clip : cut->clips()) {
             if (!validRange(clip.start, clip.frames, clip.sourceFrames) ||
@@ -72,9 +95,21 @@ EJCut *EJCutCreate(const EJSegment *clips, ptrdiff_t count) {
     } catch (...) { return nullptr; }
 }
 
+EJCut *EJCutCreate(const EJSegment *clips, ptrdiff_t count) {
+    return createCut(clips, count, false);
+}
+
+EJCut *EJCutCreateLayered(const EJSegment *clips, ptrdiff_t count) {
+    return createCut(clips, count, true);
+}
+
 void EJCutDestroy(EJCut *cut) { delete cut; }
 ptrdiff_t EJCutCount(const EJCut *cut) { return cut->clips().size(); }
-int64_t EJCutFrames(const EJCut *cut) { return frameCount(cut->clips()); }
+int64_t EJCutFrames(const EJCut *cut) {
+    int64_t end = 0;
+    for (const auto &clip : cut->clips()) end = std::max(end, clip.position + clip.frames);
+    return end;
+}
 uint64_t EJCutRevision(const EJCut *cut) { return cut->revision; }
 
 bool EJCutRead(const EJCut *cut, ptrdiff_t index, EJSegment *segment) {
@@ -83,13 +118,23 @@ bool EJCutRead(const EJCut *cut, ptrdiff_t index, EJSegment *segment) {
     return true;
 }
 
+int64_t EJCutPosition(const EJCut *cut, ptrdiff_t index) {
+    if (index < 0 || size_t(index) >= cut->clips().size()) return -1;
+    return cut->clips()[index].position;
+}
+
+int32_t EJCutLayer(const EJCut *cut, ptrdiff_t index) {
+    if (index < 0 || size_t(index) >= cut->clips().size()) return -1;
+    return cut->clips()[index].layer;
+}
+
 bool EJCutTrim(EJCut *cut, uint64_t rev, uint64_t id, int64_t start, int64_t frames) {
-    return cut->change(rev, id, [=](Sequence &, auto clip) {
+    return cut->change(rev, id, [=](Sequence &next, auto clip) {
         if (!validRange(start, frames, clip->sourceFrames) ||
             (clip->start == start && clip->frames == frames)) return false;
         clip->start = start;
         clip->frames = frames;
-        return true;
+        return !cut->layered || fits(next, *clip);
     });
 }
 
@@ -100,6 +145,7 @@ bool EJCutSplit(EJCut *cut, uint64_t rev, uint64_t id, int64_t offset) {
         auto tail = *clip;
         tail.id = cut->lastID + 1;
         tail.start += offset;
+        tail.position += offset;
         tail.frames -= offset;
         clip->frames = offset;
         next.insert(clip + 1, tail);
@@ -118,12 +164,23 @@ bool EJCutRemove(EJCut *cut, uint64_t rev, uint64_t id) {
 }
 
 bool EJCutMove(EJCut *cut, uint64_t rev, uint64_t id, ptrdiff_t finalIndex) {
+    if (cut->layered) return false;
     return cut->change(rev, id, [=](Sequence &next, auto clip) {
         if (finalIndex < 0 || size_t(finalIndex) >= next.size() || finalIndex == clip - next.begin()) return false;
         auto moved = *clip;
         next.erase(clip);
         next.insert(next.begin() + finalIndex, moved);
         return true;
+    });
+}
+
+bool EJCutPlace(EJCut *cut, uint64_t rev, uint64_t id, int32_t layer, int64_t position) {
+    if (!cut->layered || layer < 0 || layer > 1) return false;
+    return cut->change(rev, id, [=](Sequence &next, auto clip) {
+        if (clip->layer == layer && clip->position == position) return false;
+        clip->layer = layer;
+        clip->position = position;
+        return fits(next, *clip);
     });
 }
 

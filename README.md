@@ -1,10 +1,31 @@
 # EdiJoon
 
-Twelve ways to compare shots while editing video and audio on Mac, iPad and iPhone. **Tandem** opens first. It puts a large playback monitor, a live comparison, adjacent OUT and IN frames and the full filmstrip in one workspace.
+**Tandem** is the default EdiJoon editor on Mac, iPad and iPhone. It pairs four expandable viewers with two independent video layers and an overview of the finished cut.
 
-![Twelve native editing layouts during a skim](Design/PairedOverview.png)
+## Edit in Tandem
+
+[Watch the 12-second demo](Design/TandemLayers.mp4) of moving shots, comparing layers and filling the window. The recording uses scripted gestures in the native prototype.
+
+![Deep blue on V2 above First light on V1 at six seconds](Design/TandemLayers.png)
+
+Double-click or double-tap a viewer, or use its corner arrows, to give it the entire viewing area. The timeline stays available. Use **Fill window** for the whole workspace with playback controls. On tall screens the crop button switches between fitting the entire frame and filling the view. It only changes the preview.
+
+| Shortcut | Result |
+| --- | --- |
+| 1, 2, 3, 4 | Maximize the playhead, reference, OUT or IN |
+| F | Maximize the playhead or restore all viewers |
+| Shift-F | Toggle the full window |
+| Esc | Step back from the full window or a maximized viewer |
+| L | Collapse the layers into the visible cut or reopen them |
+| M | Toggle the Move tool |
+
+Drag the striped grip on **Deep blue** left until it sits above **First light** at six seconds. **V2** plays over **V1**. The reference shows the same instant on V1 during an overlap unless you have pinned a frame or are skimming. Click the lower clip or its reference to select and edit it while V2 keeps playing on top. OUT and IN show adjacent visible shots, including the frame where V1 resumes.
+
+Drag vertically to change layers and horizontally to change timing. The outline shows the destination and snaps to nearby free edges. A red drop preview means the destination is occupied. Releasing there or outside the video tracks cancels the move. The clip menu also offers a layer change and one-frame nudges. Each move takes one undo. Moving, trimming and removing leave other shots in place. Uncovered gaps play black.
 
 ## Explore the paired views
+
+![Twelve native editing layouts during a skim](Design/PairedOverview.png)
 
 Watch the [Tandem demo](Design/Tandem.mp4). The pointer zooms in, previews several shots, leaves the timeline and then clicks to select a frame. This silent recording uses scripted gestures in the native prototype.
 
@@ -30,7 +51,7 @@ Open [Design/index.html](Design/index.html) locally. **Grid** shows the collecti
 - **Skim** to see a candidate frame in the second view. The three-frame popover shows the exact frame at the hairline with its −1 and +1 neighbors. At the beginning and end of the sequence, unavailable frames stay blank.
 - **Pin** a reference with **P**. Move to another shot. A skim temporarily replaces the reference and leaving brings it back. Editing the sequence clears the pin.
 - **Inspect a cut** with **I**. OUT is the last frame of the preceding clip. IN is the first frame of the following clip. Tap one to visit that frame. Choose **Enlarge program** in the design menu for a single large viewer.
-- **Change the tracks** with **L** for staggered rows and **W** for the waveform. Stagger displays the same sequence in two alternating rows. They share a time axis and play in order. There is no overlapping video compositing in this prototype.
+- **Change the tracks** with **L** for independent rows and **W** for the waveform. Collapsing the rows preserves both layers and all their timing.
 - **Navigate the whole edit** with the picture strip. Drag the highlighted region to pan, or pull either end to change zoom. Tap to center and double-tap to fit. The red marker shows the playhead. The other marker follows the skim.
 
 On smaller devices the design menu includes the pin, waveform and enlarged program controls. The playhead, cut and undo history stay with you as you change designs.
@@ -42,7 +63,7 @@ Run the macOS or iOS scheme in [EdiJoon.xcodeproj](EdiJoon.xcodeproj). Choose a 
 - **Preview.** Hover or hold a finger still for 320 ms. A hairline shows the exact candidate frame above it. The timeline gradually expands nearby and compresses the surrounding area without losing the visible ends. Click or lift inside the strip to seek. Move the pointer away without clicking or lift outside to cancel.
 - **Navigate.** Drag immediately to pan with easing, scroll, or drag the overview. Pinch or use **⌘** or **⌥** with the scroll wheel to zoom around the pointer. Tap the zoom value to fit the full edit. Reduce Motion disables the animated warp and momentum.
 - **Read a clip.** Its first and last frames anchor the strip. If only one fits, the endpoint closest to the saved playhead wins. **K** marks a frame for priority. Remaining slots repeatedly divide the largest gaps. Markers follow their source frames across splits.
-- **Reorder.** Double-tap and drag, hold the striped grip, drag it directly with a mouse or enable **Move** with **M**. Release over a different clip to move there. Release outside to cancel. One **⌘Z** undoes the whole move.
+- **Move.** Double-tap and drag, hold the striped grip, drag it directly with a mouse or enable **Move** with **M**. Drop the clip in free space on either video track. One **⌘Z** undoes the whole move.
 - **Edit.** Use the arrows for single frames, **Space** for playback and **B** to split. The extra tools include trim, mute, move and remove. **⌘J** opens Joon on Mac.
 
 ## What runs locally
@@ -65,11 +86,11 @@ For example, on a fresh cut, this shortens the second shot by 24 frames. Copy th
 | --- | --- |
 | trim | Positive whole frames to remove from the tail, leaving at least one |
 | split | Whole frames from the clip start to the cut, strictly inside the shot |
-| move | −1 for earlier, 1 for later |
+| move | Include `layer` (0 for V1, 1 for V2) and set `value` to the absolute start frame. Omit `layer` and pass −1 or 1 for a single-frame nudge, or a one-shot reorder in the earlier still-image studies. |
 | volume | Linear gain from 0 through 2 |
 | remove | 0, keeping at least one shot in the project |
 
-The review checks the project ID, revision and stable clip ID. Undo advances the revision so an old proposal cannot silently reapply. The shared operations and validation are in [Agent.swift](Sources/Studio/Agent.swift) and [CutCore.h](Sources/CutCore/include/CutCore.h).
+The snapshot includes each shot’s project `position`, source `in` frame and `layer`. A placement must fit entirely on its row within the 24-hour project range. The review checks the project ID, revision and stable clip ID. Undo advances the revision so an old proposal cannot silently reapply. The shared operations and validation are in [Agent.swift](Sources/Studio/Agent.swift) and [CutCore.h](Sources/CutCore/include/CutCore.h).
 
 ## Earlier timelines
 

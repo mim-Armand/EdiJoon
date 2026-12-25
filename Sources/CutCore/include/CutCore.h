@@ -22,18 +22,29 @@ typedef struct {
 } EJSegment;
 
 EJCut * _Nullable EJCutCreate(const EJSegment * _Nonnull clips, ptrdiff_t count);
+// Start end-to-end, alternating between the top (1) and base (0) layers.
+// Edits on a layered cut preserve all unrelated positions, including gaps.
+EJCut * _Nullable EJCutCreateLayered(const EJSegment * _Nonnull clips, ptrdiff_t count);
 void EJCutDestroy(EJCut * _Nonnull cut);
 ptrdiff_t EJCutCount(const EJCut * _Nonnull cut);
 int64_t EJCutFrames(const EJCut * _Nonnull cut);
 uint64_t EJCutRevision(const EJCut * _Nonnull cut);
 bool EJCutRead(const EJCut * _Nonnull cut, ptrdiff_t index, EJSegment * _Nonnull segment);
+// Project position is independent of EJSegment.start, which addresses source media.
+// Both accessors return -1 for invalid indices. A sequential cut uses layer 0.
+int64_t EJCutPosition(const EJCut * _Nonnull cut, ptrdiff_t index);
+int32_t EJCutLayer(const EJCut * _Nonnull cut, ptrdiff_t index);
 
 // Commands target a stable segment ID at the specified revision. Trim uses
-// absolute source frames. Split is relative to the current segment's start.
+// absolute source frames and keeps the project position of a layered segment.
+// Split is relative to the current segment's start.
 bool EJCutTrim(EJCut * _Nonnull cut, uint64_t rev, uint64_t id, int64_t start, int64_t frames);
 bool EJCutSplit(EJCut * _Nonnull cut, uint64_t rev, uint64_t id, int64_t offset);
 bool EJCutRemove(EJCut * _Nonnull cut, uint64_t rev, uint64_t id);
+// Move reorders a sequential cut. Place relocates a layered clip without
+// changing its array index. Intersecting ranges must occupy different layers.
 bool EJCutMove(EJCut * _Nonnull cut, uint64_t rev, uint64_t id, ptrdiff_t finalIndex);
+bool EJCutPlace(EJCut * _Nonnull cut, uint64_t rev, uint64_t id, int32_t layer, int64_t position);
 bool EJCutGain(EJCut * _Nonnull cut, uint64_t rev, uint64_t id, double gain);
 bool EJCutCanUndo(const EJCut * _Nonnull cut);
 bool EJCutCanRedo(const EJCut * _Nonnull cut);

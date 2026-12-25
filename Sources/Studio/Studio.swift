@@ -8,7 +8,57 @@ struct Clip: Identifiable, Hashable {
   let duration: Double
   let gain: Double
   var sourceStart: Double = 0
+  var position = 0
+  var layer = 0
   var frames: Int { Int((duration * Studio.fps).rounded()) }
+  var end: Int { position + frames }
+  func contains(_ frame: Int) -> Bool { position <= frame && frame < end }
+}
+
+/// Visible intervals of the program, including black gaps. A lower shot can
+/// appear twice when another shot covers only the middle of it.
+struct ProgramSpan: Identifiable, Equatable {
+  let index: Int?
+  let start: Int
+  var end: Int
+  var id: Int { start }
+}
+
+extension Array where Element == Clip {
+  func shot(at frame: Int, layer: Int? = nil) -> Int? {
+    var base: Int?
+    for i in indices where self[i].contains(frame) {
+      if layer == self[i].layer || (layer == nil && self[i].layer == 1) { return i }
+      if layer == nil { base = i }
+    }
+    return base
+  }
+
+  /// Rebuilt only on edits. Each layer is internally disjoint.
+  var programSpans: [ProgramSpan] {
+    let cuts = Set([0] + flatMap { [$0.position, $0.end] }).sorted()
+    let ordered = indices.sorted { self[$0].position < self[$1].position }
+    var cursor = 0
+    var active: [Int?] = [nil, nil]
+    var result: [ProgramSpan] = []
+    for (a, b) in zip(cuts, cuts.dropFirst()) {
+      for layer in active.indices {
+        if let i = active[layer], self[i].end <= a { active[layer] = nil }
+      }
+      while cursor < ordered.count, self[ordered[cursor]].position == a {
+        let i = ordered[cursor]
+        active[self[i].layer] = i
+        cursor += 1
+      }
+      let visible = active[1] ?? active[0]
+      if let last = result.last, last.index == visible {
+        result[result.count - 1].end = b
+      } else {
+        result.append(ProgramSpan(index: visible, start: a, end: b))
+      }
+    }
+    return result
+  }
 }
 
 /// One timeline per workspace. UI and agent callbacks run on the main queue.
@@ -16,32 +66,43 @@ final class Studio: ObservableObject {
   static let fps = 30.0
   static let reel = ["Red sails", "First light", "Deep blue", "Canyon road", "Pine pass", "Aurora"]
   let motion: Bool
+  let independent: Bool
   let projectID = UUID()
   private static let titles = [
     "The crossing", "Headland", "Drift", "Northbound", "Cascades", "Last light",
   ]
 
   private let timeline: OpaquePointer
+  private var explicitTarget: Int?
   private var lastAudibleGain: [Int: Double] = [:]
   private var dismissal: Task<Void, Never>?
-  @Published private(set) var clips: [Clip]
+  private(set) var program: [ProgramSpan]
+  @Published private(set) var clips: [Clip] {
+    didSet { program = clips.programSpans }
+  }
   @Published var selected: Int = 1
   @Published var time: Double = 7.5
   @Published var playing = false
   @Published var sheet = false
   @Published var notice: String?
 
-  init(motion: Bool = false) {
+  init(motion: Bool = false, independent: Bool = false) {
     self.motion = motion
+    self.independent = independent
     let lengths: [Int64] = [105, 150, 90, 135, 75, 135]
     let initial = Self.titles.indices.map { i in
       EJSegment(
         id: UInt64(i + 1), source: Int32(i), sourceFrames: Int64(5 * Self.fps),
         start: 0, frames: motion ? lengths[i] : Int64(5 * Self.fps), gain: 1)
     }
-    let cut = initial.withUnsafeBufferPointer { EJCutCreate($0.baseAddress!, $0.count) }!
+    let cut = initial.withUnsafeBufferPointer {
+      independent
+        ? EJCutCreateLayered($0.baseAddress!, $0.count) : EJCutCreate($0.baseAddress!, $0.count)
+    }!
     timeline = cut
-    clips = Self.read(cut, motion: motion)
+    let shots = Self.read(cut, motion: motion)
+    clips = shots
+    program = shots.programSpans
   }
 
   deinit {
@@ -58,12 +119,18 @@ final class Studio: ObservableObject {
       return Clip(
         id: Int(item.id), art: art, title: (motion ? reel : titles)[art],
         duration: Double(item.frames) / fps, gain: item.gain,
-        sourceStart: Double(item.start) / fps)
+        sourceStart: Double(item.start) / fps, position: Int(EJCutPosition(cut, i)),
+        layer: Int(EJCutLayer(cut, i)))
     }
   }
 
   var revision: UInt64 { EJCutRevision(timeline) }
-  var clip: Clip { clips[min(max(selected, 0), clips.count - 1)] }
+  var hasSelection: Bool { clips.indices.contains(selected) }
+  var selectedClip: Clip? { hasSelection ? clips[selected] : nil }
+  var clip: Clip {
+    selectedClip
+      ?? Clip(id: 0, art: -1, title: "Gap", duration: 0, gain: 0, position: playheadFrame)
+  }
   var duration: Double { Double(EJCutFrames(timeline)) / Self.fps }
   var canUndo: Bool { EJCutCanUndo(timeline) }
   var canRedo: Bool { EJCutCanRedo(timeline) }
@@ -77,7 +144,8 @@ final class Studio: ObservableObject {
   var frameTime: Double { Double(playheadFrame) / Self.fps }
 
   private func startFrame(_ index: Int) -> Int {
-    clips.prefix(max(0, index)).reduce(0) { $0 + $1.frames }
+    if index < 0 { return 0 }
+    return clips.indices.contains(index) ? clips[index].position : Int(EJCutFrames(timeline))
   }
 
   func start(_ index: Int) -> Double {
@@ -86,23 +154,31 @@ final class Studio: ObservableObject {
 
   func select(_ index: Int) {
     guard clips.indices.contains(index) else { return }
+    explicitTarget = clips[index].id
     selected = index
     time = Double(startFrame(index) + clips[index].frames / 2) / Self.fps
   }
 
-  func seek(_ t: Double) {
+  func seek(_ t: Double, preferring index: Int? = nil) {
     guard t.isFinite else { return }
     time = min(max(0, t), duration)
-    // Sum integer frames so adjacent fractional clips share one boundary.
     let frame = playheadFrame
-    var edge = 0
-    for (i, item) in clips.enumerated() {
-      edge += item.frames
-      if frame < edge {
-        if selected != i { selected = i }
-        break
-      }
+    // Explicitly selecting the covered clip edits it without changing the output.
+    let preferred = index.flatMap {
+      clips.indices.contains($0) && clips[$0].contains(frame) ? $0 : nil
     }
+    let target = preferred ?? clips.shot(at: frame) ?? -1
+    explicitTarget = preferred.map { clips[$0].id }
+    if selected != target { selected = target }
+  }
+
+  /// Frame-stepping keeps an explicitly targeted clip selected until its edge.
+  /// Normal playback and ruler seeks follow the visible program.
+  func stepFrame(_ direction: Int) {
+    guard direction == -1 || direction == 1 else { return }
+    let target = max(0, min(Int(EJCutFrames(timeline)) - 1, playheadFrame + direction))
+    let keep = hasSelection && explicitTarget == clip.id && clip.contains(playheadFrame)
+    seek(Double(target) / Self.fps, preferring: keep ? selected : nil)
   }
 
   private func refresh() {
@@ -111,6 +187,7 @@ final class Studio: ObservableObject {
   }
 
   func split() {
+    guard hasSelection else { return }
     let offset = playheadFrame - startFrame(selected)
     let original = clip
     guard time < duration, offset > 0, offset < original.frames,
@@ -122,10 +199,11 @@ final class Studio: ObservableObject {
     let next = selected + 1
     clips = Self.read(timeline, motion: motion)
     if original.gain == 0 { lastAudibleGain[clips[next].id] = lastAudibleGain[original.id] }
-    seek(start(next))
+    seek(start(next), preferring: next)
   }
 
   func remove() {
+    guard hasSelection else { return }
     guard clips.count > 1 else {
       announce("Keep at least one clip")
       return
@@ -133,11 +211,12 @@ final class Studio: ObservableObject {
     let index = selected
     if EJCutRemove(timeline, revision, UInt64(clip.id)) {
       clips = Self.read(timeline, motion: motion)
-      select(min(index, clips.count - 1))
+      if independent { seek(time) } else { select(min(index, clips.count - 1)) }
     }
   }
 
   func trim(_ seconds: Double) {
+    guard hasSelection else { return }
     guard seconds.isFinite, seconds > 0, seconds < clip.duration else {
       announce("Trim less than the length of the clip")
       return
@@ -150,11 +229,11 @@ final class Studio: ObservableObject {
       return
     }
     clips = Self.read(timeline, motion: motion)
-    if time >= duration || playheadFrame >= startFrame(index + 1) { select(index) }
+    if time >= duration || playheadFrame >= clips[index].end { select(index) }
   }
 
   func volume(_ gain: Double) {
-    guard gain.isFinite else { return }
+    guard hasSelection, gain.isFinite else { return }
     if EJCutGain(timeline, revision, UInt64(clip.id), min(2, max(0, gain))) {
       if gain <= 0 && clip.gain > 0 { lastAudibleGain[clip.id] = clip.gain }
       clips = Self.read(timeline, motion: motion)
@@ -162,11 +241,20 @@ final class Studio: ObservableObject {
   }
 
   func toggleMute() {
+    guard hasSelection else { return }
     volume(clip.gain == 0 ? (lastAudibleGain[clip.id] ?? 1) : 0)
   }
 
   func move(_ direction: Int) {
     guard direction == -1 || direction == 1, clips.indices.contains(selected) else { return }
+    if independent {
+      guard let frame = nudgeTarget(index: selected, direction: direction) else {
+        announce("No room on V\(clip.layer + 1)")
+        return
+      }
+      place(id: clip.id, layer: clip.layer, at: frame)
+      return
+    }
     let target = selected + direction
     guard clips.indices.contains(target) else {
       announce("Already at the edge of the timeline")
@@ -176,6 +264,39 @@ final class Studio: ObservableObject {
       clips = Self.read(timeline, motion: motion)
       select(target)
     }
+  }
+
+  func nudgeTarget(index: Int, direction: Int) -> Int? {
+    guard clips.indices.contains(index), direction == -1 || direction == 1 else { return nil }
+    let c = clips[index]
+    let target = c.position + direction
+    return canPlace(id: c.id, layer: c.layer, at: target) ? target : nil
+  }
+
+  func canPlace(id: Int, layer: Int, at position: Int) -> Bool {
+    guard independent, (0...1).contains(layer), position >= 0,
+      let item = clips.first(where: { $0.id == id }),
+      position <= 24 * 60 * 60 * Int(Self.fps) - item.frames,
+      item.position != position || item.layer != layer
+    else { return false }
+    return !clips.contains {
+      $0.id != id && $0.layer == layer && position < $0.end && $0.position < position + item.frames
+    }
+  }
+
+  @discardableResult
+  func place(id: Int, layer: Int, at position: Int) -> Bool {
+    guard canPlace(id: id, layer: layer, at: position),
+      EJCutPlace(timeline, revision, UInt64(id), Int32(layer), Int64(position))
+    else { return false }
+    refresh()
+    // Keep the moved clip selected for subsequent nudges even if the playhead
+    // is elsewhere. Playback or a fresh seek will follow the program again.
+    if let i = clips.firstIndex(where: { $0.id == id }) {
+      selected = i
+      explicitTarget = id
+    }
+    return true
   }
 
   /// A drag is a single history operation and keeps the parked project time.

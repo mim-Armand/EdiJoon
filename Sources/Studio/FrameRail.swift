@@ -1,13 +1,13 @@
 import SwiftUI
 
-/// Coordinates are shared between the renderer and the hit targets, including
-/// the two alternating rows in Stagger. The scrub region includes the ruler.
+/// Shared coordinates for drawing and hit testing. V2 is above V1.
 struct RailLayout {
   let design: TimelineDesign
   let width: CGFloat
   let height: CGFloat
   var layerOverride: Bool? = nil
   var soundOverride: Bool? = nil
+  var independent = false
   var layered: Bool { layerOverride ?? design.startsLayered }
   var sound: Bool { soundOverride ?? design.startsWithSound }
   var phone: Bool { width < 650 }
@@ -33,6 +33,13 @@ struct RailLayout {
   func top(_ i: Int) -> CGFloat {
     ruler + (layered && i % 2 == 1 ? imageH + 8 : 0)
   }
+  func top(_ s: ShotSpan) -> CGFloat {
+    top(independent ? 1 - s.clip.layer : s.index)
+  }
+  func layer(at y: CGFloat) -> Int? {
+    guard layered, y >= ruler, y < top(1) + imageH else { return nil }
+    return y < top(1) - 4 ? 1 : 0
+  }
   var minimum: CGFloat {
     if design.isPaired {
       return min(phone ? 71 : 115, max(phone ? 43 : 54, imageH * (layered ? 1.5 : 1.12)))
@@ -44,7 +51,7 @@ struct RailLayout {
     )
   }
   func handle(_ s: ShotSpan) -> CGPoint {
-    .init(x: s.gripX(width), y: top(s.index) + 12)
+    .init(x: s.gripX(width), y: top(s) + min(12, imageH / 2))
   }
   func showsHandle(_ s: ShotSpan) -> Bool {
     min(width, s.right) - max(0, s.left) >= 30
@@ -53,7 +60,7 @@ struct RailLayout {
     spans.contains { s in
       let h = handle(s)
       return showsHandle(s) && p.x >= s.left && p.x < s.right && abs(p.x - h.x) <= 21
-        && abs(p.y - h.y) <= 16
+        && abs(p.y - h.y) <= 16 && (!independent || !layered || layer(at: p.y) == s.clip.layer)
     }
   }
 }
@@ -203,7 +210,7 @@ private struct FilmClip: View {
           }
         }.frame(width: 26, height: 14).background(.black.opacity(0.69), in: .capsule)
           .overlay(Capsule().stroke(.white.opacity(0.28), lineWidth: 0.6))
-          .offset(x: span.gripX(layout.width) - span.left - 13, y: 5)
+          .offset(x: span.gripX(layout.width) - span.left - 13, y: min(5, h / 2 - 7))
       }
     }.frame(width: w, height: h, alignment: .topLeading).background(
       d == .loupe ? Color(hex: 0x232321) : .black
@@ -214,7 +221,7 @@ private struct FilmClip: View {
         active ? d.head : .clear, lineWidth: 2.3)
     )
     .opacity(active || d.light ? 1 : 0.88)
-    .offset(x: span.left + 1.5, y: layout.top(span.index))
+    .offset(x: span.left + 1.5, y: layout.top(span))
   }
 }
 
@@ -227,7 +234,8 @@ private struct Ticks: View {
       let first = map.frame(at: 0)
       let last = map.frame(at: size.width)
       let density = size.width / CGFloat(max(1, last - first + 1))
-      let step = density < 1 ? 15 : density < 4 ? 5 : 1
+      let step =
+        density < 0.1 ? max(30, Int(0.1 / density) * 30) : density < 1 ? 15 : density < 4 ? 5 : 1
       var previous: CGFloat = -100
       var oldTick: CGFloat = -10
       for f in stride(from: first / step * step, through: last + 1, by: step) {
@@ -297,6 +305,46 @@ private struct SoundLane: View {
   }
 }
 
+/// Render the full duration on the actual destination row while dragging.
+/// The original stays dimmed until the placement is committed.
+private struct PlacementPreview: View {
+  let drag: ClipDrag
+  let drop: LayerDrop
+  let clip: Clip
+  let layout: RailLayout
+  let map: TimelineMap
+  var body: some View {
+    let color = drop.allowed ? layout.design.focus : Color(hex: 0xff685f)
+    let left = map.x(Double(drop.position))
+    let right = map.x(Double(drop.position + clip.frames))
+    let y = layout.top(1 - drop.layer)
+    let w = max(3, right - left)
+    let h = layout.imageH
+    let shape = RoundedRectangle(cornerRadius: layout.design.radius)
+    let text = drop.allowed ? stamp(Double(drop.position) / Studio.fps) : "Occupied"
+    let position = max(62, min(layout.width - 62, drag.point.x))
+    ZStack(alignment: .topLeading) {
+      Miniature(
+        art: clip.art, frame: Int((clip.sourceStart * Studio.fps).rounded()) + drag.grabOffset
+      )
+      .frame(width: w, height: h).clipShape(shape)
+      .overlay(shape.fill(color.opacity(drop.allowed ? 0.16 : 0.45)))
+      .overlay(shape.strokeBorder(color, lineWidth: 2.5))
+      .opacity(drop.allowed ? 0.95 : 0.62).offset(x: left, y: y)
+      Rectangle().fill(color).frame(width: 1.5, height: layout.height - 4).offset(x: left, y: 2)
+      HStack(spacing: 5) {
+        Image(systemName: drop.allowed ? "arrow.left.and.right" : "nosign")
+        Text("V\(drop.layer + 1)  \(text)")
+      }
+      .font(.system(size: 11, weight: .semibold, design: .monospaced))
+      .foregroundStyle(color).padding(.horizontal, 9).frame(height: 21)
+      .background(.black.opacity(0.92), in: .capsule)
+      .overlay(Capsule().strokeBorder(color, lineWidth: 1))
+      .position(x: position, y: y - 12)
+    }.allowsHitTesting(false)
+  }
+}
+
 struct FrameRail: View {
   @ObservedObject var studio: Studio
   @ObservedObject var skim: Skimmer
@@ -305,22 +353,28 @@ struct FrameRail: View {
   let map: TimelineMap
   let preview: ReelFrame?
   var body: some View {
-    let spans = map.spans(studio.clips)
+    let all = map.spans(studio.clips)
+    let spans =
+      studio.independent && !layout.layered
+      ? map.spans(studio.clips, program: studio.program) : all
     let w = layout.width
     let h = layout.height
     let head = map.x(Double(studio.playheadFrame) + 0.5)
     ZStack(alignment: .topLeading) {
       Ticks(map: map, d: d, head: head).frame(width: w, height: layout.ruler)
       if layout.layered {
-        if d.isPaired {
+        if d.isPaired || studio.independent {
           ForEach(0..<2, id: \.self) { lane in
-            RoundedRectangle(cornerRadius: 6).fill(d.ink.opacity(0.037))
-              .frame(width: w, height: layout.imageH).offset(y: layout.top(lane))
+            let highlighted = skim.drag?.drop?.layer == 1 - lane
+            RoundedRectangle(cornerRadius: 6).fill(
+              highlighted ? d.focus.opacity(0.15) : d.ink.opacity(0.05)
+            )
+            .frame(width: w, height: layout.imageH).offset(y: layout.top(lane))
           }
         }
-        bridges(spans)
+        if !studio.independent { bridges(spans) }
       }
-      ForEach(spans) { s in
+      ForEach(spans, id: \.renderID) { s in
         FilmClip(
           d: d, span: s, layout: layout, map: map, keys: skim.keys[s.clip.art] ?? [],
           frame: studio.playheadFrame, active: s.index == studio.selected
@@ -336,8 +390,17 @@ struct FrameRail: View {
         }
       }
       if layout.sound || [.glide, .navigator, .tide].contains(d) {
-        SoundLane(map: map, d: d, shots: spans).frame(width: w, height: layout.lane - 6).offset(
-          y: h - layout.lane + 6)
+        if studio.independent && layout.layered && layout.lane >= 24 {
+          ForEach(0..<2, id: \.self) { layer in
+            let band = (layout.lane - 6) / 2
+            SoundLane(map: map, d: d, shots: all.filter { $0.clip.layer == layer })
+              .frame(width: w, height: band - 1)
+              .offset(y: h - CGFloat(layer + 1) * band)
+          }
+        } else {
+          SoundLane(map: map, d: d, shots: all).frame(width: w, height: layout.lane - 6).offset(
+            y: h - layout.lane + 6)
+        }
       }
       if d == .shuttle { vernier(w, h) }
       if head >= 0 && head <= w {
@@ -350,7 +413,14 @@ struct FrameRail: View {
           .shadow(color: .black.opacity(0.7), radius: 1).offset(x: x - 0.5)
         Circle().fill(d.focus).frame(width: 6, height: 6).offset(x: x - 3, y: h - 6)
       }
-      if let drag = skim.drag, let target = spans.first(where: { $0.index == drag.target }) {
+      if let drag = skim.drag, let drop = drag.drop, studio.clips.indices.contains(drag.origin) {
+        PlacementPreview(
+          drag: drag, drop: drop, clip: studio.clips[drag.origin], layout: layout, map: map
+        )
+        .frame(width: w, height: h, alignment: .topLeading)
+      } else if !studio.independent, let drag = skim.drag,
+        let target = spans.first(where: { $0.index == drag.target })
+      {
         let x = drag.target > drag.origin ? target.right : target.left
         Rectangle().fill(d.focus).frame(width: 4, height: h - layout.ruler).offset(
           x: x - 2, y: layout.ruler)
@@ -359,20 +429,48 @@ struct FrameRail: View {
       .overlay {
         TimelineInput(moveTool: skim.moveTool, isHandle: { layout.isHandle($0, spans: spans) }) {
           event in
-          skim.handle(event, studio: studio, design: d, size: .init(width: w, height: h))
+          skim.handle(
+            event, studio: studio, design: d, size: .init(width: w, height: h), layout: layout)
         }
-        .accessibilityElement().accessibilityLabel("Video timeline, " + studio.clip.title)
+        .accessibilityElement().accessibilityLabel(selectionTitle)
         .accessibilityValue(stamp(studio.frameTime))
         .accessibilityAdjustableAction {
           studio.playing = false
           skim.stop()
-          studio.seek(studio.frameTime + ($0 == .increment ? 1 : -1) / 30)
+          studio.stepFrame($0 == .increment ? 1 : -1)
         }
-        .accessibilityAction(named: "Move earlier") { studio.move(-1) }
-        .accessibilityAction(named: "Move later") { studio.move(1) }
+        .accessibilityActions {
+          if let clip = studio.selectedClip {
+            Button(studio.independent ? "Nudge one frame earlier" : "Move earlier") {
+              studio.move(-1)
+            }
+            Button(studio.independent ? "Nudge one frame later" : "Move later") { studio.move(1) }
+            if studio.independent {
+              Button("Move to V\(2 - clip.layer)") {
+                if !studio.place(id: clip.id, layer: 1 - clip.layer, at: clip.position) {
+                  studio.announce("The other layer is occupied")
+                }
+              }
+            }
+          }
+        }
       }
       .overlay(alignment: .topLeading) {
-        if let drag = skim.drag, let clip = studio.clips.first(where: { $0.id == drag.id }) {
+        if layout.layered && studio.independent {
+          ForEach(0..<2, id: \.self) { layer in
+            Text("V\(layer + 1)").font(.system(size: 10, weight: .semibold, design: .monospaced))
+              .foregroundStyle(
+                (skim.drag?.drop?.layer ?? (studio.hasSelection ? studio.clip.layer : -1)) == layer
+                  ? d.focus : d.ink.opacity(0.62)
+              )
+              .frame(width: 20, height: layout.imageH)
+              .offset(x: layout.phone ? -20 : -22, y: layout.top(1 - layer))
+              .accessibilityHidden(true)
+          }
+        }
+        if !studio.independent, let drag = skim.drag,
+          let clip = studio.clips.first(where: { $0.id == drag.id })
+        {
           Miniature(art: clip.art, frame: Int((clip.sourceStart * 30).rounded()) + clip.frames / 2)
             .frame(width: 134, height: 76).clipShape(.rect(cornerRadius: 9))
             .overlay(RoundedRectangle(cornerRadius: 9).stroke(d.focus, lineWidth: 2))
@@ -386,6 +484,10 @@ struct FrameRail: View {
               false)
         }
       }
+  }
+  private var selectionTitle: String {
+    guard studio.hasSelection else { return "Video timeline, gap" }
+    return "Video timeline, \(studio.clip.title), V\(studio.clip.layer + 1)"
   }
   private func bridges(_ spans: [ShotSpan]) -> some View {
     Canvas { ctx, size in
@@ -406,7 +508,9 @@ struct FrameRail: View {
       let start = map.frame(at: 0)
       let end = map.frame(at: w)
       var previous: CGFloat = -3
-      for f in start...max(start, end) {
+      for f in stride(
+        from: start, through: max(start, end), by: max(1, (end - start) / Int(max(1, w))))
+      {
         let x = map.x(Double(f))
         if x - previous < 2.4 { continue }
         let length: CGFloat = f % 15 == 0 ? 30 : f % 5 == 0 ? 18 : 8

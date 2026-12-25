@@ -94,22 +94,30 @@ struct ReelFrame: Equatable {
   let name: String
   let index: Int
   let time: Int
-  init(_ projectFrame: Int, in clips: [Clip]) {
-    var offset = 0
-    let point = max(0, projectFrame)
-    for (i, c) in clips.enumerated() {
-      if point < offset + c.frames || i == clips.count - 1 {
-        let local = min(point - offset, c.frames - 1)
-        art = c.art
-        name = c.title
-        index = i
-        frame = Int((c.sourceStart * Studio.fps).rounded()) + local
-        time = offset + local
-        return
-      }
-      offset += c.frames
+  init(_ projectFrame: Int, in clips: [Clip], skimLayer: Int?) {
+    let hit = skimLayer.flatMap { clips.shot(at: projectFrame, layer: $0) }
+    self.init(projectFrame, in: clips, preferring: hit)
+  }
+
+  init(_ projectFrame: Int, in clips: [Clip], preferring preferred: Int? = nil) {
+    let end = clips.reduce(0) { max($0, $1.end) }
+    let point = max(0, min(projectFrame, end - 1))
+    time = point
+    let hit = preferred.flatMap {
+      clips.indices.contains($0) && clips[$0].contains(point) ? $0 : nil
     }
-    preconditionFailure("An edit always has a shot")
+    guard let i = hit ?? clips.shot(at: point) else {
+      art = -1
+      index = -1
+      frame = 0
+      name = "Gap"
+      return
+    }
+    let c = clips[i]
+    art = c.art
+    name = c.title
+    index = i
+    frame = Int((c.sourceStart * Studio.fps).rounded()) + point - c.position
   }
   var label: String { stamp(Double(time) / Studio.fps) }
 }
@@ -136,6 +144,7 @@ struct ShotSpan: Identifiable {
   let right: CGFloat
   var width: CGFloat { max(0, right - left) }
   var id: Int { clip.id }
+  var renderID: String { "\(id)/\(start)" }
   var source: Int { Int((clip.sourceStart * Studio.fps).rounded()) }
   func gripX(_ viewWidth: CGFloat) -> CGFloat {
     let lo = max(0, left)
@@ -145,10 +154,26 @@ struct ShotSpan: Identifiable {
 }
 
 extension TimelineMap {
+  /// A collapsed view shows just what plays. Keep the actual clip index so
+  /// moving or selecting a visible fragment still addresses the whole shot.
+  func spans(_ clips: [Clip], program: [ProgramSpan]) -> [ShotSpan] {
+    program.compactMap { run in
+      guard let i = run.index else { return nil }
+      let left = x(Double(run.start))
+      let right = x(Double(run.end))
+      guard right > 0 && left < width else { return nil }
+      let c = clips[i]
+      let part = Clip(
+        id: c.id, art: c.art, title: c.title, duration: Double(run.end - run.start) / Studio.fps,
+        gain: c.gain, sourceStart: c.sourceStart + Double(run.start - c.position) / Studio.fps,
+        position: run.start, layer: c.layer)
+      return ShotSpan(clip: part, index: i, start: run.start, left: left, right: right)
+    }
+  }
+
   func spans(_ clips: [Clip]) -> [ShotSpan] {
-    var start = 0
     return clips.enumerated().compactMap { i, c in
-      defer { start += c.frames }
+      let start = c.position
       let l = x(Double(start))
       let r = x(Double(start + c.frames))
       guard r > 0 && l < width else { return nil }
@@ -163,12 +188,57 @@ struct ClipDrag: Equatable {
   let origin: Int
   var target: Int
   var point: CGPoint
+  var grabOffset = 0
+  var drop: LayerDrop?
+}
+
+/// The drag proposal is also the preview. Never ripple, replace, or teleport
+/// a colliding shot to an unrelated gap elsewhere on the track.
+struct LayerDrop: Equatable {
+  let layer: Int
+  let position: Int
+  let allowed: Bool
+
+  init?(drag: ClipDrag, point: CGPoint, layout: RailLayout, scale: TimelineMap, studio: Studio) {
+    guard drag.revision == studio.revision, studio.clips.indices.contains(drag.origin),
+      (0..<layout.width).contains(point.x),
+      point.y >= layout.ruler, point.y < layout.height - layout.lane
+    else { return nil }
+    let clip = studio.clips[drag.origin]
+    guard clip.id == drag.id else { return nil }
+    let lane = layout.layer(at: point.y) ?? clip.layer
+    layer = lane
+    let cursor = scale.frame(at: point.x)
+    let desired = max(0, cursor - drag.grabOffset)
+    func fits(_ pos: Int) -> Bool {
+      (pos == clip.position && lane == clip.layer)
+        || studio.canPlace(id: clip.id, layer: lane, at: pos)
+    }
+    if fits(desired) {
+      position = desired
+      allowed = true
+    } else {
+      let edges = studio.clips.filter { $0.id != clip.id && $0.layer == lane }
+        .flatMap { [$0.position - clip.frames, $0.end] }
+      // Snap to the nearest legal edge while the pointer is still over
+      // the result, or within a few points of the intended drop.
+      let nearby = edges.filter { start in
+        guard start >= 0 else { return false }
+        let x = scale.x(Double(start + drag.grabOffset) + 0.5)
+        return (start..<(start + clip.frames)).contains(cursor) || abs(x - point.x) <= 10
+      }
+      let snap = nearby.sorted { abs($0 - desired) < abs($1 - desired) }.first(where: fits)
+      position = snap ?? desired
+      allowed = snap != nil
+    }
+  }
 }
 
 /// Review, navigation and edits are separate. During a skim only the lens moves.
 @MainActor final class Skimmer: ObservableObject {
   @Published var viewport = TimeViewport()
   @Published var pointer: CGFloat?
+  @Published private(set) var skimLayer: Int?
   @Published private(set) var focus: CGFloat?
   @Published private(set) var strength = 0.0
   @Published var drag: ClipDrag?
@@ -179,7 +249,7 @@ struct ClipDrag: Equatable {
   private var inertia: Task<Void, Never>?
   private var initialFocus: CGFloat = 0
   private var lastWidth: CGFloat = 0
-  private var staged: (frame: Int, revision: UInt64)?
+  private var staged: (frame: Int, revision: UInt64, index: Int?)?
   deinit {
     animation?.cancel()
     inertia?.cancel()
@@ -208,7 +278,7 @@ struct ClipDrag: Equatable {
       ? (d.isPaired ? min(2.4, max(1.8, d.scale * 1.3)) : max(2.45, d.scale * 1.4)) : d.scale
     viewport = TimeViewport()
     viewport.magnify(magnification, at: anchor)
-    let i = studio.clips.firstIndex(where: { $0.art == d.review }) ?? studio.selected
+    let i = studio.clips.firstIndex(where: { $0.art == d.review }) ?? max(0, studio.selected)
     let skim =
       (studio.start(i) + studio.clips[i].duration * (d == .shuttle ? 0.80 : 0.55)) / studio.duration
     center(demo ? (anchor + skim) / 2 : anchor)
@@ -238,6 +308,7 @@ struct ClipDrag: Equatable {
     inertia?.cancel()
     animation?.cancel()
     if pointer != nil { pointer = nil }
+    if skimLayer != nil { skimLayer = nil }
     if focus != nil { focus = nil }
     if strength != 0 { strength = 0 }
     if drag != nil { drag = nil }
@@ -294,16 +365,24 @@ struct ClipDrag: Equatable {
       keys[clip.art, default: []].insert(local)
     }
   }
-  func handle(_ event: TimelineEvent, studio: Studio, design d: TimelineDesign, size: CGSize) {
+  func handle(
+    _ event: TimelineEvent, studio: Studio, design d: TimelineDesign, size: CGSize,
+    layout supplied: RailLayout? = nil
+  ) {
     let w = size.width
     guard w > 0, size.height > 0 else { return }
     let scale = map(studio, d, width: w)
     let bounds = CGRect(origin: .zero, size: size)
+    let layout =
+      supplied
+      ?? RailLayout(design: d, width: w, height: size.height, independent: studio.independent)
     switch event {
     case .hover(let pt):
       guard drag == nil, !moveTool, bounds.contains(pt) else { return }
       inertia?.cancel()
       let px = pt.x
+      let layer = studio.independent ? layout.layer(at: pt.y) : nil
+      if layer != skimLayer { skimLayer = layer }
       if pointer == nil || lastWidth != w {
         // Anchor the first touch. Small moves travel at magnified speed. Larger
         // sweeps follow the pointer and can still reach both project ends.
@@ -323,9 +402,12 @@ struct ClipDrag: Equatable {
       pointer = px
     case .leave:
       pointer = nil
+      skimLayer = nil
       if drag == nil { setStrength(0) }
     case .stage(let pt):
-      staged = (scale.frame(at: pt.x), studio.revision)
+      let frame = scale.frame(at: pt.x)
+      let layer = studio.independent ? layout.layer(at: pt.y) : nil
+      staged = (frame, studio.revision, layer.flatMap { studio.clips.shot(at: frame, layer: $0) })
     case .unstage:
       staged = nil
     case .commit(let pt):
@@ -335,7 +417,7 @@ struct ClipDrag: Equatable {
       guard let staged, staged.revision == studio.revision else { return }
       let frame = staged.frame
       studio.playing = false
-      studio.seek(Double(frame) / Studio.fps)
+      studio.seek(Double(frame) / Studio.fps, preferring: staged.index)
     case .pan(let dx):
       if studio.playing { studio.playing = false }
       stop()
@@ -349,17 +431,31 @@ struct ClipDrag: Equatable {
       viewport.offset = min(1 - 1 / viewport.zoom, max(0, underPointer - x / (w * viewport.zoom)))
     case .reorderStart(let pt):
       guard bounds.contains(pt) else { return }
-      let i = ReelFrame(scale.frame(at: pt.x), in: studio.clips).index
+      let frame = scale.frame(at: pt.x)
+      if studio.independent && (pt.y < layout.ruler || pt.y >= layout.height - layout.lane) {
+        return
+      }
+      let layer = studio.independent ? layout.layer(at: pt.y) : nil
+      guard let i = studio.clips.shot(at: frame, layer: layer) else { return }
       inertia?.cancel()
       animation?.cancel()
       studio.playing = false
       pointer = nil
-      drag = ClipDrag(
-        id: studio.clips[i].id, revision: studio.revision, origin: i, target: i, point: pt)
+      var move = ClipDrag(
+        id: studio.clips[i].id, revision: studio.revision, origin: i, target: i, point: pt,
+        grabOffset: frame - studio.clips[i].position)
+      if studio.independent {
+        move.drop = LayerDrop(drag: move, point: pt, layout: layout, scale: scale, studio: studio)
+      }
+      drag = move
     case .reorderDrag(let pt):
       guard var d = drag else { return }
       d.point = pt
-      d.target = ReelFrame(scale.frame(at: pt.x), in: studio.clips).index
+      if studio.independent {
+        d.drop = LayerDrop(drag: d, point: pt, layout: layout, scale: scale, studio: studio)
+      } else {
+        d.target = ReelFrame(scale.frame(at: pt.x), in: studio.clips).index
+      }
       drag = d
     case .reorderEnd(let location):
       defer {
@@ -368,8 +464,18 @@ struct ClipDrag: Equatable {
       }
       guard let d = drag, d.revision == studio.revision, let pt = location, bounds.contains(pt)
       else { return }
-      let target = ReelFrame(scale.frame(at: pt.x), in: studio.clips).index
-      if target != d.origin { studio.reorder(id: d.id, to: target) }
+      if studio.independent {
+        guard let drop = LayerDrop(drag: d, point: pt, layout: layout, scale: scale, studio: studio)
+        else { return }
+        if drop.allowed {
+          studio.place(id: d.id, layer: drop.layer, at: drop.position)
+        } else {
+          studio.announce("V\(drop.layer + 1) is occupied. Drop in a gap or on the other layer.")
+        }
+      } else {
+        let target = ReelFrame(scale.frame(at: pt.x), in: studio.clips).index
+        if target != d.origin { studio.reorder(id: d.id, to: target) }
+      }
     }
   }
 }

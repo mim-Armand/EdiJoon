@@ -1,8 +1,8 @@
 window.concepts = [
   {
     name: "Tandem",
-    summary: "A large program monitor sits beside a comparison view and the OUT and IN frames.",
-    gesture: "Skim across a cut and check the −1 and +1 frames above the hairline."
+    summary: "Four expandable viewers share a timeline with two independent video layers.",
+    gesture: "In the app, drag Deep blue over First light, then double-tap either picture to maximize it."
   },
   {
     name: "Balance",

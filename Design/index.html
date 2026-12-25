@@ -444,9 +444,9 @@
 </dialog>
 <dialog id="demo" aria-labelledby="demo-title">
   <button class="tool" aria-label="Close demo" autofocus><svg aria-hidden="true"><use href="#close"/></svg></button>
-  <h1 id="demo-title">Tandem · Precision skimming</h1>
+  <h1 id="demo-title">Tandem · Independent layers</h1>
   <video controls playsinline preload="none" aria-describedby="demo-note"></video>
-  <p id="demo-note">Compare the parked frame with the frame under the hairline. The small preview shows one frame before and after it.</p>
+  <p id="demo-note">Watch Red sails move to V1. Deep blue slides over First light on V2, then the viewer expands to fill the window.</p>
 </dialog>
 <script>
 (async () => {
@@ -470,7 +470,7 @@
   const review = $('#review');
   const demo = $('#demo'), movie = $('video', demo);
   const watch = $('#watch');
-  if (!archive) movie.src = original ? './Glide.mp4' : './Tandem.mp4';
+  if (!archive) movie.src = original ? './Glide.mp4' : './TandemLayers.mp4';
   if (original) {
     watch.title = 'Watch the Glide demo (D)';
     watch.setAttribute('aria-label', 'Watch the Glide demo');
