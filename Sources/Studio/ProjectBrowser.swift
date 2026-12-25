@@ -47,9 +47,13 @@ struct ProjectRow: Identifiable, Sendable {
   let title: String
   var modified: Date?
   var duration: Double?
+  fileprivate let saveVersion: Int
+  fileprivate var checkedDate = false
+  fileprivate var checkedDuration = false
 
-  init(_ item: ProjectItem) {
+  init(_ item: ProjectItem, saveVersion: Int = 0) {
     self.item = item
+    self.saveVersion = saveVersion
     switch item {
     case .recent(let entry):
       id = .recent(entry.id)
@@ -58,6 +62,7 @@ struct ProjectRow: Identifiable, Sendable {
       id = .draft(draft.url)
       title = draft.url.deletingPathExtension().lastPathComponent
       modified = draft.modified
+      checkedDate = true
     }
   }
 
@@ -80,6 +85,15 @@ struct ProjectRow: Identifiable, Sendable {
       return date + " · " + location
     }
     return location
+  }
+
+  // While another window saves or a user removes a card, keep unchanged
+  // previews mounted. A rename can reuse the ID, so compare the whole entry.
+  static func retained(_ rows: [Self], in entries: [RecentProjects.Entry]) -> [Self] {
+    rows.filter { row in
+      guard case .recent(let entry) = row.item else { return false }
+      return entries.contains(entry)
+    }
   }
 
   static func filtered(_ rows: [Self], query: String) -> [Self] {
@@ -111,20 +125,35 @@ struct ProjectRow: Identifiable, Sendable {
 /// Keep the original collection order alongside any metadata fetched on demand.
 /// Changing direction or typing in the search field never reopens a document.
 struct ProjectIndex: Sendable {
-  var rows: [ProjectRow]
-  private var hasDates: Bool
-  private var hasDurations = false
+  private(set) var rows: [ProjectRow]
 
-  init(_ items: [ProjectItem], drafts: Bool) {
-    rows = items.map(ProjectRow.init)
-    hasDates = drafts
+  init(
+    _ items: [ProjectItem], reusing previous: Self? = nil,
+    saveVersion: (RecentProjects.Entry) -> Int = { _ in 0 }
+  ) {
+    let cached = Dictionary(uniqueKeysWithValues: (previous?.rows ?? []).map { ($0.id, $0) })
+    rows = items.map { item in
+      let version: Int
+      if case .recent(let entry) = item { version = saveVersion(entry) } else { version = 0 }
+      let row = ProjectRow(item, saveVersion: version)
+      guard let old = cached[row.id], old.item == item, old.saveVersion == version else {
+        return row
+      }
+      // A disconnected volume may have returned since the last visit.
+      if old.checkedDate && old.modified == nil || old.checkedDuration && old.duration == nil {
+        return row
+      }
+      return old
+    }
   }
 
   mutating func prepare(for order: ProjectOrder, in recents: RecentProjects) async throws {
-    guard (order.byDuration && !hasDurations) || (order.byDate && !hasDates) else { return }
+    guard order.byDate || order.byDuration else { return }
     try await withThrowingTaskGroup(of: (Int, ProjectMetadata?).self) { group in
-      // Bound file-provider work even for an unbounded local drafts folder.
+      // At most two file-provider requests, even for an unbounded drafts folder.
+      var active = 0
       for index in rows.indices {
+        if order.byDuration ? rows[index].checkedDuration : rows[index].checkedDate { continue }
         try Task.checkCancellation()
         let item = rows[index].item
         group.addTask {
@@ -134,20 +163,25 @@ struct ProjectIndex: Sendable {
           let metadata = try? await ProjectFile.metadata(url, includeDuration: order.byDuration)
           return (index, metadata)
         }
-        if index >= 1, let (i, metadata) = try await group.next() { update(i, metadata) }
+        active += 1
+        if active == 2, let (i, metadata) = try await group.next() {
+          update(i, metadata, order)
+          active -= 1
+        }
       }
-      for try await (i, metadata) in group { update(i, metadata) }
+      for try await (i, metadata) in group { update(i, metadata, order) }
     }
     try Task.checkCancellation()
-    hasDates = true
-    if order.byDuration { hasDurations = true }
   }
 
-  private mutating func update(_ i: Int, _ metadata: ProjectMetadata?) {
-    rows[i].modified = rows[i].modified ?? metadata?.modified
+  private mutating func update(_ i: Int, _ metadata: ProjectMetadata?, _ order: ProjectOrder) {
+    rows[i].checkedDate = true
+    rows[i].checkedDuration = order.byDuration
+    rows[i].modified = metadata?.modified ?? rows[i].modified
     rows[i].duration = metadata?.duration
   }
 
+  // Sort large draft collections off the main actor.
   func ordered(by order: ProjectOrder) async -> [ProjectRow] {
     ProjectRow.sorted(rows, by: order)
   }
@@ -159,17 +193,18 @@ struct ProjectIndex: Sendable {
   @AppStorage("EdiJoon.draftOrder") private var draftOrder = ProjectOrder.newest
   @State var showDrafts = false
   @State private var loaded: Request?
-  @State private var index: ProjectIndex?
+  @State private var recentIndex: ProjectIndex?
+  @State private var draftIndex: ProjectIndex?
   @State private var rows: [ProjectRow] = []
   @State private var error: String?
 
-  enum Collection: Equatable {
+  enum Source: Equatable {
     case recent(Int)
     case drafts(Int)
   }
 
   struct Request: Equatable {
-    let collection: Collection
+    let collection: Source
     let order: ProjectOrder
   }
 
@@ -181,7 +216,7 @@ struct ProjectIndex: Sendable {
   }
 
   var tab: Binding<Bool> { $showDrafts }
-  var filtering: Bool { query.contains { !$0.isWhitespace } }
+  var filtering: Bool { !query.isEmpty }
   var order: ProjectOrder { showDrafts ? draftOrder : recentOrder }
 
   func request(_ recents: RecentProjects) -> Request {
@@ -193,42 +228,69 @@ struct ProjectIndex: Sendable {
   func load(_ request: Request, recents: RecentProjects, draftFolder: URL) async {
     do {
       var next: ProjectIndex
-      if request.collection == loaded?.collection, let index {
-        next = index
-      } else {
-        switch request.collection {
-        case .drafts:
+      switch request.collection {
+      case .drafts:
+        if request.collection == loaded?.collection, let draftIndex {
+          next = draftIndex
+        } else {
           let drafts = try await LocalDraft.list(in: draftFolder)
-          next = ProjectIndex(drafts.map(ProjectItem.draft), drafts: true)
-        case .recent:
-          next = ProjectIndex(recents.entries.map(ProjectItem.recent), drafts: false)
+          next = ProjectIndex(drafts.map(ProjectItem.draft), reusing: draftIndex)
+        }
+      case .recent:
+        if request.collection == loaded?.collection, let recentIndex {
+          next = recentIndex
+        } else {
+          next = ProjectIndex(
+            recents.entries.map(ProjectItem.recent), reusing: recentIndex,
+            saveVersion: recents.saveVersion)
         }
       }
       try await next.prepare(for: request.order, in: recents)
       let sorted = await next.ordered(by: request.order)
       try Task.checkCancellation()
-      index = next
+      switch request.collection {
+      case .drafts: draftIndex = next
+      case .recent: recentIndex = next
+      }
       rows = sorted
       error = nil
     } catch {
       guard !Task.isCancelled else { return }
-      index = nil
+      draftIndex = nil
       rows = []
       self.error = error.localizedDescription
     }
     loaded = request
   }
 
-  func results(for request: Request) -> Results {
-    guard loaded?.collection == request.collection else { return .loading }
-    if let error { return .failure(error) }
-    guard !rows.isEmpty else { return .empty }
-    let matches = ProjectRow.filtered(rows, query: query)
+  func results(for request: Request, recents: RecentProjects) -> Results {
+    let visible: [ProjectRow]
+    if case .recent = request.collection, request.order == .recent {
+      guard !recents.entries.isEmpty else { return .empty }
+      visible = recents.entries.map { ProjectRow(.recent($0)) }
+    } else if loaded?.collection == request.collection {
+      if let error { return .failure(error) }
+      guard !rows.isEmpty else { return .empty }
+      visible = rows
+    } else if case .recent = request.collection, case .recent = loaded?.collection {
+      guard !recents.entries.isEmpty else { return .empty }
+      visible = ProjectRow.retained(rows, in: recents.entries)
+      guard !visible.isEmpty else { return .loading }
+    } else {
+      return .loading
+    }
+    let matches = ProjectRow.filtered(visible, query: query)
     return matches.isEmpty ? .noMatches : .items(matches)
   }
 
   // Keep the current cards and their labels visible until the new order is ready.
-  var displayedOrder: ProjectOrder { loaded?.order ?? order }
+  var displayedOrder: ProjectOrder {
+    if order == .recent { return .recent }
+    switch loaded?.collection {
+    case .drafts where showDrafts, .recent where !showDrafts: return loaded?.order ?? order
+    default: return order
+    }
+  }
 
   var controls: some View {
     ProjectSearchControls(
@@ -259,7 +321,11 @@ private struct ProjectSearchControls: View {
   private let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
 
   var body: some View {
-    HStack(spacing: 10) {
+    let layout =
+      textSize >= .xxLarge
+      ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+      : AnyLayout(HStackLayout(spacing: 10))
+    layout {
       HStack(spacing: 0) {
         Button {
           focused = true
@@ -271,11 +337,6 @@ private struct ProjectSearchControls: View {
         TextField(drafts ? "Search drafts" : "Search projects", text: $query)
           .textFieldStyle(.plain).focused($focused).autocorrectionDisabled()
           .submitLabel(.search).onSubmit { focused = false }
-          .onKeyPress(.escape) {
-            guard !query.isEmpty else { return .ignored }
-            query = ""
-            return .handled
-          }
           .padding(.trailing, query.isEmpty ? 10 : 0)
         if !query.isEmpty {
           Button {
@@ -284,6 +345,7 @@ private struct ProjectSearchControls: View {
             Image(systemName: "xmark.circle.fill").frame(width: 38, height: 44).contentShape(.rect)
           }
           .foregroundStyle(.secondary).accessibilityLabel("Clear search")
+          .keyboardShortcut(.cancelAction)
         }
       }
       .frame(maxWidth: .infinity)
@@ -304,10 +366,10 @@ private struct ProjectSearchControls: View {
           } else {
             Image(systemName: order.icon)
           }
-          if textSize < .xxLarge { Text(order.label) }
+          Text(order.label)
           Image(systemName: "chevron.down").font(.caption2)
         }
-        .font(.callout.weight(.medium)).dynamicTypeSize(...DynamicTypeSize.xxLarge).padding(
+        .font(.callout.weight(.medium)).dynamicTypeSize(...DynamicTypeSize.xxxLarge).padding(
           .horizontal, 12
         ).frame(minHeight: 44)
         .background(d.ink.opacity(0.06), in: shape).contentShape(shape)

@@ -57,7 +57,27 @@ private func metadataURL(portable: Bool = false) -> URL {
   defer { try? FileManager.default.removeItem(at: file) }
   try JSONSerialization.data(withJSONObject: manifest).write(to: file)
   let metadata = try await ProjectFile.metadata(file, includeDuration: true)
-  #expect(metadata.duration == 55 / rate.fps)
+  #expect(metadata.duration == 55.0 * 1001 / 30_000)
+}
+
+@Test func fractionalRateKeepsWholeSecondBoundariesForSortingAndThumbnails() async throws {
+  let movie = try await MediaFixtures.movie()
+  let rate = FrameRate(numerator: 24_000, denominator: 1001)
+  // A short clip after a leading gap ends at exactly 1,001 seconds.
+  let clip = Clip(
+    id: 1, art: 6, title: movie.name, duration: 12 / rate.fps, gain: 1, position: 23_988,
+    sourceFrames: movie.frameCount(at: rate), media: movie, rate: rate)
+  let snapshot = ProjectSnapshot(
+    clips: [clip], format: VideoFormat(rate: rate, size: CGSize(width: 320, height: 180)),
+    playhead: 23_988, selected: 0, unmuteGains: [1])
+  let file = metadataURL()
+  defer { try? FileManager.default.removeItem(at: file) }
+  try await ProjectFile.encode(snapshot).write(to: file)
+  let metadata = try await ProjectFile.metadata(file, includeDuration: true)
+  let cover = try await ProjectFile.thumbnailInput(file)
+  #expect(metadata.duration == 1001)
+  #expect(cover.duration == metadata.duration)
+  #expect(ProjectThumbnail.durationLabel(cover.duration) == "16:41")
 }
 
 @Test func portableMetadataUsesManifestDateAndRejectsRedirects() async throws {

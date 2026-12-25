@@ -57,10 +57,22 @@ struct ThumbnailArtwork: View {
 
 struct ProjectCover: View {
   let item: ProjectItem
-  let recents: RecentProjects
+  @ObservedObject var recents: RecentProjects
   var small = false
   @State private var cover: ProjectThumbnail?
   @State private var unavailable = false
+
+  private struct PreviewKey: Equatable {
+    let item: ProjectItem
+    let version: Int
+  }
+
+  private var previewKey: PreviewKey {
+    if case .recent(let entry) = item {
+      return PreviewKey(item: item, version: recents.saveVersion(entry))
+    }
+    return PreviewKey(item: item, version: 0)
+  }
 
   var body: some View {
     let shape = RoundedRectangle(cornerRadius: small ? 6 : 12, style: .continuous)
@@ -96,7 +108,7 @@ struct ProjectCover: View {
         cover?.duration ?? (unavailable ? "Preview unavailable" : "Loading preview")
       )
       .onDisappear { cover = nil }
-      .task(id: item, priority: .utility) {
+      .task(id: previewKey, priority: .utility) {
         cover = nil
         unavailable = false
         do {

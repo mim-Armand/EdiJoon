@@ -1,3 +1,4 @@
+import CoreMedia
 import Foundation
 
 /// Freeze the edit on the UI thread. File access, bookmark resolution and
@@ -576,7 +577,7 @@ enum ProjectFile {
       let media = kind == .sample ? nil : try await recording(edit.source)
       try Task.checkCancellation()
       return ProjectThumbnail.Input(
-        kind: kind, duration: Double(frameCount) / rate.fps, art: edit.source,
+        kind: kind, duration: rate.time(frameCount).seconds, art: edit.source,
         frame: edit.start + frame - edit.position,
         range: edit.start..<(edit.start + edit.frames),
         rate: rate, look: VideoLook(rawValue: edit.look) ?? .original, media: media,
@@ -627,7 +628,7 @@ enum ProjectFile {
     return manifest
   }
 
-  /// Sorting must never resolve bookmarks, open recordings or download media.
+  /// Sorting must never resolve media bookmarks, open recordings or download media.
   /// A damaged edit can still be sorted by its manifest's modification date.
   static func metadata(_ url: URL, includeDuration: Bool) async throws -> ProjectMetadata {
     try Task.checkCancellation()
@@ -643,7 +644,7 @@ enum ProjectFile {
     if includeDuration,
       let archive = try? decode(manifestData(manifest), portable: PortableProject.isPackage(url))
     {
-      duration = Double(archive.frameCount) / (archive.format?.rate ?? .standard).fps
+      duration = (archive.format?.rate ?? .standard).time(archive.frameCount).seconds
     }
     try Task.checkCancellation()
     return ProjectMetadata(modified: modified, duration: duration)

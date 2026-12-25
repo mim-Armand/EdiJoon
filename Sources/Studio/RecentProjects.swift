@@ -169,6 +169,9 @@ import Foundation
     if draft { draftRevision &+= 1 }
   }
 
+  // A portable project can keep the same directory and bookmark across saves.
+  func saveVersion(_ entry: Entry) -> Int { rank[entry.id] ?? 0 }
+
   func resolve(_ entry: Entry) async throws -> URL {
     // Refresh the bookmark only after the workspace successfully opens it
     // and calls record. A missing volume can return in a later session.

@@ -75,21 +75,51 @@ private func searchRow(_ name: String, modified: Double = 0, duration: Double? =
   try files.removeItem(at: missing)
   let original = history.entries
   let revision = history.revision
-  var index = ProjectIndex(original.map(ProjectItem.recent), drafts: false)
+  var index = ProjectIndex(original.map(ProjectItem.recent), saveVersion: history.saveVersion)
   try await index.prepare(for: .nameAZ, in: history)
   #expect(index.rows.allSatisfy { $0.modified == nil && $0.duration == nil })
   try await index.prepare(for: .oldest, in: history)
   #expect(index.rows.allSatisfy { $0.duration == nil })
   let byDate = await index.ordered(by: .oldest)
   #expect(byDate.map(\.title) == ["First Light", "Unknown length", "Missing"])
+  let updated = Date().addingTimeInterval(300)
+  try files.setAttributes([.modificationDate: updated], ofItemAtPath: project.path)
   try await index.prepare(for: .longest, in: history)
+  let newest = await index.ordered(by: .newest)
+  #expect(newest.map(\.title) == ["First Light", "Unknown length", "Missing"])
   let byDuration = await index.ordered(by: .longest)
   #expect(byDuration.map(\.title) == ["First Light", "Missing", "Unknown length"])
   #expect(byDuration.first?.duration != nil)
+  let savedAgain = ProjectIndex(
+    original.map(ProjectItem.recent), reusing: index,
+    saveVersion: { history.saveVersion($0) + 1 })
+  #expect(savedAgain.rows.allSatisfy { $0.duration == nil && $0.modified == nil })
+  try data.write(to: missing)
+  var reconnected = ProjectIndex(
+    original.map(ProjectItem.recent), reusing: index,
+    saveVersion: history.saveVersion)
+  try await reconnected.prepare(for: .shortest, in: history)
+  #expect(reconnected.rows.first?.duration != nil)
   try files.removeItem(at: project)
   try await index.prepare(for: .shortest, in: history)
   #expect(index.rows.last?.duration != nil)
   #expect(history.entries == original && history.revision == revision)
   history.forget(original[0])
   #expect(history.revision > revision)
+  let remainder = ProjectIndex(
+    history.entries.map(ProjectItem.recent), reusing: index,
+    saveVersion: history.saveVersion)
+  #expect(remainder.rows.last?.duration != nil)
+  let retained = ProjectRow.retained(byDate, in: history.entries)
+  #expect(retained.map(\.title) == ["First Light", "Unknown length"])
+  let renamed = folder.appendingPathComponent("Renamed.edijoon")
+  try files.moveItem(at: invalid, to: renamed)
+  await history.update(.recent(original[1]), after: .rename, at: renamed)
+  #expect(history.entries.first?.id == original[1].id)
+  let changed = ProjectIndex(
+    history.entries.map(ProjectItem.recent), reusing: remainder,
+    saveVersion: history.saveVersion)
+  #expect(changed.rows.first?.modified == nil)
+  #expect(changed.rows.last?.duration != nil)
+  #expect(ProjectRow.retained(retained, in: history.entries).map(\.title) == ["First Light"])
 }

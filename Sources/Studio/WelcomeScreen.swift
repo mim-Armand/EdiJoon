@@ -50,7 +50,7 @@ struct WelcomeScreen: View {
             browser.controls.padding(.horizontal, inset).padding(.top, 12)
           }
           Group {
-            switch browser.results(for: request) {
+            switch browser.results(for: request, recents: recents) {
             case .loading:
               ProgressView().padding(48).frame(maxWidth: .infinity)
             case .failure(let message):

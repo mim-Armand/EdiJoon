@@ -17,7 +17,8 @@ struct RecentProjectsPage: View {
       HStack {
         Text("Open Project").font(.title2.bold())
         Spacer()
-        IconKey("xmark", "Close projects", hit: 44) { dismiss() }.keyboardShortcut(.cancelAction)
+        IconKey("xmark", "Close projects", hit: 44) { dismiss() }.keyboardShortcut(
+          browser.filtering ? nil : .cancelAction)
       }
       .padding(.top, 14).padding(.bottom, 10)
       Picker("Projects", selection: browser.tab) {
@@ -29,7 +30,7 @@ struct RecentProjectsPage: View {
       browser.controls.padding(.bottom, 12)
       ScrollView {
         LazyVStack(spacing: 6) {
-          switch browser.results(for: request) {
+          switch browser.results(for: request, recents: recents) {
           case .loading:
             ProgressView().padding(.top, 36)
           case .failure(let error):
