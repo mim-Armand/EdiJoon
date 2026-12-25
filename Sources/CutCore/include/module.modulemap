@@ -1,0 +1,1 @@
+module CutCore { header "CutCore.h" export * }
