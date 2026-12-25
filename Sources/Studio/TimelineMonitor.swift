@@ -186,6 +186,7 @@ struct TimelineMonitor: View {
               }
             }
           }
+        default: monitor(picture)
         }
       }.frame(width: w, height: h).clipped()
     }
@@ -227,7 +228,8 @@ struct ReviewBubble: View {
   let clearance: CGFloat
   var phone: Bool { width < 650 }
   var boxWidth: CGFloat {
-    switch d {
+    if d.isPaired { return min(width - 6, phone ? 190 : 268) }
+    return switch d {
     case .loupe: phone ? 156 : 212
     case .match: phone ? 200 : 264
     case .shuttle: phone ? 274 : 370
@@ -254,7 +256,7 @@ struct ReviewBubble: View {
             }
           }.frame(width: boxWidth, height: boxWidth)
         } else {
-          let sides = d == .shuttle ? 2 : d == .match ? 1 : 0
+          let sides = d == .shuttle ? 2 : (d == .match || d.isPaired) ? 1 : 0
           VStack(spacing: 0) {
             HStack(spacing: 2) {
               ForEach(-sides...sides, id: \.self) { offset in
@@ -262,7 +264,13 @@ struct ReviewBubble: View {
                 MotionFrame(art: frame.art, frame: frame.frame)
                   .opacity(offset == 0 ? 1 : 0.56)
                   .overlay(alignment: .bottom) {
-                    if offset != 0 {
+                    if offset != 0 && d.isPaired {
+                      Text(offset < 0 ? "−1" : "+1")
+                        .font(.system(size: phone ? 11 : 12, weight: .bold, design: .monospaced))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 6).padding(.vertical, 2)
+                        .background(.black.opacity(0.74), in: .capsule).padding(.bottom, 4)
+                    } else if offset != 0 {
                       Text(String(format: "%+d", offset)).font(.caption.bold()).foregroundStyle(
                         .white
                       ).shadow(radius: 1).padding(5)

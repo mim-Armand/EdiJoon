@@ -163,13 +163,48 @@ struct Editor: View {
   }
 }
 
+struct MonitorActions {
+  let solo: Bool
+  let toggleProgram: () -> Void
+  let toggleSound: () -> Void
+  let togglePin: () -> Void
+}
+
+private struct MonitorKey: FocusedValueKey {
+  typealias Value = MonitorActions
+}
+
+extension FocusedValues {
+  var pairedMonitor: MonitorActions? {
+    get { self[MonitorKey.self] }
+    set { self[MonitorKey.self] = newValue }
+  }
+}
+
+struct MonitorCommands: Commands {
+  @FocusedValue(\.pairedMonitor) var monitor
+  var body: some Commands {
+    CommandMenu("Monitor") {
+      Button(monitor?.solo == true ? "Restore comparison" : "Enlarge program") {
+        monitor?.toggleProgram()
+      }.keyboardShortcut("f", modifiers: []).disabled(monitor == nil)
+      Button("Toggle reference pin") { monitor?.togglePin() }
+        .keyboardShortcut("p", modifiers: []).disabled(monitor == nil)
+      Button("Toggle waveform") { monitor?.toggleSound() }
+        .keyboardShortcut("w", modifiers: []).disabled(monitor == nil)
+    }
+  }
+}
+
 struct StudioScene: App {
   private var timeline: TimelineDesign {
     let args = CommandLine.arguments
-    guard let i = args.firstIndex(of: "--timeline"), i + 1 < args.count,
-      let n = Int(args[i + 1]), (1...9).contains(n)
-    else { return .glide }
-    return TimelineDesign.allCases[n - 1]
+    let old = args.contains("--timeline")
+    let group = old ? TimelineDesign.original : TimelineDesign.paired
+    guard let i = args.firstIndex(of: old ? "--timeline" : "--paired"), i + 1 < args.count,
+      let n = Int(args[i + 1]), (1...group.count).contains(n)
+    else { return group[0] }
+    return group[n - 1]
   }
   @ViewBuilder private func content(desktop: Bool) -> some View {
     if CommandLine.arguments.contains("--design") {
@@ -190,9 +225,11 @@ struct StudioScene: App {
       Window("EdiJoon", id: "editor") {
         content(desktop: true).ignoresSafeArea().frame(
           minWidth: 1060, minHeight: 690)
-      }.windowStyle(.hiddenTitleBar).defaultSize(width: 1280, height: 800)
+      }.windowStyle(.hiddenTitleBar).defaultSize(width: 1280, height: 800).commands {
+        MonitorCommands()
+      }
     #else
-      WindowGroup { content(desktop: false) }
+      WindowGroup { content(desktop: false) }.commands { MonitorCommands() }
     #endif
   }
 }
@@ -201,10 +238,10 @@ struct StudioScene: App {
   @MainActor static func main() {
     #if os(macOS)
       let args = CommandLine.arguments
-      if args.count >= 3, ["--render", "--timelines"].contains(args[1]) {
+      if args.count >= 3, ["--render", "--timelines", "--fusions"].contains(args[1]) {
         Capture.run(
           folder: args[2], only: args.dropFirst(3).compactMap(Int.init),
-          timelines: args[1] == "--timelines")
+          timelines: args[1] != "--render", paired: args[1] == "--fusions")
         return
       }
     #endif

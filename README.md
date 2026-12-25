@@ -1,30 +1,43 @@
 # EdiJoon
 
-Nine interactive timeline designs for a native video and audio editor on Mac, iPad and iPhone. All nine share the same cut, frame clock, agent review and undo history.
+Twelve ways to compare shots while editing video and audio on Mac, iPad and iPhone. **Tandem** opens first. It puts a large playback monitor, a live comparison, adjacent OUT and IN frames and the full filmstrip in one workspace.
 
-![Nine timeline designs while skimming](Design/TimelineOverview.png)
+![Twelve native editing layouts during a skim](Design/PairedOverview.png)
 
-## Compare the designs
+## Explore the paired views
 
-Watch the [nine-second Glide demo](Design/Glide.mp4) to see the local magnification, a canceled preview and a click that sets the playhead. This silent clip uses scripted gestures in the native prototype with an illustrated pointer.
+Watch the [Tandem demo](Design/Tandem.mp4). The pointer zooms in, previews several shots, leaves the timeline and then clicks to select a frame. This silent recording uses scripted gestures in the native prototype.
 
-Open [Design/index.html](Design/index.html) locally. Choose **Grid** to see all nine or **Compare** to put two side by side. Toggle **Rest / Skim** to see how the timeline expands around the hairline. Use **1**, **2** or **3** to switch between Mac, iPad and iPhone. The 54 screenshots come from SwiftUI rendered at representative sizes on a Mac. On-device typography and system UI can differ.
+Open [Design/index.html](Design/index.html) locally. **Grid** shows the collection. **Compare** puts two designs side by side. Toggle **Rest / Skim** to compare the parked and expanded timelines, or press **D** to watch the demo. Use **1**, **2** and **3** for Mac, iPad and iPhone. The 72 new screenshots are SwiftUI renders at representative sizes on a Mac. On-device typography and system controls can differ.
 
 | Design | Interaction to try | Mac | iPad | iPhone |
 | --- | --- | --- | --- | --- |
-| 01 Glide | Skim picture and waveform together while the red playhead stays parked. | [Mac](Design/timelines/01-review.png) | [iPad](Design/timelines/ipad/01-review.png) | [iPhone](Design/timelines/iphone/01-review.png) |
-| 02 Loupe | Inspect a frame in a round magnifier above a perforated filmstrip. | [Mac](Design/timelines/02-review.png) | [iPad](Design/timelines/ipad/02-review.png) | [iPhone](Design/timelines/iphone/02-review.png) |
-| 03 Match | Compare the current shot and a candidate side by side, with neighboring frames below. | [Mac](Design/timelines/03-review.png) | [iPad](Design/timelines/ipad/03-review.png) | [iPhone](Design/timelines/iphone/03-review.png) |
-| 04 Tide | Line up a cut with a peak on the enlarged waveform. | [Mac](Design/timelines/04-review.png) | [iPad](Design/timelines/ipad/04-review.png) | [iPhone](Design/timelines/iphone/04-review.png) |
-| 05 Slate | Reorder numbered shot cards and check their opening and closing frames. | [Mac](Design/timelines/05-review.png) | [iPad](Design/timelines/ipad/05-review.png) | [iPhone](Design/timelines/iphone/05-review.png) |
-| 06 Navigator | Zoom into a small range and drag the overview above it to move across the edit. | [Mac](Design/timelines/06-review.png) | [iPad](Design/timelines/ipad/06-review.png) | [iPhone](Design/timelines/iphone/06-review.png) |
-| 07 Theatre | Review shots over the full-bleed picture with a low-profile strip. | [Mac](Design/timelines/07-review.png) | [iPad](Design/timelines/ipad/07-review.png) | [iPhone](Design/timelines/iphone/07-review.png) |
-| 08 Stagger | Check adjoining shots on alternating lanes without changing their sequence. | [Mac](Design/timelines/08-review.png) | [iPad](Design/timelines/ipad/08-review.png) | [iPhone](Design/timelines/iphone/08-review.png) |
-| 09 Shuttle | Step through the two frames before and after a possible cut. | [Mac](Design/timelines/09-review.png) | [iPad](Design/timelines/ipad/09-review.png) | [iPhone](Design/timelines/iphone/09-review.png) |
+| 01 Tandem | Keep the main frame large with a second monitor over OUT and IN. | [Mac](Design/fusions/01-review.png) | [iPad](Design/fusions/ipad/01-review.png) | [iPhone](Design/fusions/iphone/01-review.png) |
+| 02 Balance | Pull the handle between two views to change their relative size. | [Mac](Design/fusions/02-review.png) | [iPad](Design/fusions/ipad/02-review.png) | [iPhone](Design/fusions/iphone/02-review.png) |
+| 03 Inset | Drag the reference image and snap it to a corner. | [Mac](Design/fusions/03-review.png) | [iPad](Design/fusions/ipad/03-review.png) | [iPhone](Design/fusions/iphone/03-review.png) |
+| 04 Triptych | Keep the current frame centered. Skim to replace its earlier or later neighbor. | [Mac](Design/fusions/04-review.png) | [iPad](Design/fusions/ipad/04-review.png) | [iPhone](Design/fusions/iphone/04-review.png) |
+| 05 Wipe | Pull a divider across the current frame to reveal a second shot. | [Mac](Design/fusions/05-review.png) | [iPad](Design/fusions/ipad/05-review.png) | [iPhone](Design/fusions/iphone/05-review.png) |
+| 06 Shelf | See the previous exit, reference and following entrance beneath the big picture. | [Mac](Design/fusions/06-review.png) | [iPad](Design/fusions/ipad/06-review.png) | [iPhone](Design/fusions/iphone/06-review.png) |
+| 07 Portrait | Move a 9:16 guide to check a vertical crop alongside the wide original. | [Mac](Design/fusions/07-review.png) | [iPad](Design/fusions/ipad/07-review.png) | [iPhone](Design/fusions/iphone/07-review.png) |
+| 08 Switcher | Tap a shot in the contact sheet to pin it as the comparison. | [Mac](Design/fusions/08-review.png) | [iPad](Design/fusions/ipad/08-review.png) | [iPhone](Design/fusions/iphone/08-review.png) |
+| 09 Detail | Drag a focus box to inspect a small region at 3×. | [Mac](Design/fusions/09-review.png) | [iPad](Design/fusions/ipad/09-review.png) | [iPhone](Design/fusions/iphone/09-review.png) |
+| 10 Cascade | Tap the exposed edge of an overlapping card to visit that frame. | [Mac](Design/fusions/10-review.png) | [iPad](Design/fusions/ipad/10-review.png) | [iPhone](Design/fusions/iphone/10-review.png) |
+| 11 Scope | Align horizontal movement in two panoramic views. | [Mac](Design/fusions/11-review.png) | [iPad](Design/fusions/ipad/11-review.png) | [iPhone](Design/fusions/iphone/11-review.png) |
+| 12 Cinema | Keep a small reference in the corner of an edge-to-edge picture. | [Mac](Design/fusions/12-review.png) | [iPad](Design/fusions/ipad/12-review.png) | [iPhone](Design/fusions/iphone/12-review.png) |
+
+## Work with the two views
+
+- **Skim** to see a candidate frame in the second view. The three-frame popover shows the exact frame at the hairline with its −1 and +1 neighbors. At the beginning and end of the sequence, unavailable frames stay blank.
+- **Pin** a reference with **P**. Move to another shot. A skim temporarily replaces the reference and leaving brings it back. Editing the sequence clears the pin.
+- **Inspect a cut** with **I**. OUT is the last frame of the preceding clip. IN is the first frame of the following clip. Tap one to visit that frame. Choose **Enlarge program** in the design menu for a single large viewer.
+- **Change the tracks** with **L** for staggered rows and **W** for the waveform. Stagger displays the same sequence in two alternating rows. They share a time axis and play in order. There is no overlapping video compositing in this prototype.
+- **Navigate the whole edit** with the picture strip. Drag the highlighted region to pan, or pull either end to change zoom. Tap to center and double-tap to fit. The red marker shows the playhead. The other marker follows the skim.
+
+On smaller devices the design menu includes the pin, waveform and enlarged program controls. The playhead, cut and undo history stay with you as you change designs.
 
 ## Try the gestures
 
-Run the macOS or iOS scheme in [EdiJoon.xcodeproj](EdiJoon.xcodeproj). Choose a timeline at the top left. On Mac, **⇧⌘[** and **⇧⌘]** cycle through all nine. The question mark opens a gesture guide.
+Run the macOS or iOS scheme in [EdiJoon.xcodeproj](EdiJoon.xcodeproj). Choose a timeline at the top left. On Mac, **⇧⌘[** and **⇧⌘]** cycle through the active collection. The question mark opens a gesture guide.
 
 - **Preview.** Hover or hold a finger still for 320 ms. A hairline shows the exact candidate frame above it. The timeline gradually expands nearby and compresses the surrounding area without losing the visible ends. Click or lift inside the strip to seek. Move the pointer away without clicking or lift outside to cancel.
 - **Navigate.** Drag immediately to pan with easing, scroll, or drag the overview. Pinch or use **⌘** or **⌥** with the scroll wheel to zoom around the pointer. Tap the zoom value to fit the full edit. Reduce Motion disables the animated warp and momentum.
@@ -58,6 +71,27 @@ For example, on a fresh cut, this shortens the second shot by 24 frames. Copy th
 
 The review checks the project ID, revision and stable clip ID. Undo advances the revision so an old proposal cannot silently reapply. The shared operations and validation are in [Agent.swift](Sources/Studio/Agent.swift) and [CutCore.h](Sources/CutCore/include/CutCore.h).
 
+## Earlier timelines
+
+Use the collection picker in the gallery or choose **Original 9 timelines** in the app. The [first timeline overview](Design/TimelineOverview.png) and [Glide demo](Design/Glide.mp4) are also available.
+
+<details>
+<summary>Browse the original nine timelines</summary>
+
+| Design | Interaction to try | Mac | iPad | iPhone |
+| --- | --- | --- | --- | --- |
+| 01 Glide | Skim picture and waveform together while the red playhead stays parked. | [Mac](Design/timelines/01-review.png) | [iPad](Design/timelines/ipad/01-review.png) | [iPhone](Design/timelines/iphone/01-review.png) |
+| 02 Loupe | Inspect a frame in a round magnifier above a perforated filmstrip. | [Mac](Design/timelines/02-review.png) | [iPad](Design/timelines/ipad/02-review.png) | [iPhone](Design/timelines/iphone/02-review.png) |
+| 03 Match | Compare the current shot and a candidate side by side, with neighboring frames below. | [Mac](Design/timelines/03-review.png) | [iPad](Design/timelines/ipad/03-review.png) | [iPhone](Design/timelines/iphone/03-review.png) |
+| 04 Tide | Line up a cut with a peak on the enlarged waveform. | [Mac](Design/timelines/04-review.png) | [iPad](Design/timelines/ipad/04-review.png) | [iPhone](Design/timelines/iphone/04-review.png) |
+| 05 Slate | Reorder numbered shot cards and check their opening and closing frames. | [Mac](Design/timelines/05-review.png) | [iPad](Design/timelines/ipad/05-review.png) | [iPhone](Design/timelines/iphone/05-review.png) |
+| 06 Navigator | Zoom into a small range and drag the overview above it to move across the edit. | [Mac](Design/timelines/06-review.png) | [iPad](Design/timelines/ipad/06-review.png) | [iPhone](Design/timelines/iphone/06-review.png) |
+| 07 Theatre | Review shots over the full-bleed picture with a low-profile strip. | [Mac](Design/timelines/07-review.png) | [iPad](Design/timelines/ipad/07-review.png) | [iPhone](Design/timelines/iphone/07-review.png) |
+| 08 Stagger | Check adjoining shots on alternating lanes without changing their sequence. | [Mac](Design/timelines/08-review.png) | [iPad](Design/timelines/ipad/08-review.png) | [iPhone](Design/timelines/iphone/08-review.png) |
+| 09 Shuttle | Step through the two frames before and after a possible cut. | [Mac](Design/timelines/09-review.png) | [iPad](Design/timelines/ipad/09-review.png) | [iPhone](Design/timelines/iphone/09-review.png) |
+
+</details>
+
 ## Earlier studies
 
 The design menu includes **Earlier studies**. In the gallery use **?** and follow the link to the [original twelve concepts](Design/Overview.png). These use six original AI-generated stills from *Northbound*. Grade and Compare explore color adjustment and treatment previews.
@@ -90,11 +124,12 @@ Requires Xcode with Swift 6 and the macOS 15 or iOS 18 SDK or later. The checked
 Scripts/build.sh test
 Scripts/build.sh bundle
 Scripts/build.sh ios
+Scripts/build.sh fusions
 Scripts/build.sh timelines
 Scripts/build.sh render
 ```
 
-Set `EDIJOON_SCRATCH` to a reusable absolute build directory if desired. The bundle command produces a locally signed Mac prototype. The iOS command builds for Simulator. The timelines command updates the new gallery captures on macOS. The render command refreshes the earlier studies. Local checks do not use GitHub Actions.
+Set `EDIJOON_SCRATCH` to a reusable absolute build directory if desired. The bundle command produces a locally signed Mac prototype. The iOS command builds for Simulator. Use fusions for the twelve paired layouts, timelines for the first nine timelines and render for the original workspaces. To launch an individual paired design, pass --paired followed by its number, 1 through 12. Local checks do not use GitHub Actions.
 
 ## License
 

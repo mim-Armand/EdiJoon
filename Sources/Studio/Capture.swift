@@ -1,19 +1,20 @@
 #if os(macOS)
   import SwiftUI
   enum Capture {
-    @MainActor static func run(folder: String, only: [Int], timelines: Bool) {
+    @MainActor static func run(folder: String, only: [Int], timelines: Bool, paired: Bool = false) {
       _ = NSApplication.shared
       NSApp.setActivationPolicy(.prohibited)
       for (sub, w, h) in [("", 1280, 800), ("ipad", 1194, 834), ("iphone", 402, 874)] {
         let directory = URL(fileURLWithPath: folder).appendingPathComponent(sub)
         try! FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let size = NSSize(width: w, height: h)
-        let items = timelines ? Array(1...9) : Array(1...12)
+        let group = paired ? TimelineDesign.paired : TimelineDesign.original
+        let items = Array(1...(timelines ? group.count : Concept.allCases.count))
         for item in items where only.isEmpty || only.contains(item) {
           for skim in (timelines ? [false, true] : [false]) {
             autoreleasepool {
               let design = Concept.allCases[item - 1]
-              let timeline = TimelineDesign.allCases[(item - 1) % 9]
+              let timeline = group[(item - 1) % group.count]
               let light = timelines ? timeline.light : design.light
               let window = NSWindow(
                 contentRect: .init(origin: .zero, size: size), styleMask: .borderless,
