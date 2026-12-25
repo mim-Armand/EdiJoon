@@ -96,8 +96,9 @@ struct WelcomeScreen: View {
     VStack(alignment: .leading, spacing: compact ? 16 : 30) {
       if !compact { Spacer(minLength: 0) }
       HStack(spacing: compact ? 10 : 15) {
-        EdiJoonMark().frame(width: compact ? 36 : 50, height: compact ? 40 : 55)
-          .accessibilityHidden(true)
+        JoonImage(icon: true).frame(width: compact ? 54 : 82, height: compact ? 54 : 82)
+          .clipShape(.rect(cornerRadius: compact ? 13 : 19, style: .continuous))
+          .shadow(color: .black.opacity(0.22), radius: 8, y: 4)
         Text("EdiJoon").font(.system(size: compact ? 36 : 54, weight: .bold))
           .tracking(compact ? -1.5 : -2.2)
       }.accessibilityAddTraits(.isHeader)
@@ -224,28 +225,6 @@ struct WelcomeScreen: View {
       }
     }
     .frame(maxWidth: .infinity).padding(.top, 40)
-  }
-}
-
-private struct EdiJoonMark: View {
-  var body: some View {
-    Canvas { context, size in
-      context.scaleBy(x: size.width / 50, y: size.height / 55)
-      for (index, width) in [34, 49, 34].enumerated() {
-        let y = CGFloat(index * 17 + 3)
-        let x = CGFloat(width)
-        var slice = Path()
-        slice.move(to: .init(x: 4, y: y))
-        slice.addLine(to: .init(x: x - 12, y: y))
-        slice.addLine(to: .init(x: x, y: y + 6))
-        slice.addLine(to: .init(x: x - 12, y: y + 12))
-        slice.addLine(to: .init(x: 4, y: y + 12))
-        slice.addQuadCurve(to: .init(x: 1, y: y + 9), control: .init(x: 1, y: y + 12))
-        slice.addLine(to: .init(x: 1, y: y + 3))
-        slice.addQuadCurve(to: .init(x: 4, y: y), control: .init(x: 1, y: y))
-        context.fill(slice, with: .color(Color(hex: [0x94f8dc, 0x60e5cd, 0x2cb8b9][index])))
-      }
-    }
   }
 }
 

@@ -14,6 +14,12 @@ EdiJoon opens to **Welcome** on Mac, iPad and iPhone. Choose **New Project** for
 
 Cards show the duration and a frame near the saved playhead, or a waveform for audio-only projects. If a preview is unavailable, you can still open the card to locate missing media. Opening a file from Finder or Files takes you straight to that project.
 
+### Choose Joon’s portrait
+
+Open **Settings** and choose **Chai**, **Tehran ’76**, **The Poet** or **Colorist**. Your choice appears on Welcome, the Joon button and edit reviews. **All four** is the default. It keeps the group icon and picks one portrait for the editor each time you launch EdiJoon.
+
+The choice also updates the Home Screen icon on supported iPhones and iPads. On Mac, it changes the Dock icon while EdiJoon is running. Finder keeps the group icon. The preference stays on your device.
+
 ### Find a project
 
 On Welcome or in **Open Recent…**, type part of a project name or press **⌘F** to focus search. Switch between **Recent projects** and **Drafts** to use the same search in either list. Words can appear in any order, and accents and capitalization don’t matter.
@@ -163,6 +169,15 @@ Scripts/build.sh render
 ```
 
 Set `EDIJOON_SCRATCH` to a reusable absolute build directory if desired. The bundle command produces a locally signed Mac prototype. The iOS command builds for Simulator. The render command writes Tandem screenshots to Design/Tandem. Local checks do not use GitHub Actions.
+
+### App icon artwork
+
+The [four transparent portraits](Sources/Studio/Art) are shared by the editor and the [icon generator](Scripts/MakeIcons.swift). The generated [icon catalog](Resources/Icons.xcassets) is checked in. To refresh it after changing the art, run these commands from the project root with `EDIJOON_SCRATCH` set to your build directory.
+
+```sh
+xcrun swiftc -module-cache-path "$EDIJOON_SCRATCH/modules" Sources/Studio/JoonArtwork.swift Scripts/MakeIcons.swift -o "$EDIJOON_SCRATCH/make-icons"
+"$EDIJOON_SCRATCH/make-icons"
+```
 
 ## License
 
