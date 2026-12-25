@@ -1,8 +1,8 @@
 window.concepts = [
   {
     name: "Tandem",
-    summary: "Four expandable viewers share a timeline with two independent video layers.",
-    gesture: "In the app, drag Deep blue over First light, then double-tap either picture to maximize it."
+    summary: "Fold video and audio separately. Hover over audio to give waveforms more room.",
+    gesture: "In the app, drag across a picture or waveform to select a range. Drag the striped grip to move a shot."
   },
   {
     name: "Balance",

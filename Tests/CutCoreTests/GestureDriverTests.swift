@@ -11,10 +11,11 @@ private final class TimelineProbe {
   let outside = CGPoint(x: 280, y: -5)
   var events: [TimelineEvent] = []
 
-  init(tool: Bool = false, handle: Bool = false) {
+  init(tool: Bool = false, handle: Bool = false, selectable: Bool = false, movable: Bool = true) {
     driver.size = CGSize(width: 400, height: 100)
     driver.input = TimelineInput(
       moveTool: tool, isHandle: { _ in handle },
+      canSelect: { _ in selectable }, canMove: { _ in movable },
       event: { [weak self] in self?.events.append($0) })
   }
 
@@ -49,7 +50,7 @@ private final class TimelineProbe {
 }
 
 @Test @MainActor func delayedClickCommitsReleasePointAndKeepsNewHover() async throws {
-  let p = TimelineProbe()
+  let p = TimelineProbe(selectable: true)
   p.tap()
   #expect(p.events.last == .stage(p.first))
   #expect(p.commits.isEmpty)
@@ -62,7 +63,7 @@ private final class TimelineProbe {
 }
 
 @Test @MainActor func doubleTapDragCancelsStagedSeekAndReorders() async throws {
-  let p = TimelineProbe()
+  let p = TimelineProbe(selectable: true)
   p.tap()
   p.driver.down(p.first, time: 0.12, mouse: false, double: true)
   #expect(p.events.contains(.unstage))
@@ -76,7 +77,7 @@ private final class TimelineProbe {
 }
 
 @Test @MainActor func longPressInspectsAndSeeksOnlyInside() async throws {
-  let p = TimelineProbe()
+  let p = TimelineProbe(selectable: true)
   p.driver.down(p.first, time: 0, mouse: false, double: false)
   try await p.wait(for: .hover(p.first))
   p.driver.drag(p.second, time: 0.4)
@@ -125,14 +126,14 @@ private final class TimelineProbe {
 }
 
 @Test @MainActor func handleAndMoveToolCanCancelWithoutSeeking() async throws {
-  let p = TimelineProbe(handle: true)
+  let p = TimelineProbe(handle: true, selectable: true)
   p.driver.down(p.first, time: 0, mouse: false, double: false)
   try await p.wait(for: .reorderStart(p.first))
   p.driver.up(p.first, time: 0.5)
   #expect(p.events.last == .reorderEnd(nil))
   #expect(p.commits.isEmpty)
 
-  let q = TimelineProbe(tool: true)
+  let q = TimelineProbe(tool: true, selectable: true)
   q.driver.down(q.first, time: 0, mouse: true, double: false)
   q.driver.drag(q.second, time: 0.04)
   q.driver.up(q.outside, time: 0.1)
@@ -151,4 +152,71 @@ private final class TimelineProbe {
   p.driver.up(p.second, time: 0.42)
   #expect(p.events.last == .reorderEnd(p.second))
   #expect(p.commits.isEmpty)
+}
+
+@Test @MainActor func clipBodyDragSelectsFromThePressWithoutSeekingOrPanning() {
+  for mouse in [true, false] {
+    let p = TimelineProbe(selectable: true)
+    p.driver.down(p.first, time: 0, mouse: mouse, double: false)
+    p.driver.drag(CGPoint(x: 41, y: 36), time: 0.02)
+    #expect(p.events == [.press])
+    p.driver.drag(p.second, time: 0.05)
+    p.driver.up(p.second, time: 0.08)
+    #expect(
+      p.events == [
+        .press, .rangeStart(p.first), .rangeDrag(p.second), .rangeEnd(p.second),
+      ])
+    #expect(p.driver.idle)
+  }
+}
+
+@Test @MainActor func rangeCrossesRowsAndClampsToBothViewportEdges() {
+  let p = TimelineProbe(selectable: true)
+  p.driver.down(p.second, time: 0, mouse: true, double: false)
+  // An updated hit-test closure after a layout change cannot redirect a selection.
+  p.driver.input?.canSelect = { _ in false }
+  p.driver.drag(CGPoint(x: 450, y: 115), time: 0.05)
+  let right = CGPoint(x: p.driver.size.width.nextDown, y: 115)
+  #expect(p.events.last == .rangeDrag(right))
+  p.driver.up(CGPoint(x: -100, y: -30), time: 0.10)
+  let left = CGPoint(x: 0, y: -30)
+  #expect(p.events.suffix(3) == [.rangeDrag(left), .rangeEnd(left), .leave])
+  #expect(p.commits.isEmpty)
+}
+
+@Test @MainActor func moveToolAndRepeatedPressDoNotStealAnAudioSelection() {
+  let p = TimelineProbe(tool: true, selectable: true, movable: false)
+  p.driver.down(p.first, time: 0, mouse: false, double: true)
+  p.driver.up(p.second, time: 0.1)
+  #expect(p.events == [.press, .rangeStart(p.first), .rangeDrag(p.second), .rangeEnd(p.second)])
+}
+
+@Test @MainActor func videoHandleAndOptionDragOverrideRangeSelection() {
+  let p = TimelineProbe(handle: true, selectable: true)
+  p.driver.down(p.first, time: 0, mouse: true, double: false)
+  p.driver.up(p.second, time: 0.1)
+  #expect(p.events.last == .reorderEnd(p.second))
+  let q = TimelineProbe(tool: true, handle: true, selectable: true)
+  q.driver.down(q.first, time: 0, mouse: true, double: false, panOnly: true)
+  q.driver.up(q.second, time: 0.1)
+  #expect(q.events.contains(.pan(240)))
+  #expect(!q.events.contains(.rangeStart(q.first)))
+  #expect(!q.events.contains(.reorderStart(q.first)))
+}
+
+@Test @MainActor func pinchOrCancellationAbortsRangeExactlyOnce() {
+  for pinch in [true, false] {
+    let p = TimelineProbe(selectable: true)
+    p.driver.down(p.first, time: 0, mouse: false, double: false)
+    p.driver.drag(p.second, time: 0.05)
+    if pinch { p.driver.zoom(1.5, anchor: 200) } else { p.driver.cancel() }
+    p.driver.up(p.second, time: 0.1)
+    let endings = p.events.filter {
+      if case .rangeEnd = $0 { return true }
+      return false
+    }
+    #expect(endings == [.rangeEnd(nil)])
+    #expect(p.commits.isEmpty)
+    #expect(p.driver.idle)
+  }
 }

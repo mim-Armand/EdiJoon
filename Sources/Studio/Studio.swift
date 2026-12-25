@@ -131,7 +131,10 @@ final class Studio: ObservableObject {
     selectedClip
       ?? Clip(id: 0, art: -1, title: "Gap", duration: 0, gain: 0, position: playheadFrame)
   }
-  var duration: Double { Double(EJCutFrames(timeline)) / Self.fps }
+  // Edits rebuild the visible spans. Their final boundary is the project end,
+  // so pointer motion and playback don't need to scan the cut for its length.
+  private var totalFrames: Int { program.last?.end ?? 0 }
+  var duration: Double { Double(totalFrames) / Self.fps }
   var canUndo: Bool { EJCutCanUndo(timeline) }
   var canRedo: Bool { EJCutCanRedo(timeline) }
 
@@ -139,23 +142,28 @@ final class Studio: ObservableObject {
   // frame containing that instant, even when playback stops at the end.
   var playheadFrame: Int {
     let frame = Int((time * Self.fps + 1e-9).rounded(.down))
-    return min(max(0, frame), Int(EJCutFrames(timeline)) - 1)
+    return min(max(0, frame), totalFrames - 1)
   }
   var frameTime: Double { Double(playheadFrame) / Self.fps }
 
   private func startFrame(_ index: Int) -> Int {
     if index < 0 { return 0 }
-    return clips.indices.contains(index) ? clips[index].position : Int(EJCutFrames(timeline))
+    return clips.indices.contains(index) ? clips[index].position : totalFrames
   }
 
   func start(_ index: Int) -> Double {
     Double(startFrame(index)) / Self.fps
   }
 
-  func select(_ index: Int) {
+  func targetClip(_ index: Int) {
     guard clips.indices.contains(index) else { return }
     explicitTarget = clips[index].id
-    selected = index
+    if selected != index { selected = index }
+  }
+
+  func select(_ index: Int) {
+    guard clips.indices.contains(index) else { return }
+    targetClip(index)
     time = Double(startFrame(index) + clips[index].frames / 2) / Self.fps
   }
 
@@ -176,7 +184,7 @@ final class Studio: ObservableObject {
   /// Normal playback and ruler seeks follow the visible program.
   func stepFrame(_ direction: Int) {
     guard direction == -1 || direction == 1 else { return }
-    let target = max(0, min(Int(EJCutFrames(timeline)) - 1, playheadFrame + direction))
+    let target = max(0, min(totalFrames - 1, playheadFrame + direction))
     let keep = hasSelection && explicitTarget == clip.id && clip.contains(playheadFrame)
     seek(Double(target) / Self.fps, preferring: keep ? selected : nil)
   }

@@ -1,18 +1,26 @@
 import SwiftUI
 
 /// Shared coordinates for drawing and hit testing. V2 is above V1.
-struct RailLayout {
+struct RailLayout: Equatable {
   let design: TimelineDesign
   let width: CGFloat
   let height: CGFloat
   var layerOverride: Bool? = nil
   var soundOverride: Bool? = nil
   var independent = false
+  var audioExpanded = true
+  var audioFocus: Int?
   var layered: Bool { layerOverride ?? design.startsLayered }
   var sound: Bool { soundOverride ?? design.startsWithSound }
   var phone: Bool { width < 650 }
   var ruler: CGFloat { design.isPaired ? (height < 115 ? 22 : 27) : (design == .theatre ? 21 : 32) }
-  var lane: CGFloat {
+  var splitAudio: Bool {
+    design == .tandem ? audioExpanded : (independent && layered && restingLane >= 24)
+  }
+  var restingLane: CGFloat {
+    if design == .tandem, sound {
+      return min(audioExpanded ? 65 : 40, (height - ruler) * (audioExpanded ? 0.40 : 0.31))
+    }
     if design.isPaired {
       return sound ? min(height * 0.27, design == .balance ? 57 : (layered ? 31 : 40)) : 0
     }
@@ -25,6 +33,51 @@ struct RailLayout {
     case .navigator: 32
     default: 0
     }
+  }
+  // Only the hovered waveform grows. Its sibling stays at rest height so
+  // the pointer stays over the same layer when the rows move.
+  var lane: CGFloat {
+    guard design == .tandem, sound, audioFocus != nil else { return restingLane }
+    let available = height - ruler
+    let cap = available - (layered ? 42 : 22)
+    return max(restingLane, min(cap, available * (audioExpanded ? 0.62 : 0.53)))
+  }
+  var audioGap: CGFloat { design == .tandem ? min(6, restingLane * 0.12) : 6 }
+  var videoEnd: CGFloat { height - lane }
+  var audioStart: CGFloat { videoEnd + audioGap }
+  var drawsAudio: Bool { sound || [.glide, .navigator, .tide].contains(design) }
+  func audioRect(_ layer: Int) -> CGRect {
+    let full = max(0, height - audioStart)
+    guard splitAudio else { return CGRect(x: 0, y: audioStart, width: width, height: full) }
+    let gap = design == .tandem ? CGFloat(3) : 1
+    let rest = max(0, (restingLane - audioGap - gap) / 2)
+    let rowH = rest + (audioFocus == layer ? lane - restingLane : 0)
+    return CGRect(x: 0, y: layer == 1 ? audioStart : height - rowH, width: width, height: rowH)
+  }
+  func audioRow(at y: CGFloat) -> Int? {
+    guard drawsAudio, y >= audioStart, y < height else { return nil }
+    return splitAudio && y < audioRect(0).minY - 1.5 ? 1 : 0
+  }
+  func row(at y: CGFloat) -> TrackRow? {
+    if let audio = audioRow(at: y) {
+      return TrackRow(kind: .audio, layer: splitAudio ? audio : nil)
+    }
+    guard y >= ruler, y < videoEnd else { return nil }
+    let video = layer(at: y)
+    if layered, let video, !(top(1 - video)..<(top(1 - video) + imageH)).contains(y) { return nil }
+    return TrackRow(kind: .video, layer: independent ? video : nil)
+  }
+  func rect(_ kind: TrackKind, _ layer: Int) -> CGRect {
+    if kind == .audio { return audioRect(layer) }
+    return CGRect(x: 0, y: top(1 - layer), width: width, height: imageH)
+  }
+  // A covered clip can disappear from the folded picture. Its selected
+  // interval is still a single continuous range in project time.
+  func selectionBox(_ range: ClipRange, map: TimelineMap) -> CGRect {
+    let row = rect(range.kind, range.layer)
+    let start = map.x(Double(range.frames.lowerBound))
+    let end = map.x(Double(range.frames.upperBound))
+    return CGRect(x: start, y: row.minY, width: max(2, end - start), height: row.height)
   }
   var imageH: CGFloat {
     let h = height - ruler - lane
@@ -57,10 +110,12 @@ struct RailLayout {
     min(width, s.right) - max(0, s.left) >= 30
   }
   func isHandle(_ p: CGPoint, spans: [ShotSpan]) -> Bool {
-    spans.contains { s in
+    guard row(at: p.y)?.kind == .video else { return false }
+    return spans.contains { s in
       let h = handle(s)
       return showsHandle(s) && p.x >= s.left && p.x < s.right && abs(p.x - h.x) <= 21
-        && abs(p.y - h.y) <= 16 && (!independent || !layered || layer(at: p.y) == s.clip.layer)
+        && abs(p.y - h.y) <= min(12, imageH * 0.28)
+        && (!independent || !layered || layer(at: p.y) == s.clip.layer)
     }
   }
 }
@@ -151,7 +206,7 @@ struct Miniature: View, Equatable {
   }
 }
 
-private struct FilmClip: View {
+private struct FilmClip: View, Equatable {
   let d: TimelineDesign
   let span: ShotSpan
   let layout: RailLayout
@@ -273,33 +328,117 @@ extension ShotSpan {
   }
 }
 
-private struct SoundLane: View {
+/// One sample at each screen column. Project source bin centers forward through
+/// the lens, avoiding an inverse search for every bar. The first and last
+/// visible bins have one neighbor for interpolation during a close zoom.
+struct AudioDrawing {
+  let pitch: CGFloat
+  private(set) var levels: [Double]
+
+  init(map: TimelineMap, shots: [ShotSpan], mixed: Bool) {
+    let count = Int(min(8192, max(1, map.width / 2)))
+    pitch = max(1, map.width) / CGFloat(count)
+    levels = Array(repeating: 0, count: count)
+    for shot in shots where shot.clip.gain > 0 {
+      let columns = self.columns(for: shot)
+      guard !columns.isEmpty else { continue }
+      let bins = shot.audioBins
+      let visible = Self.visibleBins(shot, map: map)
+      var column = columns.lowerBound
+      var previousX = shot.left
+      var previousLevel = bins[bins.startIndex + visible.lowerBound]
+      for bin in visible {
+        let x = map.x(Double(shot.start) + (Double(bin) + 0.5) / 4)
+        let level = bins[bins.startIndex + bin]
+        while column < columns.upperBound && center(column) < x {
+          let t = (center(column) - previousX) / max(0.0001, x - previousX)
+          let value = previousLevel + (level - previousLevel) * t
+          add(value * shot.clip.gain, at: column, mixed: mixed)
+          column += 1
+        }
+        if column == columns.upperBound { break }
+        previousX = x
+        previousLevel = level
+      }
+      while column < columns.upperBound {
+        add(previousLevel * shot.clip.gain, at: column, mixed: mixed)
+        column += 1
+      }
+    }
+  }
+
+  static func visibleBins(_ shot: ShotSpan, map: TimelineMap) -> Range<Int> {
+    // The lens leaves the viewport endpoints fixed.
+    let first = Double(map.frames) * map.viewport.offset
+    let last = first + Double(map.frames) / map.viewport.zoom
+    let count = shot.clip.frames * 4
+    let lo = max(0, min(count - 1, Int(floor((first - Double(shot.start)) * 4)) - 1))
+    let hi = min(count, max(lo + 1, Int(ceil((last - Double(shot.start)) * 4)) + 1))
+    return lo..<hi
+  }
+
+  func center(_ column: Int) -> CGFloat { (CGFloat(column) + 0.5) * pitch }
+
+  func columns(for shot: ShotSpan) -> Range<Int> {
+    func edge(_ x: CGFloat) -> Int {
+      min(levels.count, max(0, Int(ceil(x / pitch - 0.5))))
+    }
+    return edge(shot.left)..<edge(shot.right)
+  }
+
+  private mutating func add(_ value: Double, at column: Int, mixed: Bool) {
+    // These are unsigned display envelopes. Combine their energy once per
+    // column, so an overlapping pair never draws competing sets of bars.
+    let level = mixed && levels[column] > 0 ? hypot(levels[column], value) : value
+    levels[column] = min(1, level)
+  }
+}
+
+private struct SoundLane: View, Equatable {
   let map: TimelineMap
   let d: TimelineDesign
   let shots: [ShotSpan]
+  var mixedSegments: [ShotSpan]? = nil
+
+  /// The normalized paths survive height-only changes during hover expansion.
+  private func paths() -> [(shot: ShotSpan, bars: Path)] {
+    let drawing = AudioDrawing(map: map, shots: shots, mixed: mixedSegments != nil)
+    return (mixedSegments ?? shots).map { shot in
+      var bars = Path()
+      for i in drawing.columns(for: shot) {
+        let x = drawing.center(i)
+        guard x >= shot.left + 1.5, x <= shot.right - 1.5 else { continue }
+        let amplitude = max(0.012, drawing.levels[i]) * 0.44
+        bars.move(to: CGPoint(x: x, y: 0.5 - amplitude))
+        bars.addLine(to: CGPoint(x: x, y: 0.5 + amplitude))
+      }
+      return (shot, bars)
+    }
+  }
+
   var body: some View {
-    Canvas { ctx, size in
-      for s in shots {
+    let segments = paths()
+    return Canvas { ctx, size in
+      if d == .tandem {
+        let track = Path(roundedRect: CGRect(origin: .zero, size: size), cornerRadius: 5)
+        ctx.fill(track, with: .color(d.ink.opacity(0.038)))
+      }
+      let scale = CGAffineTransform(scaleX: 1, y: size.height)
+      for (s, bars) in segments {
         let l = max(0, s.left)
         let r = min(size.width, s.right)
         guard r > l else { continue }
-        let lane = CGRect(x: l + 1, y: 0, width: max(1, r - l - 2), height: size.height)
+        let gutter = min(1, (r - l) / 4)
+        let lane = CGRect(x: l + gutter, y: 0, width: r - l - 2 * gutter, height: size.height)
         let color = d == .tide && s.index % 2 == 1 ? Color(hex: 0x8ca8ff) : d.focus
-        ctx.fill(Path(roundedRect: lane, cornerRadius: 5), with: .color(color.opacity(0.105)))
-        let bins = s.audioBins
-        var path = Path()
-        var last: CGFloat = -4
-        for (i, v) in bins.enumerated() {
-          let x = map.x(Double(s.start) + (Double(i) + 0.5) / 4)
-          guard x > l && x < r && x >= last + 1.65 else { continue }
-          let h = max(0.012, min(1, v * s.clip.gain)) * size.height * 0.45
-          path.move(to: .init(x: x, y: size.height / 2 - h))
-          path.addLine(to: .init(x: x, y: size.height / 2 + h))
-          last = x
+        let box = Path(roundedRect: lane, cornerRadius: min(5, size.height * 0.22))
+        ctx.fill(box, with: .color(color.opacity(d == .tandem ? 0.13 : 0.105)))
+        if d == .tandem {
+          ctx.stroke(box, with: .color(color.opacity(0.22)), lineWidth: 0.75)
         }
         ctx.stroke(
-          path, with: .color(color.opacity(0.94)),
-          style: StrokeStyle(lineWidth: 1.4, lineCap: .round))
+          bars.applying(scale), with: .color(color.opacity(0.94)),
+          style: StrokeStyle(lineWidth: 1.35, lineCap: .round))
       }
     }.accessibilityHidden(true)
   }
@@ -345,6 +484,76 @@ private struct PlacementPreview: View {
   }
 }
 
+/// One disclosure per media group, with labels centered on its actual rows.
+struct TrackHeaders: View {
+  let layout: RailLayout
+  let width: CGFloat
+  let video: () -> Void
+  let audio: () -> Void
+
+  var body: some View {
+    ZStack(alignment: .topLeading) {
+      disclosure(.video, expanded: layout.layered, action: video)
+      disclosure(.audio, expanded: layout.splitAudio, action: audio)
+    }.frame(width: width, height: layout.height, alignment: .topLeading)
+  }
+
+  func disclosure(_ kind: TrackKind, expanded: Bool, action: @escaping () -> Void) -> some View {
+    let sound = kind == .audio
+    let start = sound ? layout.audioStart : layout.ruler
+    let end = sound ? layout.height : layout.videoEnd
+    let h = max(1, end - start)
+    let w = width - 5
+    let name = sound ? "audio" : "video"
+    let title = (expanded ? "Collapse " : "Expand ") + name + " layers"
+    let label = sound ? "A" : "V"
+    let color = sound ? layout.design.focus : layout.design.ink
+    return Button(action: action) {
+      ZStack(alignment: .leading) {
+        RoundedRectangle(cornerRadius: 6).fill(color.opacity(sound ? 0.095 : 0.065))
+        Image(systemName: "chevron.right").font(.system(size: 8, weight: .bold))
+          .rotationEffect(.degrees(expanded ? 90 : 0)).padding(.leading, w > 32 ? 6 : 3)
+        ForEach(0..<(expanded ? 2 : 1), id: \.self) { layer in
+          Text(expanded ? label + String(layer + 1) : label)
+            .font(.system(size: w > 32 ? 11 : 10, weight: .semibold, design: .monospaced))
+            .position(x: w * 0.65, y: layout.rect(kind, layer).midY - start)
+        }
+      }
+      .foregroundStyle(color.opacity(0.92)).frame(width: w, height: h)
+      .contentShape(.rect)
+    }.buttonStyle(.plain).offset(y: start)
+      .help(title).accessibilityLabel(title)
+      .accessibilityValue(expanded ? "Two rows" : "One row")
+      .keyboardShortcut(sound ? nil : KeyboardShortcut("l", modifiers: []))
+  }
+}
+
+private struct RangeHighlight: View {
+  @ObservedObject var selection: RangeSelection
+  let layout: RailLayout
+  let map: TimelineMap
+
+  var body: some View {
+    Canvas { context, _ in
+      guard let range = selection.value else { return }
+      let box = layout.selectionBox(range, map: map)
+      let color = Color(hex: 0xffd765)
+      let contour = Path(roundedRect: box, cornerRadius: min(4, box.width / 2))
+      context.fill(contour, with: .color(color.opacity(0.25)))
+      context.stroke(contour, with: .color(color), lineWidth: 2)
+      for x in [box.minX, box.maxX] {
+        let handle = CGRect(x: x - 2, y: box.minY, width: 4, height: box.height)
+        context.fill(Path(roundedRect: handle, cornerRadius: 2), with: .color(color))
+        if box.height > 16 && box.width > 14 {
+          let notch = CGRect(x: x - 0.75, y: box.midY - 4, width: 1.5, height: 8)
+          context.fill(
+            Path(roundedRect: notch, cornerRadius: 0.75), with: .color(.black.opacity(0.58)))
+        }
+      }
+    }.allowsHitTesting(false).accessibilityHidden(true)
+  }
+}
+
 struct FrameRail: View {
   @ObservedObject var studio: Studio
   @ObservedObject var skim: Skimmer
@@ -354,9 +563,11 @@ struct FrameRail: View {
   let preview: ReelFrame?
   var body: some View {
     let all = map.spans(studio.clips)
-    let spans =
-      studio.independent && !layout.layered
-      ? map.spans(studio.clips, program: studio.program) : all
+    let needsProgram = !layout.layered || (layout.drawsAudio && !layout.splitAudio)
+    let program =
+      studio.independent && needsProgram
+      ? map.spans(studio.clips, program: studio.program) : nil
+    let spans = layout.layered ? all : program ?? all
     let w = layout.width
     let h = layout.height
     let head = map.x(Double(studio.playheadFrame) + 0.5)
@@ -377,9 +588,10 @@ struct FrameRail: View {
       ForEach(spans, id: \.renderID) { s in
         FilmClip(
           d: d, span: s, layout: layout, map: map, keys: skim.keys[s.clip.art] ?? [],
-          frame: studio.playheadFrame, active: s.index == studio.selected
-        )
-        .opacity(s.id == skim.drag?.id ? 0.28 : 1)
+          frame: s.width < layout.minimum * 2 ? studio.playheadFrame : s.start,
+          active: s.index == studio.selected && !skim.hasRange
+        ).equatable()
+          .opacity(s.id == skim.drag?.id ? 0.28 : 1)
         if d == .slate && min(w, s.right) - max(0, s.left) > 78 {
           HStack(spacing: 6) {
             Text(String(format: "%02d", s.index + 1)).foregroundStyle(d.focus)
@@ -389,18 +601,22 @@ struct FrameRail: View {
             .offset(x: max(0, s.left) + 5, y: h - 28)
         }
       }
-      if layout.sound || [.glide, .navigator, .tide].contains(d) {
-        if studio.independent && layout.layered && layout.lane >= 24 {
+      if layout.drawsAudio {
+        if layout.splitAudio {
           ForEach(0..<2, id: \.self) { layer in
-            let band = (layout.lane - 6) / 2
-            SoundLane(map: map, d: d, shots: all.filter { $0.clip.layer == layer })
-              .frame(width: w, height: band - 1)
-              .offset(y: h - CGFloat(layer + 1) * band)
+            let row = layout.audioRect(layer)
+            SoundLane(map: map, d: d, shots: all.filter { $0.clip.layer == layer }).equatable()
+              .frame(width: w, height: row.height).offset(y: row.minY)
           }
         } else {
-          SoundLane(map: map, d: d, shots: all).frame(width: w, height: layout.lane - 6).offset(
-            y: h - layout.lane + 6)
+          let row = layout.audioRect(0)
+          SoundLane(map: map, d: d, shots: all, mixedSegments: program).equatable()
+            .frame(width: w, height: row.height).offset(y: row.minY)
         }
+      }
+      if skim.hasRange {
+        RangeHighlight(selection: skim.selection, layout: layout, map: map)
+          .frame(width: w, height: h)
       }
       if d == .shuttle { vernier(w, h) }
       if head >= 0 && head <= w {
@@ -427,7 +643,17 @@ struct FrameRail: View {
       }
     }.frame(width: w, height: h, alignment: .topLeading).clipped().contentShape(.rect)
       .overlay {
-        TimelineInput(moveTool: skim.moveTool, isHandle: { layout.isHandle($0, spans: spans) }) {
+        TimelineInput(
+          moveTool: skim.moveTool, isHandle: { layout.isHandle($0, spans: spans) },
+          canSelect: { point in
+            guard studio.independent, let row = layout.row(at: point.y) else { return false }
+            return row.target(at: map.frame(at: point.x), in: studio.clips) != nil
+          },
+          canMove: { point in
+            guard let row = layout.row(at: point.y), row.kind == .video else { return false }
+            return studio.clips.shot(at: map.frame(at: point.x), layer: row.layer) != nil
+          }
+        ) {
           event in
           skim.handle(
             event, studio: studio, design: d, size: .init(width: w, height: h), layout: layout)
@@ -456,7 +682,7 @@ struct FrameRail: View {
         }
       }
       .overlay(alignment: .topLeading) {
-        if layout.layered && studio.independent {
+        if d != .tandem && layout.layered && studio.independent {
           ForEach(0..<2, id: \.self) { layer in
             Text("V\(layer + 1)").font(.system(size: 10, weight: .semibold, design: .monospaced))
               .foregroundStyle(

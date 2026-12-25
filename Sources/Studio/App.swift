@@ -166,7 +166,6 @@ struct Editor: View {
 struct MonitorActions {
   let focus: MonitorFocus
   let tandem: Bool
-  let available: Set<MonitorPane>
   let toggleProgram: () -> Void
   let togglePane: (MonitorPane) -> Void
   let toggleWindow: () -> Void
@@ -202,14 +201,15 @@ struct MonitorCommands: Commands {
             monitor.togglePane(pane)
           }
           .keyboardShortcut(KeyEquivalent(Character(String(index + 1))), modifiers: [])
-          .disabled(!monitor.available.contains(pane) && monitor.focus.pane != pane)
         }
       }
       Divider()
       Button("Toggle reference pin") { monitor?.togglePin() }
         .keyboardShortcut("p", modifiers: []).disabled(monitor == nil)
-      Button("Toggle waveform") { monitor?.toggleSound() }
-        .keyboardShortcut("w", modifiers: []).disabled(monitor == nil)
+      Button(monitor?.tandem == true ? "Toggle audio layers" : "Toggle waveform") {
+        monitor?.toggleSound()
+      }
+      .keyboardShortcut("w", modifiers: []).disabled(monitor == nil)
     }
   }
 }
