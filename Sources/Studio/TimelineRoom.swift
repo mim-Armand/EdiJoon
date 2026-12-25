@@ -157,7 +157,14 @@ struct TimelineRoom: View {
   }
 
   @ViewBuilder private var progress: some View {
-    if let operation = projects.operation {
+    if let value = projects.collectionProgress {
+      HStack(spacing: 10) {
+        ProgressView(value: value).progressViewStyle(.linear).tint(d.focus).frame(width: 72)
+        Text("Saving media")
+        Text(value, format: .percent.precision(.fractionLength(0))).monospacedDigit()
+      }.font(.callout).padding(.horizontal, 14).frame(height: 42)
+        .background(.regularMaterial, in: .capsule).padding(.bottom, 32)
+    } else if let operation = projects.operation {
       HStack(spacing: 10) {
         if let progress = projects.progress {
           ProgressView(value: progress).progressViewStyle(.linear).tint(d.focus).frame(width: 72)
@@ -282,7 +289,11 @@ struct TimelineRoom: View {
         skim.follow(studio)
       }
       .onChange(of: studio.playheadFrame) { skim.follow(studio) }
+      .onChange(of: projects.busy) {
+        if !projects.busy { projects.edited(studio, skim: skim) }
+      }
       .onChange(of: phase) {
+        if phase == .active { projects.edited(studio, skim: skim) }
         if phase == .background {
           studio.playing = false
           playback.pause()
@@ -295,7 +306,7 @@ struct TimelineRoom: View {
         studio.playing = false
         playback.reset()
       }
-      .task(id: studio.revision) {
+      .task(id: studio.playbackKey) {
         await playback.prepare(studio) { skim.selection.value }
       }
       .task(id: studio.playing) {
@@ -824,7 +835,7 @@ struct TimelineRoom: View {
         )
         helpRow(
           "folder", "Projects and export",
-          "Open the project menu to save (⌘S), reopen (⌘O) or export (⌘E). A project keeps your edits and links to the original files. The first movie sets the size and frame rate. Export writes the entire edit with its sound."
+          "Use Open Recent to find autosaved drafts. Save (⌘S) links to your originals. Choose Save a Copy with Media to move an edit between devices, or Export (⌘E) to render the movie with sound."
         )
         helpRow(
           "gearshape", "Timeline settings",

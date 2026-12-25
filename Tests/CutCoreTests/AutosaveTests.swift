@@ -75,7 +75,6 @@ import Testing
     workspace.configureAutosave(false, studio: studio, skim: skim)
     await workspace.flush(studio, skim: skim)
     #expect(workspace.url == nil && workspace.dirty(studio, skim))
-    workspace.configureAutosave(true, studio: studio, skim: skim)
     workspace.request(.new, studio: studio, skim: skim)
     try #require(workspace.confirmSwitch)
     workspace.confirmSwitch = false
@@ -133,5 +132,95 @@ import Testing
     #expect(actual.clips.allSatisfy { $0.media?.url.path.hasPrefix(file.path + "/Media/") == true })
     #expect(
       workspace.recents.entries.count == 1 && workspace.recents.entries.first?.isPortable == true)
+  }
+}
+
+@Test @MainActor func cancelledFilesPickerRearmsPendingDraft() async throws {
+  try await editingSession { studio, skim, workspace, root, _ in
+    studio.select(0)
+    studio.volume(0.6)
+    let staged = root.appendingPathComponent("delivery", isDirectory: true)
+    try FileManager.default.createDirectory(at: staged, withIntermediateDirectories: false)
+    let item = ProjectWorkspace.Delivery(
+      file: staged.appendingPathComponent("temporary.edijoon"),
+      kind: .project(Data(), studio.revision, studio.snapshotForSaving()))
+    workspace.delivery = item
+    await workspace.flush(studio, skim: skim)
+    #expect(workspace.url == nil)
+    workspace.finishDelivery(item, to: nil, studio: studio, skim: skim)
+    try await waitUntil { workspace.url != nil && !workspace.autosaving }
+    let saved = try #require(workspace.url)
+    #expect(try await ProjectFile.read(saved).clips[0].gain == 0.6)
+    #expect(workspace.isDraft)
+  }
+}
+
+@Test @MainActor func navigatingAwayBeforeDebounceFinishesPreservesTheDraft() async throws {
+  try await editingSession { studio, skim, workspace, _, _ in
+    studio.select(0)
+    studio.volume(0.6)
+    workspace.edited(studio, skim: skim)
+    workspace.request(.new, studio: studio, skim: skim)
+    try await waitUntil { !workspace.busy && !workspace.autosaving }
+    #expect(workspace.url == nil && !workspace.confirmSwitch)
+    let draft = try #require(workspace.recents.entries.first)
+    let saved = try await workspace.recents.resolve(draft)
+    #expect(try await ProjectFile.read(saved).clips[0].gain == 0.6)
+    #expect(studio.clips[0].gain == 1)
+  }
+}
+
+@Test @MainActor func livePackageUsesTheCopiedMediaAfterAnExternalDriveDisconnects() async throws {
+  try await editingSession { studio, skim, workspace, root, _ in
+    let package = root.appendingPathComponent("Cut.edijoonbundle", isDirectory: true)
+    let builder = Studio(motion: true, independent: true)
+    try builder.importMedia([try await MediaFixtures.movie()])
+    try await ProjectFile.savePortable(builder.snapshotForSaving(), to: package, updating: false)
+    workspace.request(.open(package), studio: studio, skim: skim)
+    try await waitUntil { !workspace.busy }
+    let source = root.appendingPathComponent("Drive.wav")
+    let audio = try await MediaFixtures.audio()
+    try FileManager.default.copyItem(at: audio.url, to: source)
+    try studio.importMedia([try await MediaSource.open(source), try await MediaSource.open(source)])
+    let version = studio.revision
+    let ids = studio.clips.map(\.id)
+    await workspace.flush(studio, skim: skim)
+    try #require(workspace.autosaveIssue == nil)
+    #expect(studio.revision == version && studio.clips.map(\.id) == ids)
+    try FileManager.default.removeItem(at: source)
+    #expect(
+      studio.clips.allSatisfy { $0.media?.url.path.hasPrefix(package.path + "/Media/") == true })
+    #expect(studio.clips[1].media === studio.clips[2].media)
+    studio.select(1)
+    studio.remove()
+    await workspace.flush(studio, skim: skim)
+    #expect(workspace.autosaveIssue == nil)
+    studio.undo()
+    #expect(studio.clips.map(\.id) == ids)
+    try await MediaExport.write(
+      studio.clips, format: studio.format,
+      to: root.appendingPathComponent("Mixed.mov")
+    ) { _ in }
+    let newFile = root.appendingPathComponent("Second.edijoonbundle", isDirectory: true)
+    let snapshot = studio.snapshotForSaving()
+    let data = try await ProjectFile.savePortable(snapshot, to: newFile, updating: false)
+    let staging = root.appendingPathComponent("staged", isDirectory: true)
+    try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
+    let item = ProjectWorkspace.Delivery(
+      file: staging.appendingPathComponent("Temp.edijoonbundle"),
+      kind: .project(data, studio.revision, snapshot))
+    workspace.delivery = item
+    workspace.finishDelivery(item, to: newFile, studio: studio, skim: skim)
+    try await waitUntil { !workspace.busy }
+    try FileManager.default.removeItem(at: package)
+    #expect(
+      workspace.url == newFile
+        && studio.clips.allSatisfy {
+          $0.media?.url.path.hasPrefix(newFile.path + "/Media/") == true
+        })
+    try await MediaExport.write(
+      studio.clips, format: studio.format,
+      to: root.appendingPathComponent("From second.mov")
+    ) { _ in }
   }
 }

@@ -24,6 +24,7 @@ private func storageFolder() throws -> URL {
   let workspace = ProjectWorkspace(
     recents: RecentProjects(defaults: defaults),
     draftFolder: folder.appendingPathComponent("Drafts"))
+  workspace.configureAutosave(false, studio: studio, skim: skim)
   #expect(!workspace.dirty(studio, skim))
   try await ProjectStorage.save(ProjectFile.encode(studio.snapshotForSaving()), to: file)
   workspace.request(.open(file), studio: studio, skim: skim)

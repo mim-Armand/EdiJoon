@@ -26,11 +26,11 @@ Use the menu in the upper left on any device. On Mac you can also use **File**.
 
 - **Save Project** writes a small `.edijoon` file with your timeline, clip positions and source ranges, volume, color effects, priority marks, project format, playhead and active clip. **Save Project As…** creates a separate version. On Mac, closing the window or quitting prompts you about any remaining unsaved edits.
 - **Open Project…** restores those decisions with a fresh undo history. You can also open a project from Finder or Files. If media has moved, choose **Locate…**, select the original or a compatible replacement and save the project to remember the new link.
-- The project references footage in place. When moving a project to another device, bring the media with it. Project files may reveal file names and location information in bookmarks. Share the exported movie when someone just needs to watch.
+- A linked project references footage in place. Choose **Save a Copy with Media…** to move it to another device. Project files may reveal file names and location information in bookmarks. Share the exported movie when someone just needs to watch.
 
 ## Autosave and Open Recent
 
-Autosave is on by default. Change it under **Settings → Projects**. After two seconds without edits, EdiJoon saves changes to the open project. Untitled work becomes a local draft. Choose **Save Project** to give a draft a permanent name and location. If the file changed elsewhere, use **Save Project As…** to preserve both edits.
+Autosave is on by default. Change it under **Settings → Projects**. EdiJoon saves after two seconds without edits, during continuous editing and before switching projects. Untitled work becomes a local draft. Choose **Save Project** to give a draft a permanent name and location. If the file changed elsewhere, use **Save Project As…** to preserve both edits.
 
 Choose **Open Recent…** in the project menu for the last 12 projects and the **Drafts** tab. The Mac File menu also lists recent projects directly. History and drafts are local to this device. Clearing the list keeps your files and drafts. Drafts link to original media.
 

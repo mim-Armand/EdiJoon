@@ -94,7 +94,8 @@ enum ProjectFile {
         bookmarkDataIsStale: &stale)
     }
 
-    func open(in folder: URL?, id: Int, replacement: URL?, rate: FrameRate) async throws
+    func open(in folder: URL?, id: Int, replacement: URL?, rate: FrameRate, package: FileAccess?)
+      async throws
       -> MediaSource
     {
       // Never accept an absolute path or directory traversal from the JSON.
@@ -123,7 +124,7 @@ enum ProjectFile {
         else { continue }
         // Don't silently substitute unrelated footage with a matching name.
         if replacement == nil, let bytes, info.fileSize != bytes { continue }
-        guard let media = try? await MediaSource.open(url),
+        guard let media = try? await MediaSource.open(url, package: package),
           media.hasAudio == audio, media.hasVideo == (video != nil),
           media.frameCount(at: rate) >= frames
         else { continue }
@@ -352,6 +353,45 @@ enum ProjectFile {
     return data
   }
 
+  /// Rebind only newly collected sources. The original edit IDs, the C++
+  /// history, and any further edits during the background copy stay intact.
+  static func relocations(_ snapshot: ProjectSnapshot, manifest: Data, to root: URL) async throws
+    -> [UUID: MediaSource]
+  {
+    guard root.isPortableProject else { return [:] }
+    let mediaPath = root.appendingPathComponent("Media").standardizedFileURL.path
+    let external = Set(
+      snapshot.clips.compactMap(\.media).filter {
+        $0.url.deletingLastPathComponent().deletingLastPathComponent().standardizedFileURL.path
+          != mediaPath
+      })
+    guard !external.isEmpty else { return [:] }
+    let access = FileAccess(root)
+    try PortableProject.validateLayout(root)
+    let archive = try decode(manifest, portable: true)
+    var result = [UUID: MediaSource]()
+    var files = [UUID: MediaSource]()
+    for (old, edit) in zip(snapshot.clips, archive.clips) {
+      guard let source = old.media, external.contains(source), result[source.id] == nil else {
+        continue
+      }
+      let reference = archive.media[edit.source - firstSource]
+      guard edit.id == old.id, let id = reference.assetID else { throw Failure.invalid }
+      if let shared = files[id] {
+        result[source.id] = shared
+        continue
+      }
+      guard let file = try PortableProject.embeddedFile(in: root, id: id, name: reference.name)
+      else {
+        throw Failure.invalid
+      }
+      let local = source.relocated(to: file, in: access)
+      result[source.id] = local
+      files[id] = local
+    }
+    return result
+  }
+
   static func read(_ url: URL, replacements: [Int: URL] = [:]) async throws -> ProjectSnapshot {
     try await readVersioned(url, replacements: replacements).snapshot
   }
@@ -364,6 +404,7 @@ enum ProjectFile {
     let scoped = url.startAccessingSecurityScopedResource()
     defer { if scoped { url.stopAccessingSecurityScopedResource() } }
     let portable = PortableProject.isPackage(url)
+    let package = portable ? FileAccess(url) : nil
     if portable { try PortableProject.validateLayout(url) }
     let manifest = try manifestData(manifestURL(url))
     let archive = try decode(manifest, portable: portable)
@@ -386,7 +427,7 @@ enum ProjectFile {
       let uniqueName = nameCounts[reference.name.lowercased()] == 1
       let directory = portable ? url : (uniqueName ? folder : nil)
       let opened = try await reference.open(
-        in: directory, id: id, replacement: replacements[id], rate: rate)
+        in: directory, id: id, replacement: replacements[id], rate: rate, package: package)
       media[id] = opened
       if let assetID = reference.assetID { embedded[assetID] = opened }
     }

@@ -182,7 +182,7 @@ struct ProjectDialogs: ViewModifier {
             workspace.copyWithMedia(studio, skim: skim, filename: copyName)
           } else if let exportName {
             self.exportName = nil
-            workspace.export(studio, filename: exportName)
+            workspace.export(studio, skim: skim, filename: exportName)
           }
         }
       ) { page in
@@ -202,7 +202,7 @@ struct ProjectDialogs: ViewModifier {
       #if os(iOS)
         .sheet(item: $workspace.delivery) { item in
           ExportDestination(file: item.file) { destination in
-            workspace.finishDelivery(item, to: destination, studio: studio)
+            workspace.finishDelivery(item, to: destination, studio: studio, skim: skim)
           }
           .interactiveDismissDisabled()
         }
@@ -215,7 +215,7 @@ struct ProjectDialogs: ViewModifier {
           workspace.cancelSwitch()
           DispatchQueue.main.async { workspace.edited(studio, skim: skim) }
         }
-        Button("Discard Changes", role: .destructive) {
+        Button("Discard Unsaved Changes", role: .destructive) {
           DispatchQueue.main.async { workspace.proceed(studio: studio, skim: skim) }
         }
       } message: {
