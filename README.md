@@ -67,6 +67,27 @@ Open the mint grid next to Import or press **⇧⌘T**. On a hardware keyboard, 
 7. **Mixer** adjusts gain and stereo pan. Watch the track and master peaks while playing imported sound.
 8. **Project care** shows local versions, offline sources and storage. Restore a version as a copy. For missing files, choose a folder and confirm ambiguous matches. Recovery points store editing decisions and still need the original media. Moving a Photos copy into recovery leaves it on disk.
 
+## Creator tools
+
+Choose **Editing tools → Create** or open a panel from the Tools menu. For a first edit, open **Practice & help** and try splitting and muting a four-second sound clip. The lesson has its own undo history. You can search by task to find a tool.
+
+- **Media library** organizes recordings with bins, tags, favorite and rejected ranges, and saved searches. Match the frame at the playhead or find other uses. Choose tracks and audio channels when working with multistream recordings.
+- **Capture & proxies** lets you preview a camera or record the screen. On iPhone and iPad, screen capture covers this app. Check the selected input and avoid displaying private information while recording. Generated proxies speed up preview. Set a cache budget or clear cached waveforms, previews and proxies here. Keep the original files for export.
+- **Slip & slide** previews a different part of the same recording or moves a shot by adjusting its two neighbors. Trim a clip first to give it spare frames.
+- **Markers & timecode** accepts a frame number or hours, minutes, seconds and frames separated by colons. Add a searchable timeline note, clip marker or chapter. Use **Shuttle & compare** for forward review or silent reverse scrubbing at 1×, 2× or 4×. Save up to 16 stills with the project, compare them side by side or drag the wipe. Export the frame as a PNG.
+- **Color & motion** includes color correction, keyframes, easing, shake reduction and horizon adjustment. Speed, reverse and freeze create local media. The original stays in the library. Use the timeline to check the sound.
+- **Sequences** keeps multiple cuts with their own tracks, settings and markers. They share the library and reference stills. Duplicate a sequence before trying another cut.
+- **Render queue** saves each job with its own edit decisions. Keep the app open and the sources available. After an interruption, choose **Retry**. Export chapter times or queue one file per chapter. A compact portable copy includes the active sequence and used source intervals with trim and transition margins. Check what will travel, including audio from muted clips. The app re-encodes trimmed recordings. Use **Save a Copy with Media** to keep full originals.
+- **Controls & layouts** saves panel sizes and control spacing on this device. Reassign Split, Move, Mark and Trim here. The keyboard table below lists the defaults. The interface follows the system language, with Spanish and Persian translations. Timeline time runs left to right.
+
+## Voice, sound and subtitles
+
+Place the playhead where the narration should start. In **Voice & sound → Record voiceover**, connect headphones if you want to hear yourself. Start the three-second countdown, watch the input meter, then stop and listen. You can discard a take and try again. Add the take before leaving the panel to keep it on a new audio track. Undo removes that edit in one step.
+
+Open a recording in **Voice & sound**. Draw the volume curve with a finger, Pencil or pointer, or set a level at an exact frame. To lower music under dialogue, select the music and choose an overlapping voice track. Automatic ducking detects louder passages on that track and adds editable volume points. Use a track with isolated speech for best results. **Cleanup** reduces low-level noise, hum, sibilance and room tails. **Tone** adjusts EQ, compression and peak limiting. Listen to the clip and switch Bypass to compare, then apply your changes. **Master loudness** measures the stereo mix and suggests a gain change toward your target, subject to a −1 dBFS sample peak ceiling and the mixer’s gain limit. Measure again after applying.
+
+In **Titles & captions → Transcribe speech**, select a recording, spoken language and optional speaker name. Recognition runs on device when available. Other languages require explicit permission to send audio from that clip to Apple. Edit words, timing and speaker labels in the generated captions. You can rename a speaker across one language track. Choose the language before importing SRT or WebVTT, then select the language to burn into the movie or export as a separate subtitle file. Set text direction to Automatic, Left to right or Right to left for individual cues.
+
 ## Save and reopen a project
 
 Use the menu in the upper left on any device. On Mac you can also use **File**.
@@ -165,7 +186,7 @@ Projects that use audio fades need a version of EdiJoon that supports them. Keep
 
 ## Prototype scope
 
-*Passages* is the silent 23-second example with illustrated waveforms. Imported media uses decoded pictures and sound. The editor uses the first picture and audio tracks of each source. The sample and audio-only projects start at 30 fps. The first two tracks accept linked clips. Projects support up to 32 tracks and 4,096 clips. The example can be saved and reopened. Export requires imported media. There is no hosted AI.
+*Passages* is the silent 23-second example with illustrated waveforms. Imported media uses decoded pictures and sound. The editor starts with the first picture and audio tracks of each source. The sample and audio-only projects start at 30 fps. The first two tracks accept linked clips. Projects support up to 32 tracks and 4,096 clips. The example can be saved and reopened. Export requires imported media. There is no hosted AI.
 
 See the [media architecture and performance plan](Docs/MediaArchitecture.md) for playback, background work, Metal and CPU fallback, and measurement details.
 
@@ -173,7 +194,9 @@ SwiftUI draws the workspace. AppKit and UIKit capture gestures. Cached thumbnail
 
 ## Collaborate with an agent
 
-Select **Joon** and share a JSON snapshot. A collaborator can return one proposed operation. Paste it into Joon, inspect the change and choose **Apply** or **Discard**. The quick suggestions are deterministic examples. The snapshot can include file names and track types. It omits source paths and media bytes. No project information leaves the device automatically.
+Open **Joon → Review**, choose a clip and try “trim 6 frames then mute”. Local requests use a limited English vocabulary. Choose a marked interval inside one clip to change its volume or remove that range. You can also paste a proposal or an ordered JSON array of up to 64 operations. Compare playback before and after, then apply the whole list with one undo step or discard it.
+
+In **Sharing**, check the exact JSON before sending it. Anonymous clip labels are on by default. You can include caption text or separately render and preview a marked excerpt. Text, voices, images and burned captions can identify people. Nothing is sent automatically.
 
 For example, on a fresh cut, this shortens the second shot by 24 frames. Copy the actual `projectID` and `revision` from the snapshot first.
 
@@ -187,7 +210,7 @@ For example, on a fresh cut, this shortens the second shot by 24 frames. Copy th
 | split | Whole frames from the clip start to the cut, strictly inside the shot |
 | move | Include `layer` (zero-based track number) and set `value` to the absolute start frame. Omit `layer` and pass −1 or 1 for a single-frame nudge. |
 | volume | Linear gain from 0 through 2 |
-| remove | 0, keeping at least one shot in the project |
+| remove | 0, leaving other clips in place |
 
 The snapshot includes each shot’s project `position`, source `in` frame and `layer`, gain and look. A placement must fit entirely on its row within the 24-hour project range. The review checks the project ID, revision and stable clip ID. Undo advances the revision so an old proposal cannot silently reapply. The shared operations and validation are in [Agent.swift](Sources/Studio/Agent.swift) and [CutCore.h](Sources/CutCore/include/CutCore.h).
 

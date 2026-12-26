@@ -15,6 +15,8 @@ import SwiftUI
   var loop: Range<Int>?
   private let composer = MediaComposer()
   private var offlineAudio = false
+  private var preview: PreviewPlan?
+  private var adaptedRevision: Studio.PlaybackKey?
   private var revision: UInt64?
   private var epoch = 0
   private var generation = 0
@@ -43,6 +45,7 @@ import SwiftUI
     generation &+= 1
     pause()
     player.replaceCurrentItem(with: nil)
+    preview = nil
     revision = nil
     offlineAudio = false
     if canvas != nil { canvas = nil }
@@ -62,7 +65,20 @@ import SwiftUI
     preparing = true
     defer { if generation == request { preparing = false } }
     do {
-      let timeline = try await composer.build(studio.clips, format: studio.format)
+      let clips = studio.clips
+      let format = studio.format
+      let plan = try await PreviewPlan.make(
+        clips: clips, format: format, stalled: adaptedRevision == studio.playbackKey)
+      let timeline: MediaComposition
+      do {
+        timeline = try await composer.build(clips, format: plan.format, previews: plan.urls)
+        guard generation == request, !Task.isCancelled, version == studio.revision else { return }
+        preview = plan
+      } catch {
+        try Task.checkCancellation()
+        guard !plan.leases.isEmpty else { throw error }
+        timeline = try await composer.build(clips, format: format)
+      }
       guard generation == request, !Task.isCancelled, version == studio.revision else { return }
       let item = AVPlayerItem(asset: timeline.asset)
       canvas = timeline.videoComposition?.renderSize
@@ -87,7 +103,7 @@ import SwiftUI
   func play(_ studio: Studio, selection: ClipRange?, repeating: Bool = false) {
     if offlineAudio, studio.playing {
       studio.playing = false
-      problem = "Relink missing audio in Project care before playback."
+      problem = String(localized: "Relink missing audio in Project care before playback.")
       return
     }
     guard studio.playing, studio.imported, !active, !preparing,
@@ -96,9 +112,7 @@ import SwiftUI
     #if os(iOS)
       if !repeating {
         do {
-          let audio = AVAudioSession.sharedInstance()
-          try audio.setCategory(.playback, mode: .moviePlayback)
-          try audio.setActive(true)
+          try AVAudioSession.sharedInstance().prepareEditorPlayback()
         } catch {
           fail(studio, error.localizedDescription)
           return
@@ -148,12 +162,34 @@ import SwiftUI
           .localizedDescription
         Task { @MainActor in
           guard let self, let studio = self.project, current(self, studio) else { return }
-          self.fail(studio, reason ?? "Playback stopped. Check that the source file is available.")
+          self.fail(
+            studio,
+            reason
+              ?? String(localized: "Playback stopped. Check that the source file is available."))
         }
       })
+    let key = studio.playbackKey
+    if adaptedRevision != key,
+      UserDefaults.standard.string(forKey: MediaPreviewCache.playbackPreference)
+        != MediaPreviewCache.Policy.originals.rawValue
+    {
+      notifications.append(
+        NotificationCenter.default.addObserver(
+          forName: AVPlayerItem.playbackStalledNotification, object: item, queue: .main
+        ) { [weak self] _ in
+          Task { @MainActor in
+            guard let self, let studio = self.project, current(self, studio),
+              studio.playbackKey == key, self.adaptedRevision != key
+            else { return }
+            self.adaptedRevision = key
+            await self.prepare(studio) { selection }
+          }
+        })
+    }
     status = item.observe(\.status, options: [.initial, .new]) { [weak self] item, _ in
       guard item.status == .failed else { return }
-      let message = item.error?.localizedDescription ?? "This media could not be played."
+      let message =
+        item.error?.localizedDescription ?? String(localized: "This media could not be played.")
       Task { @MainActor in
         guard let self, let studio = self.project, current(self, studio) else { return }
         self.fail(studio, message)
@@ -166,7 +202,7 @@ import SwiftUI
       Task { @MainActor in
         guard let self, let studio = self.project, current(self, studio) else { return }
         guard success else {
-          self.fail(studio, "Could not seek to the requested frame.")
+          self.fail(studio, String(localized: "Could not seek to the requested frame."))
           return
         }
         self.clock = self.player.addPeriodicTimeObserver(
@@ -243,5 +279,17 @@ import SwiftUI
       return view
     }
     func updateUIView(_ view: UIView, context: Context) {}
+  }
+#endif
+
+#if os(iOS)
+  extension AVAudioSession {
+    func prepareEditorPlayback() throws {
+      // Keep the selected microphone route while ReplayKit is recording.
+      if category != .playAndRecord || mode != .videoRecording {
+        try setCategory(.playback, mode: .moviePlayback)
+      }
+      try setActive(true)
+    }
   }
 #endif

@@ -49,6 +49,14 @@ struct PictureSettings: Hashable, Codable, Sendable {
     transitionFrames = 0
   }
   var color: PictureColor = .black
+  // Optional fields keep projects made before creator tools decodable.
+  var correction: PictureCorrection?
+  var keyframes: [PictureKeyframe]?
+  var stability: PictureStability?
+
+  var hasCreatorEdits: Bool {
+    correction != nil || keyframes != nil || stability != nil
+  }
 
   var isValid: Bool {
     [left, right, top, bottom].allSatisfy { (0...0.9).contains($0) }
@@ -56,6 +64,7 @@ struct PictureSettings: Hashable, Codable, Sendable {
       && (-1...1).contains(x) && (-1...1).contains(y) && (0.05...8).contains(scale)
       && (-180...180).contains(rotation) && (0...1).contains(opacity)
       && (0...86_400_000).contains(transitionFrames)
+      && validCreatorEdits
   }
 
   mutating func rescale(from: FrameRate, to: FrameRate) {
@@ -130,8 +139,21 @@ struct TextOverlay: Identifiable, Hashable, Codable, Sendable {
   var margin = 0.065
   var y = 0.5
   var burn = true
+  var speaker: String?
+  var language: String?
+  var rtl: Bool?
+  var displayText: String {
+    guard let name = speaker?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty else {
+      return text
+    }
+    return "\(name) — \(text)"
+  }
   var isValid: Bool {
     start >= 0 && end > start && end <= 86_400_000
+      && (speaker.map {
+        $0.utf8.count <= 256 && !$0.contains("\0") && !$0.contains(where: \.isNewline)
+      } ?? true)
+      && (language.map { !$0.isEmpty && $0.utf8.count <= 64 && !$0.contains("\0") } ?? true)
       && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
       && text.utf8.count <= 8192 && !text.contains("\0")
       && (0.02...0.24).contains(size) && (0...1).contains(backgroundOpacity)

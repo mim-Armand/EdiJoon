@@ -10,6 +10,21 @@ enum StudioTool: String, CaseIterable, Identifiable {
   case titles = "Titles & captions"
   case mixer = "Mixer"
   case project = "Project care"
+  case capture = "Capture & proxies"
+  case timing = "Slip & slide"
+  case markers = "Markers & timecode"
+  case reference = "Shuttle & compare"
+  case color = "Color & motion"
+  case audio = "Voice & sound"
+  case sequences = "Sequences"
+  case delivery = "Render queue"
+  case layout = "Controls & layouts"
+  case guide = "Practice & help"
+  var needsClips: Bool {
+    [.titles, .scene, .mixer, .picture, .markers, .reference, .timing, .color].contains(self)
+  }
+  static let basic = Array(allCases.dropFirst().prefix(8))
+  static let creator = Array(allCases.dropFirst(1 + basic.count))
   var id: Self { self }
   var icon: String {
     switch self {
@@ -22,6 +37,16 @@ enum StudioTool: String, CaseIterable, Identifiable {
     case .titles: "captions.bubble"
     case .mixer: "slider.vertical.3"
     case .project: "clock.arrow.circlepath"
+    case .capture: "video.badge.plus"
+    case .timing: "arrow.left.and.right"
+    case .markers: "bookmark"
+    case .reference: "rectangle.split.2x1"
+    case .color: "dial.medium"
+    case .audio: "waveform"
+    case .sequences: "rectangle.stack"
+    case .delivery: "square.and.arrow.up"
+    case .layout: "keyboard"
+    case .guide: "graduationcap"
     }
   }
   var detail: String {
@@ -35,6 +60,16 @@ enum StudioTool: String, CaseIterable, Identifiable {
     case .titles: "Titles, credits, SRT and WebVTT"
     case .mixer: "Gain, pan, solo and peak levels"
     case .project: "Recover versions, relink files and review storage"
+    case .capture: "Record, optimize playback and manage cache"
+    case .timing: "Adjust source timing or trim neighboring shots"
+    case .markers: "Jump to a frame or add notes and chapters"
+    case .reference: "Review at speed, save a frame or wipe between stills"
+    case .color: "Correct color, animate, stabilize or change speed"
+    case .audio: "Record narration, duck music and clean up audio"
+    case .sequences: "Duplicate a cut or switch to another version"
+    case .delivery: "Export chapters or a compact project copy"
+    case .layout: "Customize shortcuts and resize panels"
+    case .guide: "Try a first edit and search commands"
     }
   }
 }
@@ -50,6 +85,7 @@ struct EditingTools: View {
   @Binding var focusLayer: Int
   @State private var path: [StudioTool] = []
   @AppStorage("editor.largeControls") private var large = false
+  @State private var creating = false
   @State private var appeared = false
   private let accent = TimelineDesign.tandem.focus
 
@@ -80,19 +116,25 @@ struct EditingTools: View {
             }
             Divider()
           }
+          Picker("Tools", selection: $creating) {
+            Text("Edit").tag(false)
+            Text("Create").tag(true)
+          }.pickerStyle(.segmented).padding(.bottom, 4)
           LazyVGrid(
             columns: [
               GridItem(.adaptive(minimum: 260, maximum: 560), spacing: 10, alignment: .top)
             ], spacing: 10
           ) {
-            ForEach(StudioTool.allCases.dropFirst()) { item in
+            ForEach(creating ? StudioTool.creator : StudioTool.basic) { item in
               NavigationLink(value: item) {
                 HStack(spacing: 12) {
                   Image(systemName: item.icon).font(.title3).frame(width: 36, height: 40)
                     .foregroundStyle(accent)
                   VStack(alignment: .leading, spacing: 4) {
-                    Text(item.rawValue).font(.headline)
-                    Text(item.detail).font(.subheadline).foregroundStyle(.secondary).fixedSize(
+                    Text(LocalizedStringKey(item.rawValue)).font(.headline)
+                    Text(LocalizedStringKey(item.detail)).font(.subheadline).foregroundStyle(
+                      .secondary
+                    ).fixedSize(
                       horizontal: false, vertical: true)
                   }
                   Spacer(minLength: 0)
@@ -103,7 +145,7 @@ struct EditingTools: View {
                 .background(.white.opacity(0.065), in: .rect(cornerRadius: 13)).contentShape(.rect)
               }.buttonStyle(.plain).accessibilityElement(children: .combine)
                 .disabled(
-                  studio.clips.isEmpty && [.titles, .scene, .mixer, .picture].contains(item))
+                  studio.clips.isEmpty && item.needsClips)
             }
           }
           Toggle("Larger editing controls", isOn: $large).toggleStyle(.switch)
@@ -135,7 +177,10 @@ struct EditingTools: View {
     .onAppear {
       if !appeared {
         appeared = true
-        if start != .home { path = [start] }
+        if start != .home {
+          creating = StudioTool.creator.contains(start)
+          path = [start]
+        }
       }
     }
     .onDisappear { studio.playing = false }
@@ -147,6 +192,16 @@ struct EditingTools: View {
   @ViewBuilder func destination(_ item: StudioTool) -> some View {
     switch item {
     case .home: EmptyView()
+    case .capture: CreatorMediaPanel(studio: studio)
+    case .timing: TimingPanel(studio: studio)
+    case .markers: MarkerPanel(studio: studio, close: close)
+    case .reference: ReferencePanel(studio: studio)
+    case .color: CreatorPicturePanel(studio: studio)
+    case .audio: CreatorAudioPanel(studio: studio)
+    case .sequences: SequencePanel(studio: studio)
+    case .delivery: DeliveryPanel(studio: studio, skim: skim)
+    case .layout: ControlsPanel()
+    case .guide: PracticePanel(hasClips: !studio.clips.isEmpty)
     case .media: LibraryPanel(studio: studio, add: add, close: close)
     case .tracks: TracksPanel(studio: studio, focusLayer: $focusLayer, close: close)
     case .scene: ScenePanel(studio: studio, close: close)

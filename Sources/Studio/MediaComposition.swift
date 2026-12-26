@@ -25,7 +25,7 @@ private enum CompositionError: LocalizedError {
   var errorDescription: String? {
     switch self {
     case .missingTrack(let name): "Couldn’t read the media tracks in \(name)."
-    case .invalidTimeline: "Couldn’t prepare this edit for playback."
+    case .invalidTimeline: String(localized: "Couldn’t prepare this edit for playback.")
     }
   }
 }
@@ -75,16 +75,21 @@ actor MediaComposer {
     let available: CMTimeRange
     let geometry: VideoGeometry?
     var mono = false
+    var proxy: URL?
   }
 
   private struct Tracks {
     let video: Track?
     let audio: Track?
 
-    init(_ source: MediaSource) async throws {
+    init(_ source: MediaSource, proxy: URL? = nil) async throws {
       let asset = source.asset
       if source.hasVideo && !source.isStill && !source.isOffline {
-        guard let track = try await asset.loadTracks(withMediaType: .video).first else {
+        let videoAsset =
+          proxy.map {
+            AVURLAsset(url: $0, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
+          } ?? asset
+        guard let track = try await videoAsset.loadTracks(withMediaType: .video).first else {
           throw CompositionError.missingTrack(source.name)
         }
         let (size, transform, time) = try await track.load(
@@ -92,7 +97,7 @@ actor MediaComposer {
         guard let geometry = VideoGeometry(size: size, transform: transform) else {
           throw CompositionError.missingTrack(source.name)
         }
-        video = Track(id: track.trackID, available: time, geometry: geometry)
+        video = Track(id: track.trackID, available: time, geometry: geometry, proxy: proxy)
       } else {
         video = nil
       }
@@ -123,6 +128,7 @@ actor MediaComposer {
     let look: VideoLook
     let gain: Float
     let pan: Float
+    let processing: SoundSection?
     let mono: Bool
     let fadeIn: CMTime
     let fadeOut: CMTime
@@ -141,12 +147,19 @@ actor MediaComposer {
       guard available.isValid, !available.isEmpty, available.duration.isNumeric else { return nil }
       let destination = clip.rate.time(frames.lowerBound) + (available.start - wanted.start)
       segment = AVCompositionTrackSegment(
-        url: source.url, trackID: track.id, sourceTimeRange: available,
+        url: track.proxy ?? source.url, trackID: track.id, sourceTimeRange: available,
         targetTimeRange: CMTimeRange(start: destination, duration: available.duration))
       geometry = track.geometry
       look = clip.look
       gain = clip.trackMuted ? 0 : Float(min(2, max(0, clip.mixGain)))
       pan = Float(min(1, max(-1, clip.pan)))
+      processing =
+        track.geometry == nil
+        ? SoundSection(
+          start: destination.seconds, end: (destination + available.duration).seconds,
+          offset: available.start.seconds - destination.seconds,
+          settings: clip.audio.active ? clip.audio : CreatorAudioSettings(),
+          boost: clip.audio.active ? Double(max(gain, 1)) : 1) : nil
       mono = track.mono
       // Match the displayed frame boundaries, clipping just the outermost
       // samples of partial frames. Never rescale a crossfade because a ramp
@@ -189,7 +202,7 @@ actor MediaComposer {
 
   func build(
     _ clips: [Clip], format: VideoFormat? = nil, exporting: Bool = false,
-    audioOnly: Bool = false
+    audioOnly: Bool = false, previews: [UUID: URL] = [:]
   ) async throws
     -> MediaComposition
   {
@@ -201,10 +214,11 @@ actor MediaComposer {
     for clip in clips where !audioOnly || clip.hasAudio {
       guard let media = clip.media else { throw CompositionError.invalidTimeline }
       if sources[media.id] != nil { continue }
-      if let previous = cache[media.id] {
+      let proxy = exporting || audioOnly ? nil : previews[media.id]
+      if let previous = cache[media.id], previous.video?.proxy == proxy {
         sources[media.id] = previous
       } else {
-        sources[media.id] = try await Tracks(media)
+        sources[media.id] = try await Tracks(media, proxy: proxy)
         try Task.checkCancellation()
       }
     }
@@ -430,13 +444,19 @@ actor MediaComposer {
     // AVAudioMix uses a 0...1 fader. Only boosted intervals require a
     // second synchronized contribution, with the excess above unity.
     for bus in 0...1 {
-      let portion = bus == 0 ? edits : edits.filter { $0.gain > 1 }
+      // Processed clips apply excess gain inside their existing tap so a
+      // limiter sees the full level and needs only one filter state.
+      let portion =
+        bus == 0 ? edits : edits.filter { $0.gain > 1 && $0.processing?.settings.active != true }
       guard !portion.isEmpty else { continue }
       let track = try addTrack(.audio, portion, in: asset, until: end)
       let input = AVMutableAudioMixInputParameters(track: track)
-      if let side {
-        try side.route(track)
-      } else if first.pan != 0 {
+      if let side { try side.route(track) }
+      if portion.contains(where: { $0.processing?.settings.active == true }) {
+        let processing = portion.compactMap(\.processing)
+        input.audioTapProcessor = try SoundProcessing.tap(
+          processing, pan: side == nil ? first.pan : 0)
+      } else if side == nil && first.pan != 0 {
         input.audioTapProcessor = try StereoSide.tap(first.pan)
       }
       var cursor = CMTime.zero
@@ -508,7 +528,8 @@ extension MediaComposer {
           lane: clip.layer, start: clip.position, end: clip.end, settings: clip.picture,
           look: clip.look, incoming: incoming, outgoing: outgoing,
           still: media.isStill ? media : nil,
-          transform: geometry?.transform ?? .identity)
+          transform: geometry?.transform ?? .identity, sourceStart: clip.sourceStart,
+          peakZoom: clip.picture.keyframes?.map(\.scale).max() ?? 1)
         if media.isStill {
           visuals.append(
             Visual(layer: layer, range: CMTimeRange(start: rate.time(first), end: rate.time(last))))

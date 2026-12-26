@@ -14,11 +14,19 @@ import Observation
     guard source.hasAudio, !source.isOffline, work == nil else { return work }
     let url = source.url
     let duration = source.duration
+    let key = source.previewID
     work = Task(priority: .utility) { [weak self] in
       do {
+        if let key, let envelope = await MediaPreviewCache.shared.envelope(key, duration: duration)
+        {
+          try Task.checkCancellation()
+          self?.envelope = envelope
+          return
+        }
         let result = try await WaveformReader.shared.read(url: url, duration: duration)
         try Task.checkCancellation()
         self?.envelope = result
+        if let key { await MediaPreviewCache.shared.save(result, key: key) }
       } catch {
         if Task.isCancelled { self?.work = nil } else { self?.failed = true }
       }
@@ -36,6 +44,7 @@ struct AudioEnvelope: Sendable {
   static let maxBins = 1 << 18
   let binsPerSecond: Double
   private let levels: [[Float]]
+  var rawPeaks: Data { levels[0].withUnsafeBytes { Data($0) } }
   var cachedBytes: Int { levels.reduce(0) { $0 + $1.count * MemoryLayout<Float>.stride } }
 
   init(peaks: [Float], binsPerSecond: Double) {

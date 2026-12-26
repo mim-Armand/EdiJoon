@@ -14,25 +14,37 @@ struct TextStamp: @unchecked Sendable {
     let safe = CGRect(origin: .zero, size: canvas)
       .insetBy(dx: canvas.width * item.margin, dy: canvas.height * item.margin)
     var size = item.size * min(canvas.height, canvas.width)
-    let text = item.text as NSString
+    let text = item.displayText as NSString
     var alignment: CTTextAlignment =
       switch item.alignment {
       case .center: .center
       case .leading: .left
       case .trailing: .right
       }
+    var direction: CTWritingDirection =
+      item.rtl.map { $0 ? .rightToLeft : .leftToRight } ?? .natural
     let paragraph = withUnsafePointer(to: &alignment) { pointer in
-      var setting = CTParagraphStyleSetting(
-        spec: .alignment, valueSize: MemoryLayout<CTTextAlignment>.size, value: pointer)
-      return CTParagraphStyleCreate(&setting, 1)
+      withUnsafePointer(to: &direction) { base in
+        let settings = [
+          CTParagraphStyleSetting(
+            spec: .alignment, valueSize: MemoryLayout<CTTextAlignment>.size, value: pointer),
+          CTParagraphStyleSetting(
+            spec: .baseWritingDirection, valueSize: MemoryLayout<CTWritingDirection>.size,
+            value: base),
+        ]
+        return CTParagraphStyleCreate(settings, settings.count)
+      }
     }
     for _ in 0..<8 {
       let font = CTFontCreateWithName(item.font.name as CFString, max(size, 0.1), nil)
-      let attrs: [NSAttributedString.Key: Any] = [
+      var attrs: [NSAttributedString.Key: Any] = [
         NSAttributedString.Key(kCTFontAttributeName as String): font,
         NSAttributedString.Key(kCTForegroundColorAttributeName as String): item.ink.cg,
         NSAttributedString.Key(kCTParagraphStyleAttributeName as String): paragraph,
       ]
+      if let language = item.language {
+        attrs[NSAttributedString.Key(kCTLanguageAttributeName as String)] = language
+      }
       let string = NSAttributedString(string: text as String, attributes: attrs)
       let setter = CTFramesetterCreateWithAttributedString(string)
       let pad = min(size * 0.32, safe.width * 0.1, safe.height * 0.1)

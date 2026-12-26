@@ -355,6 +355,8 @@ extension Studio {
       result[previous].crossfade = 0
     }
     state.items[sound.id] = ClipOptions(content: .sound, sync: sync)
+    state.items[sound.id]?.audio = c.audio
+    state.items[c.id]?.audio = .init()
     return publish(result + [sound], state: state, canvas: format)
   }
 
@@ -383,6 +385,7 @@ extension Studio {
       guard accepts(picture.layer, video: true, audio: true) else { return false }
       state.items[picture.id]?.content = .linked
       state.items[picture.id]?.sync = nil
+      state.items[picture.id]?.audio = audio.audio
       result[pair.video].gain = audio.gain
       result[pair.video].mutedGain = audio.mutedGain
       result[pair.video].fadeIn = min(audio.fadeIn, picture.frames)

@@ -40,7 +40,9 @@ struct IconKey: View {
           .primary.opacity(hover ? 0.1 : 0), in: .circle
         )
         .contentShape(.rect)
-    }.buttonStyle(.plain).accessibilityLabel(title).help(title).onHover { hover = $0 }
+    }.buttonStyle(.plain).accessibilityLabel(LocalizedStringKey(title)).help(
+      LocalizedStringKey(title)
+    ).onHover { hover = $0 }
   }
 }
 
@@ -64,7 +66,7 @@ struct Pill: View {
     Button(action: action) {
       HStack(spacing: 6) {
         if let icon { Image(systemName: icon) }
-        Text(title).lineLimit(1)
+        Text(LocalizedStringKey(title)).lineLimit(1)
       }.font(.system(size: 13, weight: .semibold)).foregroundStyle(ink)
         .padding(.horizontal, 15).frame(height: 36).background(bg, in: .capsule)
     }.buttonStyle(.plain).fixedSize()

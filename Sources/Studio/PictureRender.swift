@@ -98,6 +98,8 @@ struct PictureLayer: Sendable {
   let still: MediaSource?
   let transform: CGAffineTransform
   var track: CMPersistentTrackID?
+  var sourceStart: Double = 0
+  var peakZoom: Double = 1
 
   func colorMix(at frame: Int) -> (PictureColor, Double)? {
     if let incoming, incoming.style == .fade, incoming.frames.contains(frame) {
@@ -154,13 +156,17 @@ final class PictureRender {
   }
 
   private func layer(
-    _ layer: PictureLayer, at frame: Int, in bounds: CGRect,
+    _ layer: PictureLayer, at frame: Int, rate: FrameRate, in bounds: CGRect,
     request: AVAsynchronousVideoCompositionRequest
   ) throws -> CIImage {
     let source: CIImage
-    let p = layer.settings
+    let time = layer.sourceStart + Double(frame - layer.start) / rate.fps
+    let animated = layer.settings.animated(at: time)
     if let media = layer.still {
-      let magnification = p.magnification(media.format!.size, in: bounds.size)
+      // Keep one decoded still through a zoom, rather than loading a new
+      // image at every intermediate scale.
+      let magnification =
+        layer.settings.magnification(media.format!.size, in: bounds.size) * layer.peakZoom
       let longest = max(media.format!.size.width, media.format!.size.height)
       source = try still(media, limit: min(8192, Int(ceil(longest * min(1, magnification)))))
     } else if let track = layer.track, let buffer = request.sourceFrame(byTrackID: track) {
@@ -178,13 +184,15 @@ final class PictureRender {
         .concatenating(layer.transform)
         .concatenating(CGAffineTransform(translationX: -rect.minX, y: -rect.minY))
         .concatenating(CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: rect.height)))
+    let p = animated.settings.stabilized(at: time, input: rect.size, canvas: bounds.size)
     let crop = p.crop(rect.size)
     let input = oriented.cropped(
       to: CGRect(x: crop.minX, y: rect.height - crop.maxY, width: crop.width, height: crop.height))
     let transform = CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: rect.height)
       .concatenating(p.transform(rect.size, in: bounds.size))
       .concatenating(CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: bounds.height))
-    var picture = layer.look.applying(to: input).transformed(by: transform).cropped(to: bounds)
+    var picture = animated.graded(input, look: layer.look).transformed(by: transform).cropped(
+      to: bounds)
     if p.opacity < 1 {
       picture = picture.applyingFilter(
         "CIColorMatrix", parameters: ["inputAVector": CIVector(x: 0, y: 0, z: 0, w: p.opacity)])
@@ -209,12 +217,13 @@ final class PictureRender {
     var i = 0
     while i < scene.layers.count {
       let left = scene.layers[i]
-      var picture = try layer(left, at: frame, in: bounds, request: request)
+      var picture = try layer(left, at: frame, rate: scene.rate, in: bounds, request: request)
       i += 1
       if let window = left.outgoing, window.style == .dissolve, window.frames.contains(frame),
         i < scene.layers.count, scene.layers[i].lane == left.lane
       {
-        let right = try layer(scene.layers[i], at: frame, in: bounds, request: request)
+        let right = try layer(
+          scene.layers[i], at: frame, rate: scene.rate, in: bounds, request: request)
         picture = picture.applyingFilter(
           "CIDissolveTransition",
           parameters: [

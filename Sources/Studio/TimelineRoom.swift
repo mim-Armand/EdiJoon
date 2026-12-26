@@ -30,6 +30,9 @@ struct TimelineRoom: View {
     _studio = StateObject(wrappedValue: Studio(motion: true, independent: true, empty: !capture))
   }
   @State private var help = false
+  @AppStorage("editor.keys") private var shortcuts = EditorKeys.defaults
+  @AppStorage("editor.railScale") private var railScale = 1.0
+  private var bindings: EditorKeys { EditorKeys(shortcuts) }
   @State private var tools: StudioTool?
   @State private var pendingLibraryImport: Bool?
   @State private var focusLayer = 0
@@ -148,9 +151,10 @@ struct TimelineRoom: View {
                 .animation(reduced ? nil : .smooth(duration: 0.14), value: skim.hasRange)
             }
             .animation(reduced ? nil : .smooth(duration: 0.16), value: skim.audioFocus)
+            .environment(\.layoutDirection, .leftToRight)
             .zIndex(5)
             PictureNavigator(studio: studio, skim: skim, d: d, preview: view, height: nav)
-              .frame(width: w, height: nav)
+              .frame(width: w, height: nav).environment(\.layoutDirection, .leftToRight)
               .disabled(pending != nil)
             Group {
               if let precision {
@@ -287,6 +291,7 @@ struct TimelineRoom: View {
       .overlay(alignment: .bottom) {
         progress.padding(.bottom, precision == nil ? 0 : 86)
       }
+      .overlay(alignment: .topTrailing) { CaptureStopBadge(studio: studio) }
       .focusedSceneValue(\.pairedMonitor, monitorCommands)
       .onAppear(perform: handleLaunch)
       .transaction {
@@ -697,7 +702,8 @@ struct TimelineRoom: View {
     let video: CGFloat =
       layered ? (solo ? 88 : compact ? 112 : 134) : (solo ? 54 : compact ? 79 : 92)
     let audio: CGFloat = audioExpanded ? 65 : 40
-    return min(height * (short ? 0.36 : 0.334), video + audio + 27)
+    return min(
+      height * (short ? 0.36 : 0.334), (video + audio + 27) * min(1.3, max(0.8, railScale)))
   }
   func toggleLayers() {
     idle()
@@ -781,7 +787,8 @@ struct TimelineRoom: View {
           !studio.imported || studio.clips.isEmpty)
         Menu("Editing tools", systemImage: "square.grid.2x2") {
           ForEach(StudioTool.allCases.dropFirst()) { item in
-            Button(item.rawValue, systemImage: item.icon) { openTools(item) }
+            Button(LocalizedStringKey(item.rawValue), systemImage: item.icon) { openTools(item) }
+              .disabled(studio.clips.isEmpty && item.needsClips)
           }
         }
         Button("Settings…", systemImage: "gearshape") { projectAction(.settings) }
@@ -1096,20 +1103,21 @@ struct TimelineRoom: View {
         }
       }.foregroundStyle(skim.moveTool ? d.surface : d.ink)
         .background(skim.moveTool ? d.focus : .clear, in: .rect(cornerRadius: 8))
-        .accessibilityValue(skim.moveTool ? "On" : "Off").keyboardShortcut("m", modifiers: [])
+        .accessibilityValue(skim.moveTool ? "On" : "Off").keyboardShortcut(
+          bindings[1], modifiers: [])
       IconKey("scissors", "Split at playhead", hit: 36) {
         idle()
         studio.split()
-      }.disabled(!overSelection).keyboardShortcut("b", modifiers: [])
+      }.disabled(!overSelection).keyboardShortcut(bindings[0], modifiers: [])
       IconKey("timeline.selection", "Trim, roll and fade", hit: 36, action: beginPrecision)
-        .disabled(!studio.independent || !studio.hasSelection).keyboardShortcut("t", modifiers: [])
+        .disabled(!studio.independent || !studio.hasSelection).keyboardShortcut(
+          bindings[3], modifiers: [])
       IconKey(marked ? "diamond.fill" : "diamond", "Toggle priority frame", hit: 36) {
         idle()
         skim.mark(studio.clip, at: f.frame)
         studio.announce(marked ? "Frame unmarked" : "Priority frame marked")
       }.foregroundStyle(marked ? d.focus : d.ink).disabled(!overSelection || !studio.clip.hasVideo)
-        .keyboardShortcut(
-          "k", modifiers: [])
+        .keyboardShortcut(bindings[2], modifiers: [])
       Menu {
         Toggle("Snapping", isOn: $skim.snapping)
         ForEach(studio.editing.tracks.indices, id: \.self) { layer in
@@ -1280,9 +1288,11 @@ struct TimelineRoom: View {
           "diamond", "Mark a frame",
           "Add a diamond to keep this frame in the filmstrip when room allows. Narrow shots favor the endpoint closest to the saved playhead."
         )
-        Text("← →   Step     Space   Play     M   Move     B   Split     K   Mark").font(
-          .system(size: 12, design: .monospaced)
-        ).foregroundStyle(.secondary)
+        ForEach(EditorKeys.names.indices, id: \.self) { index in
+          LabeledContent(
+            LocalizedStringKey(EditorKeys.names[index]),
+            value: String(bindings.letters[index]).uppercased())
+        }.font(.callout)
       }.padding(24)
     }
     #if os(macOS)
@@ -1293,8 +1303,11 @@ struct TimelineRoom: View {
     HStack(alignment: .top, spacing: 13) {
       Image(systemName: symbol).frame(width: 24)
       VStack(alignment: .leading, spacing: 5) {
-        Text(title).font(.headline)
-        Text(note).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        Text(LocalizedStringKey(title)).font(.headline)
+        Text(
+          NSLocalizedString(note, comment: "").replacingOccurrences(
+            of: "(T)", with: "(" + String(bindings.letters[3]).uppercased() + ")")
+        ).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
       }
     }
   }

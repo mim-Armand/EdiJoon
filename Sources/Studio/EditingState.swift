@@ -26,6 +26,11 @@ struct ClipOptions: Codable, Equatable, Sendable {
   var picture = PictureSettings()
   var group: UUID?
   var sync: UUID?
+  var audioSettings: CreatorAudioSettings?
+  var audio: CreatorAudioSettings {
+    get { audioSettings ?? .init() }
+    set { audioSettings = newValue == .init() ? nil : newValue }
+  }
 }
 
 /// Only editing decisions are serialized. Decoders and scoped URLs stay in
@@ -39,6 +44,16 @@ struct EditingState: Codable, Equatable, Sendable {
   var masterGain = 1.0
   var customCanvas = false
   var keepsProject = false
+  private(set) var organization: MediaCatalog?
+  var catalog: MediaCatalog {
+    get { organization ?? .init() }
+    set { organization = newValue == .init() ? nil : newValue }
+  }
+  var notes: [EditNote]?
+  var comparisons: [SavedStill]?
+  var sequences: [AlternateCut]?
+  var sequenceName: String?
+  var sequenceID: UUID?
   var hasChanges: Bool { self != EditingState() }
 
   func validate(clips: [Clip], rate: FrameRate) throws {
@@ -71,7 +86,10 @@ struct EditingState: Codable, Equatable, Sendable {
         i == t.layer && !t.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
           && t.name.count <= 80 && (0...2).contains(t.gain) && (-1...1).contains(t.pan)
       }), items.count <= ids.count,
-      items.allSatisfy({ ids.contains($0.key) && $0.value.picture.isValid }),
+      items.allSatisfy({
+        ids.contains($0.key) && $0.value.picture.isValid && $0.value.audio.isValid
+      }),
+      catalog.isValid, validCreatorMetadata(rate: rate),
       library.count <= 4096, Set(library).count == library.count,
       library.allSatisfy({ (Studio.reel.count...Int(Int32.max)).contains($0) }),
       overlays.count <= 10000, Set(overlays.map(\.id)).count == overlays.count,
@@ -83,6 +101,8 @@ struct EditingState: Codable, Equatable, Sendable {
 
   mutating func rescale(from old: FrameRate, to new: FrameRate) {
     guard old != new else { return }
+    catalog.rescale(from: old, to: new)
+    rescaleNotes(from: old, to: new)
     for id in items.keys { items[id]?.picture.rescale(from: old, to: new) }
     for i in overlays.indices { overlays[i].rescale(from: old, to: new) }
     if let range = selection {
@@ -121,6 +141,7 @@ extension Studio {
       let item = editing.items[id] ?? ClipOptions()
       raw[i].content = item.content
       raw[i].picture = item.picture
+      raw[i].audio = item.audio
       raw[i].trackHidden = track.hidden
       raw[i].trackMuted = track.mute || (solo && !track.solo)
       raw[i].mixScale = track.gain * editing.masterGain
@@ -195,6 +216,9 @@ extension Studio {
           }
         }
       }
+      if !opening, next.notes == editing.notes, next.sequences == editing.sequences {
+        next.followNotes(previous: clips, updated: result)
+      }
       if !opening && result.first?.media != nil || (!opening && result.isEmpty) {
         let present = Set(result.map(\.art))
         let removed = Set(clips.compactMap { $0.media == nil ? nil : $0.art }).subtracting(present)
@@ -208,6 +232,13 @@ extension Studio {
         let last = result.map(\.end).max() ?? 0
         next.selection =
           range.lowerBound < last ? range.lowerBound..<min(last, range.upperBound) : nil
+      }
+      if next.comparisons?.isEmpty == true { next.comparisons = nil }
+      if next.notes?.isEmpty == true { next.notes = nil }
+      if next.sequences?.isEmpty != false {
+        next.sequences = nil
+        next.sequenceID = nil
+        if next.sequenceName == "Main" { next.sequenceName = nil }
       }
       editing = next
       states[token] = next
@@ -267,11 +298,19 @@ extension Studio {
     guard success else { return false }
     playing = false
     if opening {
+      var remapped = [Int: Int]()
       for i in proposed.indices where proposed[i].id > Int(UInt32.max) - 4096 {
         var segment = EJSegment()
         if EJCutRead(timeline, i, &segment), Int(segment.id) != proposed[i].id {
+          remapped[proposed[i].id] = Int(segment.id)
           state.items[Int(segment.id)] = state.items.removeValue(forKey: proposed[i].id)
         }
+      }
+      if !remapped.isEmpty, var notes = state.notes {
+        for i in notes.indices {
+          if let id = notes[i].clipID, let newID = remapped[id] { notes[i].clipID = newID }
+        }
+        state.notes = notes
       }
     }
     let parked = time

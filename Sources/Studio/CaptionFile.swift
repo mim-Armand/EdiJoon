@@ -5,10 +5,14 @@ enum CaptionError: LocalizedError {
   case file, timing, count
   var errorDescription: String? {
     switch self {
-    case .file: "Choose a readable UTF-8 or UTF-16 SRT or WebVTT file under 8 MB."
+    case .file:
+      String(localized: "Choose a readable UTF-8 or UTF-16 SRT or WebVTT file under 8 MB.")
     case .timing:
-      "Check the subtitle timing and text. Each cue needs a start, a later end, and at least one line."
-    case .count: "A project can contain up to 10,000 titles and captions."
+      String(
+        localized:
+          "Check the subtitle timing and text. Each cue needs a start, a later end, and at least one line."
+      )
+    case .count: String(localized: "A project can contain up to 10,000 titles and captions.")
     }
   }
 }
@@ -80,6 +84,10 @@ enum CaptionFile {
     return result.sorted { $0.start < $1.start }
   }
 
+  static func track(_ items: [TextOverlay], language: String) -> [TextOverlay] {
+    items.filter { $0.kind == .caption && ($0.language ?? "") == language }
+  }
+
   static func encode(_ items: [TextOverlay], format: Format, rate: FrameRate) -> String {
     func time(_ frame: Int) -> String {
       let n = Int((Double(frame) * 1000 / rate.fps).rounded())
@@ -90,7 +98,7 @@ enum CaptionFile {
     let cues = items.filter { $0.kind == .caption && $0.isValid }.sorted { $0.start < $1.start }
     for (i, cue) in cues.enumerated() {
       if format == .srt { output += "\(i+1)\n" }
-      let text = cue.text.split(whereSeparator: \.isNewline).filter {
+      let text = cue.displayText.split(whereSeparator: \.isNewline).filter {
         !$0.trimmingCharacters(in: .whitespaces).isEmpty
       }.joined(separator: "\n")
       output += "\(time(cue.start)) --> \(time(cue.end))\n\(text)\n\n"
@@ -119,9 +127,16 @@ enum CaptionFile {
   }
 
   static func merge(_ first: TextOverlay, _ second: TextOverlay) -> TextOverlay? {
-    guard first.kind == .caption, second.kind == .caption, first.id != second.id else { return nil }
+    guard first.kind == .caption, second.kind == .caption, first.language == second.language,
+      first.id != second.id
+    else { return nil }
     var merged = first
-    merged.text += "\n" + second.text
+    if first.speaker != second.speaker {
+      merged.speaker = nil
+      merged.text = first.displayText + "\n" + second.displayText
+    } else {
+      merged.text += "\n" + second.text
+    }
     merged.start = min(first.start, second.start)
     merged.end = max(first.end, second.end)
     return merged.isValid ? merged : nil

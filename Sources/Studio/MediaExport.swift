@@ -7,10 +7,12 @@ private enum ExportFailure: LocalizedError {
   var errorDescription: String? {
     switch self {
     case .preflight(let reason): reason
-    case .destination: "Choose a new file in a writable folder."
-    case .format: "This device can’t encode the project’s original video or audio format."
-    case .encoding: "The media encoder stopped before the edit finished."
-    case .verification: "The exported file didn’t match the project’s picture, sound or timing."
+    case .destination: String(localized: "Choose a new file in a writable folder.")
+    case .format:
+      String(localized: "This device can’t encode the project’s original video or audio format.")
+    case .encoding: String(localized: "The media encoder stopped before the edit finished.")
+    case .verification:
+      String(localized: "The exported file didn’t match the project’s picture, sound or timing.")
     }
   }
 }

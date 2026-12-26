@@ -3,7 +3,7 @@ import SwiftUI
 
 struct Clip: Identifiable, Hashable {
   var id: Int
-  let art: Int
+  var art: Int
   let title: String
   var duration: Double
   var gain: Double
@@ -21,6 +21,7 @@ struct Clip: Identifiable, Hashable {
   var sourceOffset: Int { Int((sourceStart * rate.fps).rounded()) }
   var content = TrackContent.linked
   var picture = PictureSettings()
+  var audio = CreatorAudioSettings()
   var overlays: [TextOverlay] = []
   var trackHidden = false
   var trackMuted = false
@@ -159,6 +160,11 @@ final class Studio: ObservableObject {
     let media: UInt64
   }
   var playbackKey: PlaybackKey { PlaybackKey(revision: revision, media: mediaGeneration) }
+
+  func refreshPlaybackSources() {
+    objectWillChange.send()
+    mediaGeneration &+= 1
+  }
 
   func relocateMedia(_ replacements: [UUID: MediaSource]) {
     guard !replacements.isEmpty else { return }
@@ -589,7 +595,7 @@ final class Studio: ObservableObject {
 
   func announce(_ text: String) {
     dismissal?.cancel()
-    notice = text
+    notice = NSLocalizedString(text, comment: "")
     dismissal = Task { @MainActor [weak self] in
       try? await Task.sleep(for: .seconds(2))
       if !Task.isCancelled { self?.notice = nil }

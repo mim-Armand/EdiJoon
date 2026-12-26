@@ -40,7 +40,7 @@ A versioned JSON project stores integer edit decisions and a reference for each 
 
 An `.edijoonbundle` document package uses `Project.json` and `Media/<UUID>/<filename>` directories. Package entries contain no security bookmarks or original paths. Media transfers use bounded chunks, cancellation checks, a staged destination and a coordinated manifest commit. Updates reuse existing assets and add files for new sources. Undo and saved versions may reference older media. A fresh portable copy collects only the timeline and library, and requires all originals to be available.
 
-Basic linked and portable edits use versions 1 and 2. Projects with audio fades use versions 3 and 4. Edits with advanced settings such as additional tracks, stills, text, mixer changes, custom canvases or an empty timeline use versions 5 and 6. An in-place format upgrade first saves the previous manifest locally. If the backup fails, the upgrade stops. The reader rejects unfamiliar versions to protect editing decisions it cannot preserve.
+Basic linked and portable edits use versions 1 and 2. Projects with audio fades use versions 3 and 4. Edits with advanced settings such as additional tracks, stills, text, mixer changes, custom canvases or an empty timeline use versions 5 and 6. Projects with creator metadata use versions 7 and 8. Alternate sequences store flat edit records referencing the same media table. Source coordinates track markers, automation and keyframes through trims. Up to 16 reference JPEGs fit inside the existing 64 MB document limit. An in-place format upgrade first saves the previous manifest locally. If the backup fails, the upgrade stops. The reader rejects unfamiliar versions to protect editing decisions it cannot preserve.
 
 Opening a project starts a fresh undo history and invalidates outstanding agent proposals. Undo and the editing clipboard stay in memory. Autosave takes a snapshot after a two-second pause or ten seconds of continuous changes. A single background writer checks the previous manifest before replacing a document. Newer edits remain dirty. Untitled edits go to Application Support. Draft discovery is independent of the twelve recent URLs stored on the device.
 
@@ -73,9 +73,16 @@ These timings measure only position selection. The smallest case pays a fraction
 
 Run `Scripts/build.sh test` and `EDIJOON_FORCE_CPU=1 Scripts/build.sh test` with the same `EDIJOON_SCRATCH` directory. Local tests generate H.264 and PCM fixtures. They inspect decoded pixels, audio amplitudes, effects, gap timing, playback boundaries and undo. Automated player tests mute hardware output.
 
+## Background jobs and preview quality
+
+The preview cache stores waveform envelopes, stills and optional proxy movies under a single byte budget. A playback lease protects a proxy while the player reads it. Clearing the cache hides leased entries until the last reader releases them. Export, reference frame output and compact copies read originals. A shot with speed changes uses a new local source, keeping the original available for another edit.
+
+The render queue serializes writes. A job directory contains a linked snapshot, a status record and a completed output. Opening the queue recovers completed outputs and allows retrying interrupted jobs. Snapshot links still depend on the referenced files. Removing a job deletes its local output. Copy finished work elsewhere before removing it.
+
+Compact collection merges overlapping source intervals and rebases clip offsets, automation, image motion, clip markers and priority marks to each trimmed recording. It keeps still images whole. Unused media, saved comparisons and inactive sequences are omitted.
+
 ## Next steps
 
 1. Instrument import-to-first-picture, seek latency, missed display deadlines, memory pressure and audiovisual drift. Capture p50 and p95 for 1080p and 4K variable-frame-rate footage on real phones, tablets and Macs, including older devices and thermal throttling.
-2. Use those traces to tune prefetch, downshift preview resolution under sustained load and add an optional proxy tier for long-GOP sources. Cancel speculative work before releasing interactive buffers.
-3. Limit aggregate waveform memory with an evictable cache and persist peak tiles alongside project bookmarks. Consider a dedicated Metal display layer only if measured frame delivery warrants it. Keep SwiftUI state and gesture handling on the main actor.
-4. Add selectable source tracks and project migration tests for future schema versions. Profile sustained export of large timelines on physical devices.
+2. Profile proxy selection and preview cache hit rates during rapid seeks on physical devices. Check memory use with 4K variable-rate recordings.
+3. Exercise camera and microphone route changes, interrupted screen recordings and long exports on devices. Extend migration tests with each new schema version.

@@ -1,0 +1,5 @@
+"NSCameraUsageDescription" = "Previsualiza y graba vídeo en la biblioteca de EdiJoon.";
+"NSMicrophoneUsageDescription" = "Graba narraciones y el sonido de tus tomas.";
+"NSSpeechRecognitionUsageDescription" = "Transcribe la grabación que elijas para crear subtítulos editables.";
+"NSScreenCaptureUsageDescription" = "Graba la pantalla que elijas y guarda el vídeo en la biblioteca.";
+"NSPhotoLibraryAddUsageDescription" = "Guarda las películas exportadas en tu fototeca.";
