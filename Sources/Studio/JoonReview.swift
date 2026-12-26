@@ -68,7 +68,7 @@ struct JoonBatch {
   }
 
   static func request(_ text: String, clipID: Int?, in studio: Studio) throws -> [Proposal] {
-    guard let id = clipID, let c = studio.clips.first(where: { $0.id == id }) else {
+    guard let id = clipID, var c = studio.clips.first(where: { $0.id == id }) else {
       throw ReviewError.target
     }
     guard text.utf8.count <= 4096, !text.contains("-"), !text.contains("−") else {
@@ -97,7 +97,7 @@ struct JoonBatch {
       let allowed: Set<String> = [
         "a", "the", "this", "selected", "clip", "shot", "it", "by", "at", "in", "to", "frame",
         "frames", "please", "my", "of", "end", "off", "seconds", "second", "sec", "s", "playhead",
-        "half", "percent", "earlier", "later", "right", "left",
+        "set", "half", "percent", "earlier", "later", "right", "left",
       ]
       guard
         words.allSatisfy({
@@ -105,6 +105,14 @@ struct JoonBatch {
         }),
         terms.intersection(actions[matches[0]]).count == 1
       else { throw ReviewError.ambiguous }
+      let simpleTarget: Set<String> = [
+        "a", "the", "this", "selected", "clip", "shot", "it", "please", "my",
+      ]
+      if !terms.isDisjoint(with: ["remove", "delete", "mute", "unmute"]),
+        !terms.subtracting(actions[matches[0]]).isSubset(of: simpleTarget)
+      {
+        throw ReviewError.ambiguous
+      }
       var value = numbers.first ?? 0
       let action: Proposal.Action
       var layer: Int?
@@ -151,6 +159,15 @@ struct JoonBatch {
         action = .remove
         value = 0
       }
+      // Later relative requests refer to the result of the preceding edit.
+      if let n = Int(exactly: value) {
+        if action == .move, n >= -1, n <= studio.rate.frameLimit {
+          c.position = layer == nil ? c.position + n : n
+        }
+        if action == .trim || action == .split, n > 0, n < c.frames {
+          c.duration = Double(action == .trim ? c.frames - n : n) / studio.rate.fps
+        }
+      }
       return Proposal(
         projectID: studio.projectID, revision: studio.revision, clipID: id, action: action,
         value: value, layer: layer)
@@ -196,8 +213,12 @@ struct JoonBatch {
           copy.editRange(action, range)
         else { throw ReviewError.ambiguous }
         earliest = interval.lowerBound
+        let summary =
+          p.action == .remove
+          ? String(localized: "Remove only the marked frames")
+          : local.description(independent: true, video: c.hasVideo)
         rows.append(
-          "\(c.title) · \(c.track)\n\(local.description(independent:true,video:c.hasVideo))\n\(interval.lowerBound)–\(interval.upperBound-1)f"
+          "\(c.title) · \(c.track)\n\(summary)\n\(interval.lowerBound)–\(interval.upperBound-1)f"
         )
         continue
       }
@@ -322,8 +343,8 @@ private struct BatchReview: View {
             }
           }
           PasteButton(payloadType: String.self) { values in
-            if let text = values.first { stage { try JoonBatch.decode(text) } }
-          }
+            if !useMarked, let text = values.first { stage { try JoonBatch.decode(text) } }
+          }.disabled(useMarked)
         } header: {
           Text("Local editing requests")
         } footer: {
@@ -339,6 +360,7 @@ private struct BatchReview: View {
   }
   private func stage(marked: Bool = false, _ build: () throws -> [Proposal]) {
     do {
+      if marked && studio.editing.selection == nil { throw ReviewError.ambiguous }
       review = try JoonBatch(
         build(), studio: studio, interval: marked ? studio.editing.selection : nil)
       issue = ""
@@ -448,7 +470,10 @@ private struct SharingPanel: View {
         do { text = try studio.handoff(anonymous: anonymous, transcript: transcript) } catch {
           issue = error.localizedDescription
         }
-      }.onChange(of: media) { if !media { reset() } }.onDisappear(perform: reset)
+      }.onChange(of: media) { if !media { reset() } }
+      .onChange(of: studio.playbackKey) { reset() }
+      .onChange(of: studio.editing.selection) { reset() }
+      .onDisappear(perform: reset)
   }
   private func reset() {
     task?.cancel()

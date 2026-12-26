@@ -21,7 +21,7 @@ struct TitlesPanel: View {
     !studio.overlays.contains { $0.kind == .caption && ($0.language ?? "") != language && $0.burn }
   }
   private var cues: [TextOverlay] {
-    studio.overlays.filter { $0.kind == .caption && ($0.language ?? "") == language }
+    CaptionFile.track(studio.overlays, language: language)
   }
 
   private func add(_ kind: TextOverlay.Kind) {

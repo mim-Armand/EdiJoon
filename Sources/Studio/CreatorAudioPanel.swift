@@ -356,7 +356,7 @@ private struct VolumeDrawing: View {
     Int(((p.second - clip.sourceStart) * fps).rounded())
   }
   private var visible: [VolumePoint] {
-    edit.points.filter { (0...clip.frames).contains(frame($0)) }
+    edit.points.filter { (0..<clip.frames).contains(frame($0)) }
   }
   var body: some View {
     Section {
@@ -364,6 +364,8 @@ private struct VolumeDrawing: View {
         let width = g.size.width
         let height = g.size.height
         let points = visible
+        let leftDB = edit.decibels(at: clip.sourceStart)
+        let rightDB = edit.decibels(at: clip.sourceStart + length)
         Canvas { context, _ in
           func x(_ p: VolumePoint) -> CGFloat {
             min(width, max(0, width * (p.second - clip.sourceStart) / length))
@@ -376,9 +378,9 @@ private struct VolumeDrawing: View {
             context.stroke(path, with: .color(.white.opacity(line == 0 ? 0.4 : 0.14)), lineWidth: 1)
           }
           var path = Path()
-          path.move(to: .init(x: 0, y: y(points.first?.dB ?? 0)))
+          path.move(to: .init(x: 0, y: y(leftDB)))
           for p in points { path.addLine(to: .init(x: x(p), y: y(p.dB))) }
-          path.addLine(to: .init(x: width, y: y(points.last?.dB ?? 0)))
+          path.addLine(to: .init(x: width, y: y(rightDB)))
           context.stroke(path, with: .color(.mint), lineWidth: 2.5)
           for p in points {
             context.fill(
@@ -472,8 +474,7 @@ private struct VolumeDrawing: View {
         let value = try await MediaComposer().build([solo], audioOnly: true)
         try Task.checkCancellation()
         #if os(iOS)
-          try AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
-          try AVAudioSession.sharedInstance().setActive(true)
+          try AVAudioSession.sharedInstance().prepareEditorPlayback()
         #endif
         let item = AVPlayerItem(asset: value.asset)
         mix = value.audioMix

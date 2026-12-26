@@ -146,11 +146,25 @@ enum PracticeMedia {
   }
   private static func write(at url: URL) throws {
     let count = 4 * 24000
-    guard let format = AVAudioFormat(standardFormatWithSampleRate: 24000, channels: 1),
-      let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(count)),
-      let samples = buffer.floatChannelData?[0]
-    else { throw CocoaError(.fileWriteUnknown) }
-    buffer.frameLength = buffer.frameCapacity
+    // A little-endian mono PCM file. Neither an input device nor an audio
+    // session is needed to prepare this lesson.
+    var wav = Data()
+    func write<T: FixedWidthInteger>(_ n: T) {
+      withUnsafeBytes(of: n.littleEndian) { wav.append(contentsOf: $0) }
+    }
+    wav.reserveCapacity(44 + count * 2)
+    wav.append(contentsOf: "RIFF".utf8)
+    write(UInt32(36 + count * 2))
+    wav.append(contentsOf: "WAVEfmt ".utf8)
+    write(UInt32(16))
+    write(UInt16(1))
+    write(UInt16(1))
+    write(UInt32(24000))
+    write(UInt32(48000))
+    write(UInt16(2))
+    write(UInt16(16))
+    wav.append(contentsOf: "data".utf8)
+    write(UInt32(count * 2))
     var seed: UInt32 = 13
     var value: Float = 0
     for i in 0..<count {
@@ -158,13 +172,54 @@ enum PracticeMedia {
       let noise = Float(seed) / Float(UInt32.max) - 0.5
       let phase = Float(i % 48000) / 48000
       value += (noise - value) * (i < 48000 ? 0.08 : 0.35)
-      samples[i] = value * (1 - abs(phase * 2 - 1)) * 0.65
+      write(Int16(value * (1 - abs(phase * 2 - 1)) * 21000))
     }
-    let file = try AVAudioFile(forWriting: url, settings: format.settings)
-    try file.write(from: buffer)
+    try wav.write(to: url, options: .atomic)
   }
 }
 
+private final class PracticeFile: ObservableObject {
+  let url = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".wav")
+  deinit { try? FileManager.default.removeItem(at: url) }
+}
+
+extension StudioTool {
+  func matchesTask(_ query: String) -> Bool {
+    let commands: [String]
+    switch self {
+    case .audio:
+      commands = [
+        "Record voiceover", "Master loudness", "Ducking", "Noise reduction", "Hum", "Compression",
+        "EQ", "Limiter", "Volume automation",
+      ]
+    case .color:
+      commands = [
+        "Exposure", "Contrast", "White balance", "Saturation", "Keyframes", "Rotation", "Opacity",
+        "Stabilization", "Horizon", "Speed", "Reverse", "Freeze frame", "Pitch",
+      ]
+    case .titles:
+      commands = ["Transcribe speech", "Speaker", "Language", "Subtitles", "Right to left"]
+    case .capture:
+      commands = [
+        "Camera", "Microphone", "Record screen", "Proxy", "Clear generated files", "Waveforms",
+      ]
+    case .media:
+      commands = [
+        "Bins", "Tags", "Favorite", "Rejected", "Match frame", "Find uses", "Source tracks",
+        "Channels",
+      ]
+    case .reference: commands = ["Reference", "Export PNG", "Previous marker", "Next marker"]
+    case .delivery: commands = ["Chapters", "Portable", "Retry", "Render", "Export"]
+    case .markers: commands = ["Previous edit", "Next edit", "Go to timecode"]
+    default: commands = []
+    }
+    return query.isEmpty
+      || ([rawValue, detail] + commands).contains {
+        $0.localizedStandardContains(query)
+          || NSLocalizedString($0, comment: "").localizedStandardContains(query)
+      }
+  }
+}
 struct PracticePanel: View {
   let hasClips: Bool
   @State private var search = ""
@@ -172,11 +227,7 @@ struct PracticePanel: View {
   private var matches: [StudioTool] {
     StudioTool.allCases.filter { item in
       guard item != .guide && item != .home else { return false }
-      let label = NSLocalizedString(item.rawValue, comment: "")
-      let detail = NSLocalizedString(item.detail, comment: "")
-      return search.isEmpty
-        || [label, detail, item.rawValue, item.detail].joined(separator: " ")
-          .localizedStandardContains(search)
+      return item.matchesTask(search)
     }
   }
   var body: some View {
@@ -214,7 +265,7 @@ struct PracticePanel: View {
 
 private struct PracticeEdit: View {
   @StateObject private var lesson = Studio(motion: true, independent: true, empty: true)
-  @State private var url = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".caf")
+  @StateObject private var file = PracticeFile()
   @State private var step = 0
   @State private var player: AVPlayer?
   @State private var listening = false
@@ -229,9 +280,20 @@ private struct PracticeEdit: View {
         HStack(spacing: 3) {
           ForEach(lesson.clips.indices, id: \.self) { i in
             let clip = lesson.clips[i]
-            MediaPicture(
-              frame: ReelFrame(edge: clip, index: i, time: clip.position + clip.frames / 2)
-            ).opacity(clip.gain > 0 ? 1 : 0.28)
+            Canvas { context, size in
+              var path = Path()
+              let bars = max(1, Int(size.width / 4))
+              for i in 0..<bars {
+                let t = clip.sourceStart + Double(i) / Double(bars) * clip.duration
+                let f = t.truncatingRemainder(dividingBy: 2)
+                let half = 1 + (1 - abs(f - 1)) * size.height * (t < 2 ? 0.30 : 0.42)
+                let x = (CGFloat(i) + 0.5) * size.width / CGFloat(bars)
+                path.move(to: CGPoint(x: x, y: size.height / 2 - half))
+                path.addLine(to: CGPoint(x: x, y: size.height / 2 + half))
+              }
+              context.stroke(path, with: .color(.mint), lineWidth: 2)
+            }.padding(.horizontal, 6).background(.mint.opacity(0.1)).opacity(
+              clip.gain > 0 ? 1 : 0.28)
           }
         }.frame(height: 66).clipShape(.rect(cornerRadius: 8)).environment(
           \.layoutDirection, .leftToRight)
@@ -274,8 +336,9 @@ private struct PracticeEdit: View {
       }
     }.buttonStyle(.bordered).padding(.vertical, 8)
       .task {
+        guard lesson.clips.isEmpty else { return }
         do {
-          let sample = try await PracticeMedia.create(at: url)
+          let sample = try await PracticeMedia.create(at: file.url)
           try Task.checkCancellation()
           try lesson.importMedia([sample])
         } catch { if !Task.isCancelled { problem = error.localizedDescription } }
@@ -290,6 +353,9 @@ private struct PracticeEdit: View {
         do {
           let item = try await CreatorRender.item(for: lesson.clips, format: nil)
           try Task.checkCancellation()
+          #if os(iOS)
+            try AVAudioSession.sharedInstance().prepareEditorPlayback()
+          #endif
           player = AVPlayer(playerItem: item)
           player?.play()
         } catch { if !Task.isCancelled { problem = error.localizedDescription } }
@@ -297,7 +363,7 @@ private struct PracticeEdit: View {
       .onDisappear {
         listening = false
         player?.pause()
-        try? FileManager.default.removeItem(at: url)
+        player = nil
       }
   }
 }

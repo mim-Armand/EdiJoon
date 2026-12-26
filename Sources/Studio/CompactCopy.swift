@@ -77,6 +77,7 @@ struct CompactPlan: Sendable {
     state.catalog = MediaCatalog()
     state.library = []
     state.sequences = nil
+    state.sequenceID = nil
     state.comparisons = nil
     var marks = [Int: Set<Int>]()
     for (i, part) in plan.segments.enumerated() {
@@ -159,25 +160,19 @@ struct CompactPlan: Sendable {
 }
 
 extension ClipOptions {
-  fileprivate mutating func offsetRecording(by shift: Double) {
-    if var keys = picture.keyframes, !keys.isEmpty {
-      let first = picture.motion(at: shift)
-      keys = keys.filter { $0.time > shift }
+  mutating func offsetRecording(by shift: Double) {
+    // Keep the original interpolation domain, including one pre-roll point.
+    // Synthesizing a new start would restart easing and alter the motion.
+    if var keys = picture.keyframes {
+      if let first = keys.lastIndex(where: { $0.time <= shift }) { keys.removeFirst(first) }
       for i in keys.indices { keys[i].time -= shift }
-      var initial = first
-      initial.time = 0
-      picture.keyframes = ([initial] + keys)
+      picture.keyframes = keys
     }
     if var stability = picture.stability {
-      let p = stability.correction(at: shift)
-      stability.offsets = stability.offsets.filter { $0.time > shift }.map {
-        .init(time: $0.time - shift, x: $0.x, y: $0.y)
+      if let first = stability.offsets.lastIndex(where: { $0.time <= shift }) {
+        stability.offsets.removeFirst(first)
       }
-      let amount = max(0.0001, stability.amount)
-      stability.offsets.insert(
-        .init(
-          time: 0, x: max(-stability.margin, min(stability.margin, p.x / amount)),
-          y: max(-stability.margin, min(stability.margin, p.y / amount))), at: 0)
+      for i in stability.offsets.indices { stability.offsets[i].time -= shift }
       picture.stability = stability
     }
     let keys = audio.points

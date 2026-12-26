@@ -61,7 +61,9 @@ extension Array where Element: PictureSample {
   fileprivate var isOrdered: Bool {
     indices.allSatisfy { i in
       let s = self[i]
-      return (0...86400).contains(s.time) && s.isValid && (i == 0 || self[i - 1].time < s.time)
+      // A compact copy may retain a single leading interpolation anchor before frame zero.
+      return ((i == 0 ? -86400.0 : 0)...86400).contains(s.time) && s.isValid
+        && (i == 0 || self[i - 1].time < s.time)
     }
   }
 

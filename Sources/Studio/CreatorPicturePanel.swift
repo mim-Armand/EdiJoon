@@ -162,7 +162,9 @@ struct CreatorPicturePanel: View {
   private func controls(_ clip: Clip, _ index: Int) -> some View {
     VStack(spacing: 4) {
       Picker("Adjustment", selection: $mode) {
-        ForEach(Mode.allCases, id: \.self) { section in Text(section.rawValue).tag(section) }
+        ForEach(Mode.allCases, id: \.self) { section in
+          Text(LocalizedStringKey(section.rawValue)).tag(section)
+        }
       }.pickerStyle(.segmented).labelsHidden().padding(.horizontal, 14).padding(.top, 4)
         .disabled(progress != nil)
         .onChange(of: mode) {
@@ -205,7 +207,7 @@ struct CreatorPicturePanel: View {
           Button("Cancel") { task?.cancel() }
         }.padding(.horizontal)
       } else {
-        if let message { Text(message).font(.footnote).padding(.horizontal) }
+        if let message { Text(LocalizedStringKey(message)).font(.footnote).padding(.horizontal) }
         let rendering = mode == .speed && draft == clip.picture
         Button(
           rendering
@@ -334,7 +336,9 @@ struct CreatorPicturePanel: View {
     guard available(clip), hold || plan.reverse || plan.speed != 1 else { return false }
     let length = resolvedPlan(clip).outputFrames(for: clip)
     let delta = length - clip.frames
-    guard length > 0, length <= studio.rate.frameLimit - clip.position else { return false }
+    guard !studio.retimeTouchesLinkedClips(clip, shiftLater: ripple && delta != 0), length > 0,
+      length <= studio.rate.frameLimit - clip.position
+    else { return false }
     if delta <= 0 { return true }
     return !studio.clips.contains { c in
       c.layer == clip.layer && c.position >= clip.end
@@ -368,7 +372,12 @@ struct CreatorPicturePanel: View {
           Toggle("Shift later clips on this track", isOn: $ripple)
         }
         if (hold || plan.speed != 1 || plan.reverse) && !canRender(clip) {
-          Text(CreatorPictureError.noSpace.localizedDescription).foregroundStyle(.orange)
+          if studio.retimeTouchesLinkedClips(clip, shiftLater: ripple && length != clip.frames) {
+            Text("Relink detached sound or ungroup affected clips before changing their timing.")
+              .foregroundStyle(.orange)
+          } else {
+            Text(CreatorPictureError.noSpace.localizedDescription).foregroundStyle(.orange)
+          }
         }
         Button("Reset speed") {
           plan = PictureRetime(holdLength: max(1, Int((3 * clip.rate.fps).rounded())))

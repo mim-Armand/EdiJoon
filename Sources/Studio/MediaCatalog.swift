@@ -68,7 +68,9 @@ struct MediaCatalog: Codable, Equatable, Sendable {
     var bin = ""
     var filter: Filter = .all
     var title: String {
-      [bin, filter == .all ? "" : filter.rawValue, text].filter { !$0.isEmpty }.joined(
+      [bin, filter == .all ? "" : NSLocalizedString(filter.rawValue, comment: ""), text].filter {
+        !$0.isEmpty
+      }.joined(
         separator: " · ")
     }
 

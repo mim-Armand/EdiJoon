@@ -24,7 +24,9 @@ struct CreatorMediaPanel: View {
       }
       Section {
         Picker("Playback", selection: $policy) {
-          ForEach(MediaPreviewCache.Policy.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+          ForEach(MediaPreviewCache.Policy.allCases, id: \.self) {
+            Text(LocalizedStringKey($0.rawValue)).tag($0)
+          }
         }.onChange(of: policy) { studio.refreshPlaybackSources() }
         if job == nil {
           Button("Build proxies for large videos", systemImage: "film.stack") { build() }
@@ -46,7 +48,9 @@ struct CreatorMediaPanel: View {
       Section {
         Picker("Storage limit", selection: $megabytes) {
           ForEach([0, 128, 256, 512, 1024, 2048, 4096], id: \.self) { amount in
-            Text(amount == 0 ? "Off" : format(amount * MediaPreviewCache.megabyte)).tag(amount)
+            Text(
+              amount == 0 ? String(localized: "Off") : format(amount * MediaPreviewCache.megabyte)
+            ).tag(amount)
           }
         }.disabled(job != nil).onChange(of: megabytes) {
           Task {
@@ -79,7 +83,8 @@ struct CreatorMediaPanel: View {
             await refresh()
             message =
               size.playing > 0
-              ? "Open proxies will be cleared when released." : "Generated files cleared."
+              ? String(localized: "Open proxies will be cleared when released.")
+              : String(localized: "Generated files cleared.")
           }
         }
       }
@@ -91,7 +96,7 @@ struct CreatorMediaPanel: View {
   private func build() {
     let movies = studio.library.values.filter(\.proxyCandidate)
     guard !movies.isEmpty else {
-      message = "No videos above 720p need proxies."
+      message = String(localized: "No videos above 720p need proxies.")
       return
     }
     total = movies.count
@@ -112,11 +117,13 @@ struct CreatorMediaPanel: View {
         studio.refreshPlaybackSources()
         await refresh()
         if Task.isCancelled {
-          message = "Stopped. Finished proxies are available."
+          message = String(localized: "Stopped. Finished proxies are available.")
         } else if failures == 0 {
-          message = "Proxies ready within the storage limit."
+          message = String(localized: "Proxies ready within the storage limit.")
         } else {
-          message = "\(failures) videos need originals. Check the storage limit and source format."
+          message = String(
+            localized:
+              "\(failures) videos need originals. Check the storage limit and source format.")
         }
       }
     }

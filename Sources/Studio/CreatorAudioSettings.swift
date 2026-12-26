@@ -35,6 +35,14 @@ struct CreatorAudioSettings: Codable, Hashable, Sendable {
       && [noise, sibilance, room, compression].allSatisfy { (0...1).contains($0) }
   }
 
+  func decibels(at second: Double) -> Double {
+    guard let first = points.first, let last = points.last else { return 0 }
+    let a = points.last { $0.second <= second } ?? first
+    let b = points.first { $0.second >= second } ?? last
+    guard b.second > a.second else { return a.dB }
+    return a.dB + (b.dB - a.dB) * (second - a.second) / (b.second - a.second)
+  }
+
   mutating func put(_ point: VolumePoint, tolerance: Double) {
     guard point.valid else { return }
     points.removeAll { abs($0.second - point.second) <= tolerance }

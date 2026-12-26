@@ -115,6 +115,12 @@ private final class VoiceTakeWriter: Sendable {
 
   func record(limit: Double) {
     guard !recording, countdown == nil, url == nil else { return }
+    #if os(iOS)
+      if AVAudioSession.sharedInstance().mode == .videoRecording {
+        problem = String(localized: "Stop screen recording before recording a voiceover.")
+        return
+      }
+    #endif
     problem = nil
     countdown = 3
     work = Task {
@@ -179,8 +185,8 @@ private final class VoiceTakeWriter: Sendable {
         }
       } catch is CancellationError {
       } catch {
-        problem = error.localizedDescription
         discard()
+        problem = error.localizedDescription
       }
     }
   }
@@ -233,8 +239,7 @@ private final class VoiceTakeWriter: Sendable {
     guard let url else { return }
     do {
       #if os(iOS)
-        try AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
-        try AVAudioSession.sharedInstance().setActive(true)
+        try AVAudioSession.sharedInstance().prepareEditorPlayback()
       #endif
       let player = try AVAudioPlayer(contentsOf: url)
       guard player.play() else { throw VoiceoverFailure.unavailable }

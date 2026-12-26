@@ -14,7 +14,7 @@ struct PictureRetime: Equatable, Sendable {
   }
 
   /// Keep the mix fully editable. For trimmed envelopes, interpolate at
-  /// the cut in linear amplitude, just as the playback tap does.
+  /// the cut in decibels, just as the playback tap does.
   func remapAudio(_ clip: Clip) -> CreatorAudioSettings {
     guard hold == nil, clip.hasAudio else { return .init() }
     var mix = clip.audio
@@ -24,12 +24,7 @@ struct PictureRetime: Equatable, Sendable {
     let end = start + clip.duration
     let duration = Double(outputFrames(for: clip)) / clip.rate.fps
     func at(_ t: Double) -> VolumePoint {
-      let a = points.last { $0.second <= t } ?? first
-      let b = points.first { $0.second >= t } ?? last
-      guard a.second < b.second else { return VolumePoint(second: t, dB: a.dB) }
-      let f = (t - a.second) / (b.second - a.second)
-      let gain = (1 - f) * pow(10, a.dB / 20) + f * pow(10, b.dB / 20)
-      return VolumePoint(second: t, dB: min(12, max(-60, 20 * log10(gain))))
+      VolumePoint(second: t, dB: mix.decibels(at: t))
     }
     var visible = points.filter { $0.second >= start && $0.second <= end }
     if first.second < start && visible.first?.second != start {
@@ -59,10 +54,12 @@ struct PictureRetime: Equatable, Sendable {
     func visibleTimes(_ original: [Double]) -> [Double] {
       if freeze { return [first + Double(hold ?? 0) / clip.rate.fps] }
       var times = original.filter { $0 >= first && $0 <= last }
-      if let start = original.first, start < first, times.first != first {
-        times.insert(first, at: 0)
+      if let lead = original.last(where: { $0 < first }), times.first != first {
+        times.insert(outputTime(lead).magnitude <= 86400 ? lead : first, at: 0)
       }
-      if let end = original.last, end > last, times.last != last { times.append(last) }
+      if let tail = original.first(where: { $0 > last }), times.last != last {
+        times.append(outputTime(tail).magnitude <= 86400 ? tail : last)
+      }
       return times
     }
     if var keys = picture.keyframes, !keys.isEmpty {
@@ -92,6 +89,16 @@ struct PictureRetime: Equatable, Sendable {
 }
 
 extension Studio {
+  func retimeTouchesLinkedClips(_ clip: Clip, shiftLater: Bool) -> Bool {
+    func linked(_ c: Clip) -> Bool {
+      guard let entry = editing.items[c.id] else { return false }
+      return entry.sync != nil || entry.group != nil
+    }
+    return linked(clip)
+      || (shiftLater
+        && clips.contains { $0.layer == clip.layer && $0.position >= clip.end && linked($0) })
+  }
+
   /// Generated recordings are ordinary library assets, so existing playback,
   /// trimming, export and portable packaging all address the same exact frames.
   @discardableResult
@@ -100,7 +107,8 @@ extension Studio {
     ripple: Bool, revision expected: UInt64
   ) -> Bool {
     let frames = plan.outputFrames(for: clip)
-    guard revision == expected, unlocked(clip.layer), !source.isOffline, source.hasVideo,
+    guard !retimeTouchesLinkedClips(clip, shiftLater: ripple && frames != clip.frames),
+      revision == expected, unlocked(clip.layer), !source.isOffline, source.hasVideo,
       frames > 0, frames <= rate.frameLimit - clip.position,
       source.frameCount(at: rate) >= frames, library.count < 4096, nextSourceID < Int(Int32.max),
       let index = clips.firstIndex(where: { $0.id == clip.id })
@@ -122,13 +130,24 @@ extension Studio {
       id: clip.id, art: art, title: source.name, duration: Double(frames) / rate.fps,
       gain: clip.gain, position: clip.position, layer: clip.layer, look: clip.look,
       sourceFrames: source.frameCount(at: rate), media: source, rate: rate, fadeIn: fadeIn,
-      fadeOut: hasSound ? min(frames - fadeIn, clip.fadeOut) : 0, content: content,
-      picture: picture,
+      fadeOut: hasSound ? min(frames - fadeIn, clip.fadeOut) : 0,
+      crossfade: hasSound ? clip.crossfade : 0, content: content, picture: picture,
       mutedGain: clip.mutedGain)
     state.items[clip.id, default: ClipOptions()].content = content
     state.items[clip.id]?.sync = nil
     state.items[clip.id]?.picture = picture
     state.items[clip.id]?.audio = hasSound ? plan.remapAudio(clip) : .init()
+    if var notes = state.notes {
+      // The new recording starts at zero and may run in the opposite direction.
+      for i in notes.indices where notes[i].clipID == clip.id {
+        let old = max(0, min(clip.frames - 1, notes[i].frame - clip.position))
+        let mapped = min(
+          frames - 1, Int((Double(old) * Double(frames) / Double(clip.frames)).rounded()))
+        notes[i].sourceFrame = plan.hold != nil ? 0 : (plan.reverse ? frames - 1 - mapped : mapped)
+      }
+      state.notes = notes
+      state.followNotes(previous: clips, updated: next)
+    }
     sources[art] = source
     nextSourceID += 1
     guard applyScene(next, state: state, target: clip.id) else {
@@ -174,9 +193,15 @@ actor PictureRetimer {
         withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid)
     else { throw CreatorPictureError.incompatible }
     target.naturalTimeScale = max(1, 48000 / rate.numerator) * rate.numerator
-    try target.insertTimeRange(available, of: video, at: .zero)
-    target.scaleTimeRange(
-      CMTimeRange(start: .zero, duration: available.duration), toDuration: duration)
+    // Preserve any empty lead or tail in the source. Stretching just the
+    // available picture to fill an audio-led recording changes sync.
+    let offset = motion ? available.start - source.start : .zero
+    try target.insertTimeRange(available, of: video, at: offset)
+    let span = motion ? source.duration : available.duration
+    if offset + available.duration < span {
+      target.insertEmptyTimeRange(CMTimeRange(start: offset + available.duration, end: span))
+    }
+    target.scaleTimeRange(CMTimeRange(start: .zero, duration: span), toDuration: duration)
     let (natural, transform) = try await video.load(.naturalSize, .preferredTransform)
     guard let geometry = VideoGeometry(size: natural, transform: transform) else {
       throw CreatorPictureError.incompatible

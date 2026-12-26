@@ -84,6 +84,10 @@ enum CaptionFile {
     return result.sorted { $0.start < $1.start }
   }
 
+  static func track(_ items: [TextOverlay], language: String) -> [TextOverlay] {
+    items.filter { $0.kind == .caption && ($0.language ?? "") == language }
+  }
+
   static func encode(_ items: [TextOverlay], format: Format, rate: FrameRate) -> String {
     func time(_ frame: Int) -> String {
       let n = Int((Double(frame) * 1000 / rate.fps).rounded())

@@ -53,6 +53,7 @@ struct EditingState: Codable, Equatable, Sendable {
   var comparisons: [SavedStill]?
   var sequences: [AlternateCut]?
   var sequenceName: String?
+  var sequenceID: UUID?
   var hasChanges: Bool { self != EditingState() }
 
   func validate(clips: [Clip], rate: FrameRate) throws {
@@ -232,6 +233,13 @@ extension Studio {
         next.selection =
           range.lowerBound < last ? range.lowerBound..<min(last, range.upperBound) : nil
       }
+      if next.comparisons?.isEmpty == true { next.comparisons = nil }
+      if next.notes?.isEmpty == true { next.notes = nil }
+      if next.sequences?.isEmpty != false {
+        next.sequences = nil
+        next.sequenceID = nil
+        if next.sequenceName == "Main" { next.sequenceName = nil }
+      }
       editing = next
       states[token] = next
     }
@@ -290,11 +298,19 @@ extension Studio {
     guard success else { return false }
     playing = false
     if opening {
+      var remapped = [Int: Int]()
       for i in proposed.indices where proposed[i].id > Int(UInt32.max) - 4096 {
         var segment = EJSegment()
         if EJCutRead(timeline, i, &segment), Int(segment.id) != proposed[i].id {
+          remapped[proposed[i].id] = Int(segment.id)
           state.items[Int(segment.id)] = state.items.removeValue(forKey: proposed[i].id)
         }
+      }
+      if !remapped.isEmpty, var notes = state.notes {
+        for i in notes.indices {
+          if let id = notes[i].clipID, let newID = remapped[id] { notes[i].clipID = newID }
+        }
+        state.notes = notes
       }
     }
     let parked = time

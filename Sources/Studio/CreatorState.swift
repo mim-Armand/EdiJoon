@@ -102,6 +102,7 @@ struct AlternateCut: Codable, Equatable, Identifiable, Sendable {
     state.masterGain = gain
     state.customCanvas = custom
     state.sequenceName = name
+    state.sequenceID = id
   }
 
   var isValid: Bool {
@@ -150,7 +151,7 @@ extension EditingState {
         $0.jpeg.count <= 1_500_000 && $0.title.count <= 128 && !$0.jpeg.isEmpty
       }
       && cuts.count <= 24 && Set(cuts.map(\.id)).count == cuts.count && cuts.allSatisfy(\.isValid)
-      && (sequenceName?.count ?? 0) <= 100
+      && (sequenceName?.count ?? 0) <= 100 && !cuts.contains { $0.id == sequenceID }
   }
   mutating func rescaleNotes(from: FrameRate, to: FrameRate) {
     func scale(_ n: Int) -> Int {
@@ -220,6 +221,7 @@ extension Studio {
     state.sequences =
       (state.sequences ?? []) + [AlternateCut(studio: self, name: label, empty: empty)]
     state.sequenceName = state.sequenceName ?? "Main"
+    state.sequenceID = state.sequenceID ?? UUID()
     state.library = library.keys.sorted()
     return setState(state)
   }
@@ -235,6 +237,7 @@ extension Studio {
     guard records.count == next.clips.count else { return false }
     var state = editing
     cuts[i] = AlternateCut(studio: self, name: state.sequenceName ?? "Main")
+    if let current = state.sequenceID { cuts[i].id = current }
     state.catalog.rescale(from: rate, to: clock)
     next.fill(&state)
     state.library = media.keys.sorted()

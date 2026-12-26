@@ -97,6 +97,48 @@ import Testing
   #expect(CaptionFile.merge(first, other) == nil)
 }
 
+@Test @MainActor func creatorAudioSilentSpeechChunksPreserveWordsAndReportFailures() async throws {
+  let domain = "kAFAssistantErrorDomain"
+  var words = [SpeechCaptioning.Word(value: "Before.", start: 0, duration: 1)]
+  words += try await SpeechCaptioning.chunk { throw NSError(domain: domain, code: 1110) }
+  words += try await SpeechCaptioning.chunk { [.init(value: "After.", start: 100, duration: 1)] }
+  let cues = SpeechCaptioning.cues(
+    words, interval: 0..<3100, rate: .standard, speaker: "", language: "en")
+  #expect(cues.map(\.displayText) == ["Before.", "After."])
+  #expect(cues.last?.start == 3000)
+  #expect(cues.first?.speaker == nil)
+  for failure in [
+    NSError(domain: domain, code: 1101), NSError(domain: domain, code: 1700),
+    NSError(domain: NSURLErrorDomain, code: 1110),
+  ] {
+    do {
+      _ = try await SpeechCaptioning.chunk { throw failure }
+      Issue.record("Speech failure was incorrectly treated as silence")
+    } catch {
+      #expect((error as NSError) == failure)
+    }
+  }
+}
+
+@Test func creatorAudioCaptionFilesExportOnlySelectedTrack() {
+  var english = TextOverlay.make(.caption, from: 0, to: 30, text: "Hello")
+  english.language = "en"
+  english.burn = false
+  var spanish = TextOverlay.make(.caption, from: 0, to: 30, text: "Hola")
+  spanish.language = "es"
+  let untagged = TextOverlay.make(.caption, from: 0, to: 30, text: "Bonjour")
+  let items = [
+    english, spanish, untagged, TextOverlay.make(.title, from: 0, to: 30, text: "Title"),
+  ]
+  #expect(CaptionFile.track(items, language: "") == [untagged])
+  for format in CaptionFile.Format.allCases {
+    let file = CaptionFile.encode(
+      CaptionFile.track(items, language: "en"), format: format, rate: .standard)
+    #expect(file.contains("Hello"))
+    #expect(!file.contains("Hola") && !file.contains("Bonjour") && !file.contains("Title"))
+  }
+}
+
 @Test func creatorAudioTrimmedClipKeepsVolumeCurveAtSourceTime() async throws {
   let studio = Studio(independent: true, empty: true)
   try studio.importMedia([try await MediaFixtures.audio()])

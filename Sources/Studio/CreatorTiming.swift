@@ -68,7 +68,9 @@ enum CreatorClock {
     guard (1...4).contains(parts.count), rate.isValid, end > 0 else { return nil }
     var values = [Int]()
     for word in parts {
-      guard !word.isEmpty, word.count <= 9, word.allSatisfy({ $0.wholeNumberValue != nil }) else {
+      guard !word.isEmpty, word.count <= 9,
+        word.allSatisfy({ (0...9).contains($0.wholeNumberValue ?? -1) })
+      else {
         return nil
       }
       values.append(word.reduce(0) { $0 * 10 + ($1.wholeNumberValue ?? 0) })

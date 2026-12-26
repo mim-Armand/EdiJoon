@@ -28,7 +28,9 @@ struct SourceTrackPanel: View {
         if !tracks.sound.isEmpty {
           Section("Audio and language") {
             Picker("Routing", selection: $channels) {
-              ForEach(SourceTracks.Routing.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+              ForEach(SourceTracks.Routing.allCases, id: \.self) {
+                Text(LocalizedStringKey($0.rawValue)).tag($0)
+              }
             }
             if channels == .original {
               Picker("Track", selection: $sound) {
@@ -71,7 +73,8 @@ struct SourceTrackPanel: View {
         loading = false
       }.onDisappear { work?.cancel() }
   }
-  private func channelPicker(_ label: String, selection: Binding<SourceTracks.Channel>) -> some View
+  private func channelPicker(_ label: LocalizedStringKey, selection: Binding<SourceTracks.Channel>)
+    -> some View
   {
     Picker(label, selection: selection) {
       ForEach(tracks.choices, id: \.self) { choice in
@@ -100,7 +103,7 @@ struct SourceTrackPanel: View {
         guard identity == studio.projectID else { return }
         try studio.addMedia([version], toLibraryOnly: true)
         keep = true
-        message = "Added \(version.name) to Media library."
+        message = String(localized: "Added \(version.name) to Media library.")
       } catch is CancellationError {} catch { message = error.localizedDescription }
     }
   }

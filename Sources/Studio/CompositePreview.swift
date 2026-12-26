@@ -105,8 +105,10 @@ struct CompositePreview: View {
           Rectangle().frame(height: 1).foregroundStyle(.white.opacity(0.35))
         }
       }.frame(width: canvas.width, height: canvas.height).clipped()
-    }.aspectRatio(studio.pictureCanvas, contentMode: .fit)
-      .accessibilityElement(children: .combine)
+    }.environment(\.layoutDirection, .leftToRight).aspectRatio(
+      studio.pictureCanvas, contentMode: .fit
+    )
+    .accessibilityElement(children: .combine)
   }
 
   private func picture(_ c: Clip, index: Int, canvas: CGSize) -> some View {

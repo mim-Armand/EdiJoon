@@ -78,6 +78,21 @@ enum SpeechCaptioning {
     return items
   }
 
+  // SFSpeechRecognitionTask documents this exact domain/code for a request
+  // that contained no recognizable speech. A silent interval contributes no
+  // cues. Transport, authorization and other recognition errors still fail.
+  @MainActor
+  static func chunk(_ recognize: () async throws -> [Word]) async throws -> [Word] {
+    do {
+      return try await recognize()
+    } catch let error as NSError
+      where error.domain == "kAFAssistantErrorDomain" && error.code == 1110
+    {
+      try Task.checkCancellation()
+      return []
+    }
+  }
+
   @MainActor
   private static func recognize(_ url: URL, with recognizer: SFSpeechRecognizer, local: Bool)
     async throws -> [Word]
@@ -89,14 +104,14 @@ enum SpeechCaptioning {
     request.addsPunctuation = true
     let results = AsyncThrowingStream<[Word], Error> { continuation in
       let task = recognizer.recognitionTask(with: request) { result, error in
-        if let result, result.isFinal {
+        if let error {
+          continuation.finish(throwing: error)
+        } else if let result, result.isFinal {
           let words = result.bestTranscription.segments.map {
             Word(value: $0.substring, start: $0.timestamp, duration: $0.duration)
           }
           continuation.yield(words)
           continuation.finish()
-        } else if let error {
-          continuation.finish(throwing: error)
         }
       }
       continuation.onTermination = { _ in task.cancel() }
@@ -148,7 +163,9 @@ enum SpeechCaptioning {
         to: temp, options: ExportOptions(container: .wav), range: offset..<end
       ) { _ in }
       try Task.checkCancellation()
-      let words = try await recognize(temp, with: recognizer, local: local)
+      let words = try await chunk {
+        try await recognize(temp, with: recognizer, local: local)
+      }
       let items = cues(
         words, interval: (clip.position + offset)..<(clip.position + end), rate: clock,
         speaker: speaker, language: language)
@@ -255,7 +272,6 @@ struct SpeechCaptionPanel: View {
     }.formStyle(.grouped).navigationTitle("Transcribe speech")
       .onAppear {
         id = clips.first { $0.id == studio.selectedClip?.id }?.id ?? clips.first?.id
-        if let c = selected { speaker = studio.editing.tracks[c.layer].name }
         if let locale = SFSpeechRecognizer(locale: Locale.current)?.locale {
           language = locale.identifier
         }
@@ -263,7 +279,7 @@ struct SpeechCaptionPanel: View {
       .onChange(of: language) { network = false }
       .onChange(of: id) {
         network = false
-        if let c = selected { speaker = studio.editing.tracks[c.layer].name }
+        speaker = ""
       }
       .confirmationDialog("Allow Apple to process this clip’s audio?", isPresented: $confirm) {
         Button("Allow for this clip") { transcribe(local: false) }

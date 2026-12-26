@@ -1234,3 +1234,11 @@
 "iPhone" = "iPhone";
 "← →   Step     Space   Play     M   Move     B   Split     K   Mark" = "← →   Avanzar     Espacio   Reproducir     M   Mover     B   Dividir     K   Marcar";
 "≈ " = "≈ ";
+"Whole source files keep their metadata, which can include locations." = "Los archivos completos conservan sus metadatos, que pueden incluir la ubicación.";
+"Relink detached sound or ungroup affected clips before changing their timing." = "Vuelve a vincular el audio separado o desagrupa los clips afectados antes de cambiar su duración.";
+"Remove only the marked frames" = "Eliminar solo los fotogramas marcados";
+"Stop screen recording before recording a voiceover." = "Detén la grabación de pantalla antes de grabar una narración.";
+"These sizes show memory use. Manage files on disk in Capture & proxies." = "Estos tamaños indican el uso de memoria. Gestiona los archivos en disco en Captura y proxies.";
+"Clear previews from memory" = "Borrar previsualizaciones de la memoria";
+"Choose one clip containing this interval and request a volume change or removal." = "Elige un clip que contenga este intervalo y pide cambiar el volumen o eliminarlo.";
+"Only frames %lld–%lld" = "Solo fotogramas %lld–%lld";

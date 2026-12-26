@@ -1,4 +1,5 @@
 import AVFoundation
+import Darwin
 import SwiftUI
 
 #if os(macOS)
@@ -18,8 +19,11 @@ struct CaptureStopBadge: View {
         Button {
           take.stop()
         } label: {
-          Label(take.finishing ? "Saving…" : "Stop recording", systemImage: "stop.circle.fill")
-            .foregroundStyle(.white).padding(12).background(.red, in: .capsule)
+          Label(
+            take.finishing ? String(localized: "Saving…") : String(localized: "Stop recording"),
+            systemImage: "stop.circle.fill"
+          )
+          .foregroundStyle(.white).padding(12).background(.red, in: .capsule)
         }.buttonStyle(.plain).disabled(take.finishing).padding(8)
           .onChange(of: studio.projectID) { take.stop() }
           .onDisappear { take.stop() }
@@ -37,11 +41,89 @@ private enum CaptureFailure: LocalizedError {
   case access, unavailable, interrupted, changed
   var errorDescription: String? {
     switch self {
-    case .access: "Allow access in Privacy & Security to use this input."
-    case .changed: "Project changed. Open Record to library to recover this take."
-    case .unavailable: "This input is unavailable. Check the device and try again."
-    case .interrupted: "Recording was interrupted. Check available storage and try again."
+    case .access: String(localized: "Allow access in Privacy & Security to use this input.")
+    case .changed:
+      String(localized: "Project changed. Open Record to library to recover this take.")
+    case .unavailable:
+      String(localized: "This input is unavailable. Check the device and try again.")
+    case .interrupted:
+      String(localized: "Recording was interrupted. Check available storage and try again.")
     }
+  }
+}
+
+/// Only the UUID of a completed take is stored. Do not search the rest of the
+/// media collection for candidates, or trust paths supplied by a saved file.
+struct PendingTakeManifest {
+  let root: URL
+  private var media: URL { root.appendingPathComponent("Media", isDirectory: true) }
+  private var manifest: URL { root.appendingPathComponent("PendingTakes.json") }
+
+  private func directory(_ folder: URL) -> UUID? {
+    guard let id = UUID(uuidString: folder.lastPathComponent),
+      folder.path == media.appendingPathComponent(id.uuidString).path
+    else { return nil }
+    for directory in [root, media, folder] {
+      guard
+        let props = try? directory.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey]),
+        props.isDirectory == true, props.isSymbolicLink == false
+      else { return nil }
+    }
+    return id
+  }
+
+  private func isCapture(_ url: URL) -> Bool {
+    (url.pathExtension == "mov" && url.lastPathComponent.hasPrefix("Camera "))
+      || (url.pathExtension == "mp4" && url.lastPathComponent.hasPrefix("Screen "))
+  }
+
+  private func isFile(_ url: URL, allowEmpty: Bool = false) -> Bool {
+    guard
+      let props = try? url.resourceValues(forKeys: [
+        .isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey,
+      ]),
+      props.isRegularFile == true, props.isSymbolicLink == false
+    else { return false }
+    return allowEmpty || (props.fileSize ?? 0) > 0
+  }
+
+  func read() -> [URL] {
+    guard isFile(manifest), let data = try? Data(contentsOf: manifest),
+      let ids = try? JSONDecoder().decode([UUID].self, from: data)
+    else { return [] }
+    var seen = Set<UUID>()
+    return ids.compactMap { id in
+      let folder = media.appendingPathComponent(id.uuidString, isDirectory: true)
+      guard seen.insert(id).inserted, directory(folder) == id,
+        let children = try? FileManager.default.contentsOfDirectory(
+          at: folder, includingPropertiesForKeys: nil),
+        children.count == 1, let url = children.first, isCapture(url), isFile(url)
+      else { return nil }
+      return url
+    }
+  }
+
+  func save(_ files: [URL]) throws {
+    let ids: [UUID] = files.compactMap { url in
+      guard isCapture(url), isFile(url) else { return nil }
+      return directory(url.deletingLastPathComponent())
+    }
+    let data = try JSONEncoder().encode(ids)
+    #if os(iOS)
+      try data.write(to: manifest, options: [.atomic, .completeFileProtectionUnlessOpen])
+    #else
+      try data.write(to: manifest, options: .atomic)
+      try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: manifest.path)
+    #endif
+  }
+
+  /// The capture framework reported failure. Remove just its own destination,
+  /// then remove the UUID directory only if empty. Never recursively delete.
+  func discardFailed(_ url: URL) {
+    let folder = url.deletingLastPathComponent()
+    guard directory(folder) != nil, isCapture(url) else { return }
+    if isFile(url, allowEmpty: true) { _ = unlink(url.path) }
+    _ = rmdir(folder.path)
   }
 }
 
@@ -49,21 +131,33 @@ private enum CaptureFailure: LocalizedError {
 /// Never add it to a different document without an explicit choice.
 @MainActor private final class PendingTakes: ObservableObject {
   static let shared = PendingTakes()
-  @Published private(set) var files = [URL]()
+  private let manifest: PendingTakeManifest
+  @Published private(set) var files: [URL]
   private var importing = Set<URL>()
+
+  private init() {
+    let manifest = PendingTakeManifest(root: CreatorFiles.root)
+    self.manifest = manifest
+    files = manifest.read()
+  }
+
+  func discardFailed(_ url: URL) {
+    guard !files.contains(url), !importing.contains(url) else { return }
+    manifest.discardFailed(url)
+  }
 
   func add(_ url: URL, studio: Studio?, project: UUID?) async throws {
     guard importing.insert(url).inserted else { throw CaptureFailure.unavailable }
     defer { importing.remove(url) }
-    do {
-      let media = try await MediaSource.open(url)
-      guard let studio, studio.projectID == project else { throw CaptureFailure.changed }
-      try studio.addMedia([media], toLibraryOnly: true)
-      files.removeAll { $0 == url }
-    } catch {
-      if !files.contains(url) { files.append(url) }
-      throw error
-    }
+    // The recorder has finalized its container. Journal it before the first
+    // suspension, including when the original document has already closed.
+    if !files.contains(url) { files.append(url) }
+    try manifest.save(files)
+    let media = try await MediaSource.open(url)
+    guard let studio, studio.projectID == project else { throw CaptureFailure.changed }
+    try studio.addMedia([media], toLibraryOnly: true)
+    files.removeAll { $0 == url }
+    try manifest.save(files)
   }
 }
 
@@ -144,7 +238,8 @@ private enum MediaInputs {
         }
         let filter = SCContentFilter(display: target, excludingWindows: [])
         let config = SCStreamConfiguration()
-        let scale = min(1, 3840 / Double(max(1, max(target.width, target.height))))
+        let scale = min(
+          Double(filter.pointPixelScale), 3840 / Double(max(1, max(target.width, target.height))))
         config.width = max(2, Int(Double(target.width) * scale / 2) * 2)
         config.height = max(2, Int(Double(target.height) * scale / 2) * 2)
         config.minimumFrameInterval = CMTime(value: 1, timescale: 30)
@@ -153,6 +248,10 @@ private enum MediaInputs {
         if let microphone, !microphone.isEmpty { config.microphoneCaptureDeviceID = microphone }
         let source = SCStream(filter: filter, configuration: config, delegate: self)
         let settings = SCRecordingOutputConfiguration()
+        guard settings.availableOutputFileTypes.contains(.mp4) else {
+          throw CaptureFailure.unavailable
+        }
+        settings.outputFileType = .mp4
         settings.outputURL = destination
         let output = SCRecordingOutput(configuration: settings, delegate: self)
         try source.addRecordingOutput(output)
@@ -177,6 +276,7 @@ private enum MediaInputs {
         if Task.isCancelled || studio.projectID != project { stop() }
       }
     } catch {
+      PendingTakes.shared.discardFailed(destination)
       reset()
       throw error
     }
@@ -206,11 +306,17 @@ private enum MediaInputs {
     finishing = true
     do {
       try await PendingTakes.shared.add(file, studio: owner, project: project)
-      message = "Screen recording saved in Media library."
+      message = String(localized: "Screen recording saved in Media library.")
       reset()
-    } catch { fail(error) }
+    } catch {
+      // This is a completed take. An import or manifest error must never
+      // trigger cleanup of the recording, even if its journal write failed.
+      message = error.localizedDescription
+      reset()
+    }
   }
   private func fail(_ error: Error) {
+    if let url { PendingTakes.shared.discardFailed(url) }
     message = error.localizedDescription
     reset()
   }
@@ -408,8 +514,7 @@ struct MediaCapturePanel: View {
   @State private var mic = ""
   @State private var microphones: [String: String] = [:]
   @State private var cameras: [String: String] = [:]
-  @State private var feed = CameraFeed()
-  @State private var prepared = false
+  @State private var feed: CameraFeed?
   @State private var preparing: Task<Void, Never>?
   @State private var recording = false
   @State private var saving = false
@@ -447,7 +552,7 @@ struct MediaCapturePanel: View {
             }
           }
         #endif
-      }.disabled(preparing != nil || prepared || recording || saving || screen.recording)
+      }.disabled(preparing != nil || feed != nil || recording || saving || screen.recording)
       if studio.clips.first?.media == nil && !studio.clips.isEmpty {
         Text("Saving your first take replaces the sample reel. Undo returns to the sample.")
           .foregroundStyle(.secondary)
@@ -464,7 +569,7 @@ struct MediaCapturePanel: View {
                 do {
                   try await inbox.add(file, studio: studio, project: id)
                   screen.message = nil
-                  message = "Recording added to Media library."
+                  message = String(localized: "Recording added to Media library.")
                 } catch { message = error.localizedDescription }
               }
             } label: {
@@ -513,16 +618,17 @@ struct MediaCapturePanel: View {
       }
       .onDisappear {
         preparing?.cancel()
-        if mode == 0 { feed.stop(close: true) }
+        feed?.stop(close: true)
+        feed = nil
         #if os(iOS)
-          if mode == 1 && !screen.recording { MediaInputs.releaseMic() }
+          if !screen.recording { MediaInputs.releaseMic() }
         #endif
       }
   }
 
   @ViewBuilder private var cameraControls: some View {
     Section {
-      if prepared {
+      if let feed {
         CameraPreview(session: feed.session).frame(height: 215).background(.black)
           .accessibilityLabel("Camera preview")
         if recording {
@@ -534,7 +640,7 @@ struct MediaCapturePanel: View {
           Button("Record camera", systemImage: "record.circle") { record() }
           Button("Change inputs") {
             feed.stop(close: true)
-            prepared = false
+            self.feed = nil
           }
         }
       } else {
@@ -542,16 +648,18 @@ struct MediaCapturePanel: View {
           message = ""
           preparing = Task {
             defer { preparing = nil }
+            let next = await Task.detached(priority: .userInitiated) { CameraFeed() }.value
+            guard !Task.isCancelled else { return }
             do {
-              try await feed.prepare(camera: camera, mic: microphoneEnabled ? mic : nil)
+              try await next.prepare(camera: camera, mic: microphoneEnabled ? mic : nil)
               guard !Task.isCancelled else {
-                feed.stop(close: true)
+                next.stop(close: true)
                 return
               }
-              prepared = true
+              feed = next
             } catch {
               message = error.localizedDescription
-              feed.stop(close: true)
+              next.stop(close: true)
             }
           }
         }.disabled(camera.isEmpty || preparing != nil)
@@ -614,6 +722,7 @@ struct MediaCapturePanel: View {
   }
 
   private func record() {
+    guard let feed else { return }
     do {
       let file = try CreatorFiles.newFile(
         ext: "mov", stem: "Camera \(Date.now.formatted(date:.abbreviated,time:.shortened))")
@@ -627,8 +736,9 @@ struct MediaCapturePanel: View {
             saving = false
           }
           do {
+            if case .failure = result { inbox.discardFailed(file) }
             try await inbox.add(result.get(), studio: studio, project: project)
-            message = "Camera recording saved in Media library."
+            message = String(localized: "Camera recording saved in Media library.")
           } catch { message = error.localizedDescription }
         }
       }

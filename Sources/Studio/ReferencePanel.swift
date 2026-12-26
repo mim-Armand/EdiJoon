@@ -15,6 +15,13 @@ enum CreatorRender {
   }
 
   static func image(_ snapshot: ProjectSnapshot, full: Bool) async throws -> Data {
+    for c in snapshot.clips where c.contains(snapshot.playhead) && c.hasVideo && !c.trackHidden {
+      if let source = c.media,
+        source.isOffline || !FileManager.default.isReadableFile(atPath: source.url.path)
+      {
+        throw MissingMedia(id: c.art, name: source.name)
+      }
+    }
     let mix = try await MediaComposer().build(
       snapshot.clips, format: snapshot.format, exporting: true)
     guard let video = mix.videoComposition else { throw CocoaError(.fileReadUnsupportedScheme) }
@@ -75,6 +82,10 @@ struct ReferencePanel: View {
   @State private var stored: CGImage?
   @State private var note = ""
   @State private var error = ""
+  private struct ShuttleKey: Equatable {
+    let rate: Double
+    let player: ObjectIdentifier?
+  }
   @State private var speed = 0.0
   @State private var player: AVPlayer?
   @State private var saving = false
@@ -92,7 +103,8 @@ struct ReferencePanel: View {
     } else {
       MediaPicture(
         frame: ReelFrame(studio.playheadFrame, in: studio.clips, lookup: studio.lookup),
-        quality: .viewer, trackingEdge: true)
+        quality: .viewer, trackingEdge: true
+      ).aspectRatio(studio.pictureCanvas, contentMode: .fit)
     }
   }
   @ViewBuilder private var viewer: some View {
@@ -126,7 +138,10 @@ struct ReferencePanel: View {
         viewer.environment(\.layoutDirection, .leftToRight)
         if selectedImage != nil {
           Toggle("Wipe comparison", isOn: $wipe).toggleStyle(.switch)
-          if wipe { Slider(value: $split).accessibilityLabel("Wipe position") }
+          if wipe {
+            Slider(value: $split).accessibilityLabel("Wipe position").environment(
+              \.layoutDirection, .leftToRight)
+          }
         }
         Text(CreatorClock.display(studio.playheadFrame, rate: studio.rate)).font(
           .title3.monospacedDigit())
@@ -151,7 +166,7 @@ struct ReferencePanel: View {
                   in: .rect(cornerRadius: 9))
             }.buttonStyle(.plain).accessibilityLabel(rate == 0 ? "Pause" : "Shuttle \(rate) times")
           }
-        }
+        }.environment(\.layoutDirection, .leftToRight)
         HStack {
           Button("Previous marker", systemImage: "backward.end") {
             speed = 0
@@ -219,7 +234,9 @@ struct ReferencePanel: View {
           } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
         }
       }
-      .task(id: speed) { await shuttle(speed) }
+      .task(id: ShuttleKey(rate: speed, player: player.map(ObjectIdentifier.init))) {
+        await shuttle(speed)
+      }
       .fileExporter(
         isPresented: $presenting, document: file, contentType: .png,
         defaultFilename: "Frame-\(studio.playheadFrame)"
@@ -237,6 +254,13 @@ struct ReferencePanel: View {
     let start = ContinuousClock.now
     let playback = rate > 0 ? player : nil
     if let playback {
+      #if os(iOS)
+        do { try AVAudioSession.sharedInstance().prepareEditorPlayback() } catch {
+          self.error = error.localizedDescription
+          speed = 0
+          return
+        }
+      #endif
       await playback.seek(
         to: studio.rate.time(initial), toleranceBefore: .zero, toleranceAfter: .zero)
       guard !Task.isCancelled else { return }

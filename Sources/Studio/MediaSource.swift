@@ -316,7 +316,8 @@ struct ImportBatch: Sendable {
         }
         try Task.checkCancellation()
         guard startingProject == studio.projectID, startingRevision == studio.revision else {
-          problem = "The timeline changed during import. Please choose the files again."
+          problem = String(
+            localized: "The timeline changed during import. Please choose the files again.")
           return
         }
         if !batch.sources.isEmpty {

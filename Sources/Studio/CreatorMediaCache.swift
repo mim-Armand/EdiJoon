@@ -92,6 +92,15 @@ actor MediaPreviewCache {
     else { return }
     for item in entries {
       let name = item.deletingPathExtension().lastPathComponent
+      if item.pathExtension == "mov", name.first == ".",
+        UUID(uuidString: String(name.dropFirst())) != nil,
+        let props = try? item.resourceValues(forKeys: keys), props.isRegularFile == true,
+        props.isSymbolicLink == false
+      {
+        // Only abandoned proxy exports use hidden UUID names. Index runs before the first writer.
+        try? FileManager.default.removeItem(at: item)
+        continue
+      }
       guard name.count == 64, name.allSatisfy(\.isHexDigit),
         let kind = Kind(rawValue: item.pathExtension),
         let values = try? item.resourceValues(forKeys: keys), values.isRegularFile == true,
@@ -199,18 +208,34 @@ actor MediaPreviewCache {
     store(envelope.rawPeaks, key: key, kind: .peaks)
   }
 
-  func image(_ key: String) -> CGImage? {
-    guard let data = read(key, kind: .still) else { return nil }
+  func image(_ key: String) async -> CGImage? {
+    guard budget > 0, !Task.isCancelled else { return nil }
+    index()
+    let url = file(key, kind: .still)
+    guard let record = files[url], record.bytes > 0, record.bytes <= 4 * Self.megabyte else {
+      return nil
+    }
+    let token = generation
+    files[url]?.touched = .now
+    let image = await Self.decode(url, bytes: record.bytes)
+    guard token == generation, !Task.isCancelled else { return nil }
+    if image == nil, files[url]?.bytes == record.bytes { remove(url) }
+    return image
+  }
+
+  /// File reads and PNG decompression share the existing bounded decoder
+  /// slots in StillFrames, leaving the cache actor free for other requests.
+  nonisolated private static func decode(_ url: URL, bytes: Int) async -> CGImage? {
+    guard !Task.isCancelled, let data = try? Data(contentsOf: url), data.count == bytes else {
+      return nil
+    }
     guard let source = CGImageSourceCreateWithData(data as CFData, nil),
       let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
       let width = properties[kCGImagePropertyPixelWidth] as? Int, (1...720).contains(width),
       let height = properties[kCGImagePropertyPixelHeight] as? Int, (1...720).contains(height),
       let image = CGImageSourceCreateImageAtIndex(
         source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary)
-    else {
-      remove(file(key, kind: .still))
-      return nil
-    }
+    else { return nil }
     return image
   }
 
@@ -344,9 +369,9 @@ private enum CacheFailure: LocalizedError {
   case space, running, timing
   var errorDescription: String? {
     switch self {
-    case .space: "Choose a larger preview budget or free up space."
-    case .running: "A proxy is already being made for this recording."
-    case .timing: "This recording needs the original to maintain frame accuracy."
+    case .space: String(localized: "Choose a larger preview budget or free up space.")
+    case .running: String(localized: "A proxy is already being made for this recording.")
+    case .timing: String(localized: "This recording needs the original to maintain frame accuracy.")
     }
   }
 }

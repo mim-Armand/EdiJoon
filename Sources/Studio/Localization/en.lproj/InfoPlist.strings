@@ -1,0 +1,5 @@
+"NSCameraUsageDescription" = "Preview and record video into your EdiJoon media library.";
+"NSMicrophoneUsageDescription" = "Record voiceovers and sound for the clips you capture.";
+"NSSpeechRecognitionUsageDescription" = "Transcribe a selected recording into editable captions.";
+"NSScreenCaptureUsageDescription" = "Record the screen you select into the media library.";
+"NSPhotoLibraryAddUsageDescription" = "Save your exported movies to your Photos library.";

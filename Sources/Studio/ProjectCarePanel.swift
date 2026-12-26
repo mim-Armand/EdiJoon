@@ -319,6 +319,7 @@ struct ProjectCarePanel: View {
     }
     let list = try await LocalDraft.list(in: workspace.draftFolder)
     documents.formUnion(list.map(\.url))
+    documents.formUnion(try await CreatorQueue.shared.documents())
     if let url = workspace.url { documents.insert(url) }
     let result = try await ProjectStorageReport.inspect(
       studio.snapshotForSaving(),
@@ -373,9 +374,9 @@ struct ProjectCarePanel: View {
           "In recovery", value: size(report.copies.filter(\.archived).map(\.bytes).reduce(0, +)))
         LabeledContent("Preview cache", value: size(cachedBytes))
         LabeledContent("Audio waveforms", value: size(waveformBytes))
-        Text("Previews and waveforms stay in memory. Cleared previews regenerate as needed.")
+        Text("These sizes show memory use. Manage files on disk in Capture & proxies.")
           .font(.callout).foregroundStyle(.secondary)
-        Button("Clear preview cache") {
+        Button("Clear previews from memory") {
           perform {
             await StillFrames.shared.clearCachedImages()
             cachedBytes = Int64(await StillFrames.shared.cachedBytes)

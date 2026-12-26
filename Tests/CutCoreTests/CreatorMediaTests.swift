@@ -13,6 +13,54 @@ private func mediaWorkArea() throws -> URL {
   return dir
 }
 
+@Test func creatorMediaPendingTakesRecoverOnlyRecordedUUIDs() throws {
+  let root = try mediaWorkArea()
+  defer { try? FileManager.default.removeItem(at: root) }
+  let fm = FileManager.default
+  let media = root.appendingPathComponent("Media", isDirectory: true)
+  func makeRecording(_ name: String) throws -> URL {
+    let folder = media.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+    let file = folder.appendingPathComponent(name)
+    try Data([1, 2]).write(to: file)
+    return file
+  }
+  let captured = try makeRecording("Screen Private.mp4")
+  let complete = try makeRecording("Camera Already imported.mov")
+  let unrelated = try makeRecording("Other.mov")
+  let outside = root.appendingPathComponent("Camera Outside.mov")
+  try Data([3]).write(to: outside)
+  let journal = PendingTakeManifest(root: root)
+  try journal.save([captured, unrelated, outside])
+  let file = root.appendingPathComponent("PendingTakes.json")
+  let ids = try JSONDecoder().decode([String].self, from: Data(contentsOf: file))
+  #expect(ids == [captured.deletingLastPathComponent().lastPathComponent])
+  let reopened = PendingTakeManifest(root: root)
+  #expect(reopened.read().map(\.path) == [captured.path])
+  try reopened.save([])
+  #expect(journal.read().isEmpty)
+  #expect(fm.fileExists(atPath: captured.path))
+  try JSONEncoder().encode(["../Media"]).write(to: file)
+  #expect(journal.read().isEmpty)
+  journal.discardFailed(outside)
+  journal.discardFailed(unrelated)
+  #expect(fm.fileExists(atPath: outside.path))
+  #expect(fm.fileExists(atPath: unrelated.path))
+  #expect(fm.fileExists(atPath: complete.path))
+  let failed = try makeRecording("Camera Failed.mov")
+  let sibling = failed.deletingLastPathComponent().appendingPathComponent("untouched.txt")
+  try Data([4]).write(to: sibling)
+  journal.discardFailed(failed)
+  #expect(!fm.fileExists(atPath: failed.path))
+  #expect(fm.fileExists(atPath: sibling.path))
+  let empty = try makeRecording("Screen Empty.mp4")
+  try Data().write(to: empty)
+  try journal.save([empty])
+  #expect(journal.read().isEmpty)
+  journal.discardFailed(empty)
+  #expect(!fm.fileExists(atPath: empty.deletingLastPathComponent().path))
+}
+
 @Test func creatorMediaCatalogFindsSourcesAndPreservesSourceCoordinates() async throws {
   let source = try await MediaFixtures.movie()
   let studio = Studio(independent: true, empty: true)

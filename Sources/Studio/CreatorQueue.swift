@@ -1,6 +1,10 @@
 import Foundation
 import SwiftUI
 
+#if os(iOS)
+  import UIKit
+#endif
+
 struct Chapter: Identifiable, Equatable {
   let title: String
   let range: Range<Int>
@@ -71,6 +75,7 @@ actor RenderStore {
     snap.library = [:]
     snap.editing.library = []
     snap.editing.sequences = nil
+    snap.editing.sequenceID = nil
     snap.editing.catalog = MediaCatalog()
     snap.editing.comparisons = nil
     let data = try await ProjectFile.encode(snap)
@@ -94,6 +99,17 @@ actor RenderStore {
     let file = item.directory(root).appendingPathComponent("Job.json")
     try JSONEncoder().encode(item).write(to: file, options: .atomic)
   }
+  func documents() throws -> [URL] {
+    guard FileManager.default.fileExists(atPath: root.path) else { return [] }
+    return try FileManager.default.contentsOfDirectory(
+      at: root, includingPropertiesForKeys: [.isSymbolicLinkKey]
+    ).compactMap { dir in
+      guard UUID(uuidString: dir.lastPathComponent) != nil,
+        try dir.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink == false
+      else { return nil }
+      return dir.appendingPathComponent("Edit.edijoon")
+    }
+  }
   func recover() -> [RenderTicket] {
     let urls =
       (try? FileManager.default.contentsOfDirectory(
@@ -106,6 +122,24 @@ actor RenderStore {
         var item = try? JSONDecoder().decode(RenderTicket.self, from: data),
         item.id.uuidString == dir.lastPathComponent
       else { return nil }
+      // MediaExport stages a randomly named sibling before publishing atomically.
+      // On a cold start there can be no active writer in this private directory.
+      let keys: Set<URLResourceKey> = [.isRegularFileKey, .isSymbolicLinkKey]
+      if item.compactMargin == nil,
+        let files = try? FileManager.default.contentsOfDirectory(
+          at: dir, includingPropertiesForKeys: Array(keys))
+      {
+        for file in files
+        where file.pathExtension == item.options.container.rawValue
+          && file.lastPathComponent != item.filename
+          && UUID(uuidString: file.deletingPathExtension().lastPathComponent) != nil
+        {
+          guard let props = try? file.resourceValues(forKeys: keys), props.isRegularFile == true,
+            props.isSymbolicLink == false
+          else { continue }
+          try? FileManager.default.removeItem(at: file)
+        }
+      }
       if FileManager.default.fileExists(atPath: item.output(root).path) {
         item.status = .ready
         item.issue = nil
@@ -156,6 +190,7 @@ actor RenderStore {
     self.root = root
     store = RenderStore(root: root)
   }
+  func documents() async throws -> [URL] { try await store.documents() }
   func load() async {
     guard !loaded else { return }
     loaded = true
@@ -204,6 +239,15 @@ actor RenderStore {
     estimate = nil
     let item = jobs[i]
     active = Task { [self] in
+      #if os(iOS)
+        let idle = UIApplication.shared.isIdleTimerDisabled
+        UIApplication.shared.isIdleTimerDisabled = true
+        defer { UIApplication.shared.isIdleTimerDisabled = idle }
+      #else
+        let token = ProcessInfo.processInfo.beginActivity(
+          options: [.userInitiated, .idleSystemSleepDisabled], reason: "Rendering EdiJoon project")
+        defer { ProcessInfo.processInfo.endActivity(token) }
+      #endif
       let start = ContinuousClock.now
       var updated = item
       do {

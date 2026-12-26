@@ -39,7 +39,9 @@ struct LibraryPanel: View {
       if !library.isEmpty {
         Section {
           Picker("Show", selection: $search.filter) {
-            ForEach(MediaCatalog.Filter.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            ForEach(MediaCatalog.Filter.allCases, id: \.self) {
+              Text(LocalizedStringKey($0.rawValue)).tag($0)
+            }
           }
           if !catalog.bins.isEmpty || !search.bin.isEmpty {
             Picker("Bin", selection: $search.bin) {
@@ -75,7 +77,8 @@ struct LibraryPanel: View {
       if items.isEmpty {
         Section {
           ContentUnavailableView(
-            library.isEmpty ? "No media yet" : "No matching media",
+            library.isEmpty
+              ? String(localized: "No media yet") : String(localized: "No matching media"),
             systemImage: "film.stack",
             description: Text("Imported files stay here when their last clip is removed."))
         }
@@ -104,7 +107,8 @@ struct LibraryPanel: View {
                   let card = catalog.cards[key] ?? .init()
                   HStack {
                     if card.rating != .neutral {
-                      Image(systemName: card.rating.icon).accessibilityLabel(card.rating.rawValue)
+                      Image(systemName: card.rating.icon).accessibilityLabel(
+                        LocalizedStringKey(card.rating.rawValue))
                     }
                     Text(media.name).font(.headline).lineLimit(2).truncationMode(.middle)
                   }
@@ -114,8 +118,10 @@ struct LibraryPanel: View {
                   }
                   Text(
                     media.isOffline
-                      ? "Offline · relink in Project care"
-                      : media.isStill ? "Still image" : stamp(media.duration, rate: studio.rate)
+                      ? String(localized: "Offline · relink in Project care")
+                      : media.isStill
+                        ? String(localized: "Still image")
+                        : stamp(media.duration, rate: studio.rate)
                   )
                   .font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
                   if let count = uses[key] {
@@ -147,10 +153,10 @@ struct LibraryPanel: View {
       state.catalog.searches.append(search)
     }
     guard studio.setState(state) else {
-      message = "Use a shorter search or remove an older one."
+      message = String(localized: "Use a shorter search or remove an older one.")
       return
     }
-    message = remove ? "Search removed." : "Search saved."
+    message = remove ? String(localized: "Search removed.") : String(localized: "Search saved.")
   }
 }
 
@@ -205,7 +211,8 @@ private struct SourcePanel: View {
             Image(systemName: player == nil ? "play.fill" : "stop.fill").frame(
               width: 34, height: 40)
           }
-          .accessibilityLabel(player == nil ? "Play excerpt" : "Stop excerpt")
+          .accessibilityLabel(
+            player == nil ? String(localized: "Play excerpt") : String(localized: "Stop excerpt"))
           Slider(
             value: Binding(
               get: { Double(cursor) },
@@ -231,7 +238,7 @@ private struct SourcePanel: View {
           }.keyboardShortcut("o", modifiers: [])
         }.buttonStyle(.borderless)
         FrameEntry(
-          title: "In",
+          title: String(localized: "In"),
           value: Binding(
             get: { first },
             set: {
@@ -240,7 +247,7 @@ private struct SourcePanel: View {
               cursor = $0
             }), limits: 0...last)
         FrameEntry(
-          title: "Out",
+          title: String(localized: "Out"),
           value: Binding(
             get: { last },
             set: {
@@ -251,7 +258,7 @@ private struct SourcePanel: View {
       }
     }
   }
-  private func badge(_ text: String) -> some View {
+  private func badge(_ text: LocalizedStringKey) -> some View {
     Text(text).font(.caption2.bold()).padding(6).background(.black.opacity(0.75), in: .capsule)
       .padding(6)
   }
@@ -281,7 +288,7 @@ private struct SourcePanel: View {
                 stop()
               } label: {
                 Label(
-                  "\(pick.rating.rawValue) · \(visible.lowerBound)–\(visible.upperBound-1)f",
+                  "\(NSLocalizedString(pick.rating.rawValue,comment:"")) · \(visible.lowerBound)–\(visible.upperBound-1)f",
                   systemImage: pick.rating.icon)
               }
               Spacer()
@@ -312,24 +319,27 @@ private struct SourcePanel: View {
       Section("\(last-first+1) frames · \(studio.rate.label)") {
         if source.isStill {
           FrameEntry(
-            title: "Duration in frames", value: Binding(get: { last + 1 }, set: { last = $0 - 1 }),
+            title: String(localized: "Duration in frames"),
+            value: Binding(get: { last + 1 }, set: { last = $0 - 1 }),
             limits: 1...(end + 1))
         } else if source.hasVideo && source.hasAudio {
           Picker("Use", selection: $part) {
-            ForEach(TrackContent.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            ForEach(TrackContent.allCases, id: \.self) {
+              Text(LocalizedStringKey($0.rawValue)).tag($0)
+            }
           }
         }
         Picker("Placement", selection: $mode) {
-          ForEach(PlacementMode.allCases) { Text($0.rawValue).tag($0) }
+          ForEach(PlacementMode.allCases) { Text(LocalizedStringKey($0.rawValue)).tag($0) }
         }
-        Text(mode.explanation).foregroundStyle(.secondary)
+        Text(LocalizedStringKey(mode.explanation)).foregroundStyle(.secondary)
         if mode != .replace {
           Picker("Track", selection: $layer) {
             ForEach(studio.editing.tracks) { t in Text(t.name).tag(t.layer) }
           }
         }
         if !problem.isEmpty { Text(problem).foregroundStyle(.orange) }
-        Button(mode.rawValue + " excerpt") {
+        Button("\(NSLocalizedString(mode.rawValue,comment:"")) excerpt") {
           stop()
           if studio.placeSource(
             art: art, range: first..<(last + 1), content: part, mode: mode, layer: layer)
@@ -337,7 +347,10 @@ private struct SourcePanel: View {
             close()
           } else {
             problem =
-              "Check the track type, locks and duration. Replace needs enough frames to cover the selected clip."
+              String(
+                localized:
+                  "Check the track type, locks and duration. Replace needs enough frames to cover the selected clip."
+              )
           }
         }.disabled(mode == .replace && !studio.hasSelection)
       }
@@ -358,7 +371,8 @@ private struct SourcePanel: View {
     card.picks.append(.init(frames: span, rating: value))
     card.picks.sort { $0.frames.lowerBound < $1.frames.lowerBound }
     ratingProblem =
-      studio.organize(art, card: card) ? "" : "Check the 512-range limit for this source."
+      studio.organize(art, card: card)
+      ? "" : String(localized: "Check the 512-range limit for this source.")
   }
   private func stop() {
     player?.pause()
@@ -400,7 +414,7 @@ private struct SourceOrganization: View {
         TextField("Tags separated by commas", text: $tags, axis: .vertical).lineLimit(1...5)
         Picker("Rating", selection: $rating) {
           ForEach(MediaCatalog.Rating.allCases, id: \.self) {
-            Label($0.rawValue, systemImage: $0.icon).tag($0)
+            Label(LocalizedStringKey($0.rawValue), systemImage: $0.icon).tag($0)
           }
         }
       }
@@ -413,7 +427,8 @@ private struct SourceOrganization: View {
         if studio.organize(art, card: card) {
           dismiss()
         } else {
-          problem = "Use up to 64 tags. Bin and tag names can have up to 80 characters."
+          problem = String(
+            localized: "Use up to 64 tags. Bin and tag names can have up to 80 characters.")
         }
       }.keyboardShortcut(.defaultAction)
     }.formStyle(.grouped).navigationTitle("Bin, tags and rating")
@@ -437,7 +452,7 @@ private struct SourceUses: View {
       if !problem.isEmpty { Text(problem).foregroundStyle(.orange) }
       let uses = studio.sourceUses(art)
       if !uses.isEmpty {
-        Section(studio.editing.sequenceName ?? "Current sequence") {
+        Section(studio.editing.sequenceName ?? String(localized: "Current sequence")) {
           ForEach(uses, id: \.self) { i in
             if studio.clips.indices.contains(i) {
               let clip = studio.clips[i]
@@ -462,7 +477,8 @@ private struct SourceUses: View {
                 guard studio.activateSequence(cut.id),
                   let index = studio.clips.firstIndex(where: { $0.id == part.id })
                 else {
-                  problem = "This sequence could not be opened. Check its linked files."
+                  problem = String(
+                    localized: "This sequence could not be opened. Check its linked files.")
                   return
                 }
                 studio.seek(studio.start(index), preferring: index)

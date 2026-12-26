@@ -1,4 +1,5 @@
 import AVFoundation
+import CoreImage
 import Testing
 
 @testable import StudioApp
@@ -47,7 +48,7 @@ private func threeShots() async throws -> Studio {
     #expect(CreatorClock.parse(value, rate: rate, end: rate.frameLimit) == n)
   }
   #expect(CreatorClock.parse("۰۱:۰۲", rate: .standard, end: 40) == 32)
-  for bad in ["-1", "0::5", "00:60:30", "9999999999", "45"] {
+  for bad in ["-1", "0::5", "00:60:30", "9999999999", "京京京京京京京", "45"] {
     #expect(CreatorClock.parse(bad, rate: .standard, end: 45) == nil)
   }
 }
@@ -104,9 +105,14 @@ private func threeShots() async throws -> Studio {
   var state = s.editing
   state.selection = 17..<21
   try #require(s.setState(state))
-  for input in ["delete the other shot", "move left and right", "trim -3 frames", "mute clip 9"] {
+  for input in [
+    "delete the other shot", "move left and right", "trim -3 frames", "mute clip 9", "delete half",
+    "remove the second clip", "delete the end",
+  ] {
     #expect(throws: ReviewError.self) { try JoonBatch.request(input, clipID: id, in: s) }
   }
+  let relative = try JoonBatch.request("trim 5 frames then split in half", clipID: id, in: s)
+  #expect(relative.map(\.value) == [5, 5])
   let steps = try JoonBatch.request("mute", clipID: id, in: s)
   #expect(throws: ReviewError.self) { try JoonBatch(steps, studio: s, interval: 14..<21) }
   let batch = try JoonBatch(steps, studio: s, interval: 17..<21)
@@ -187,7 +193,15 @@ struct CreatorOutputTests {
       title: "A/b", options: ExportOptions.defaults(s.clips), interval: 10..<25)
     ticket.status = .running
     try await store.prepare([ticket], snapshot: s.snapshotForSaving())
+    #expect(try await store.documents().count == 1)
+    let staged = ticket.directory(dir).appendingPathComponent(
+      UUID().uuidString + "." + ticket.options.container.rawValue)
+    let other = staged.deletingLastPathComponent().appendingPathComponent("unrelated.mov")
+    try Data([1]).write(to: staged)
+    try Data([2]).write(to: other)
     #expect(await store.recover().first?.status == .interrupted)
+    #expect(!FileManager.default.fileExists(atPath: staged.path))
+    #expect(FileManager.default.fileExists(atPath: other.path))
     s.remove()
     try await store.render(ticket) { _ in }
     let result = try await MediaSource.open(ticket.output(dir))
@@ -197,7 +211,7 @@ struct CreatorOutputTests {
     #expect(await store.recover().isEmpty)
   }
   @Test func firstEditUsesRealSoundAndSingleStepUndo() async throws {
-    let url = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".caf")
+    let url = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".wav")
     defer { try? FileManager.default.removeItem(at: url) }
     let source = try await PracticeMedia.create(at: url)
     let s = Studio(independent: true, empty: true)
@@ -222,4 +236,176 @@ struct CreatorOutputTests {
   let data = try JSONEncoder().encode([layout])
   #expect(SavedLayout.read(data).first?.title == "Wide")
   #expect(SavedLayout.read(Data()).isEmpty)
+  #expect(StudioTool.audio.matchesTask("voiceover"))
+  #expect(StudioTool.color.matchesTask("freeze"))
+  #expect(StudioTool.titles.matchesTask("transcribe"))
+  #expect(StudioTool.capture.matchesTask("proxy"))
+}
+
+@Test func retimeRemapsClipNotesAndDecibelEndpoints() async throws {
+  let s = try await threeShots()
+  try #require(s.saveNote(kind: .clip, name: "Beat", body: "", at: 20))
+  let source = try #require(s.clip.media)
+  var clip = s.clip
+  clip.audio.points = [
+    VolumePoint(second: 0, dB: -40), VolumePoint(second: 2 * clip.sourceStart, dB: 0),
+  ]
+  for reverse in [true, false] {
+    let plan = PictureRetime(reverse: reverse)
+    let points = plan.remapAudio(clip).points
+    #expect((reverse ? points.last : points.first)?.dB == -20)
+    try #require(
+      s.installRetime(source, replacing: s.clips[1], plan: plan, ripple: true, revision: s.revision)
+    )
+    #expect(s.orderedNotes.first?.sourceFrame == (reverse ? 9 : 5))
+    #expect(s.orderedNotes.first?.frame == (reverse ? 24 : 20))
+    s.undo()
+    #expect(s.orderedNotes.first?.frame == 20 && s.orderedNotes.first?.sourceFrame == 15)
+  }
+}
+
+@Test func compactKeepsThePhaseOfEasedMotion() {
+  var options = ClipOptions()
+  options.picture.keyframes = [.init(time: 0, x: 0, eased: true), .init(time: 2, x: 1)]
+  let prior = options.picture.motion(at: 1.5)
+  options.offsetRecording(by: 1)
+  #expect(options.picture.isValid)
+  #expect(options.picture.motion(at: 0.5).x == prior.x)
+  #expect(options.picture.keyframes?.count == 2)
+}
+
+@Test func previewCacheOnlyRemovesAbandonedProxyFiles() async throws {
+  let root = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+  try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: root) }
+  let old = root.appendingPathComponent(".\(UUID()).mov")
+  let other = root.appendingPathComponent(".private.mov")
+  try Data([1]).write(to: old)
+  try Data([2]).write(to: other)
+  let cache = MediaPreviewCache(root: root, budget: 1_048_576)
+  _ = await cache.summary()
+  #expect(!FileManager.default.fileExists(atPath: old.path))
+  #expect(FileManager.default.fileExists(atPath: other.path))
+}
+
+@Test func archivesRejectInvalidInactiveSourcesAndFollowRenumberedMarkers() async throws {
+  let studio = try await threeShots()
+  try #require(studio.saveNote(kind: .clip, name: "Anchor", body: "", at: 20))
+  try #require(studio.duplicateSequence(name: "Alternate"))
+  let data = try await ProjectFile.encode(studio.snapshotForSaving())
+  var object = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+  var state = try #require(object["editing"] as? [String: Any])
+  var cuts = try #require(state["sequences"] as? [[String: Any]])
+  var parts = try #require(cuts[0]["clips"] as? [[String: Any]])
+  parts[0]["offset"] = 70
+  cuts[0]["clips"] = parts
+  state["sequences"] = cuts
+  object["editing"] = state
+  let malformed = try JSONSerialization.data(withJSONObject: object)
+  #expect(throws: (any Error).self) { try ProjectFile.validateManifest(malformed, portable: false) }
+
+  let reopened = Studio(independent: true, empty: true)
+  var clips = studio.clips
+  var editing = studio.editing
+  clips[1].id = Int(UInt32.max)
+  editing.notes?[0].clipID = clips[1].id
+  reopened.sources = studio.sources
+  try #require(reopened.publish(clips, state: editing, canvas: studio.format, opening: true))
+  #expect(reopened.orderedNotes.first?.clipID == reopened.clips[1].id)
+}
+
+@Test func trimmedMotionAndSoundKeepTheirCurvesWhenSpeedChanges() async throws {
+  let s = try await threeShots()
+  var clip = s.clip
+  clip.picture.keyframes = [.init(time: 0, x: 0, eased: true), .init(time: 1, x: 1)]
+  clip.audio.points = [.init(second: 0, dB: -40), .init(second: 1, dB: 0)]
+  #expect(clip.audio.decibels(at: 0.5) == -20)
+  for reverse in [true, false] {
+    let plan = PictureRetime(speed: 0.5, reverse: reverse)
+    let copy = plan.remap(clip)
+    #expect(copy.isValid)
+    let midpoint = clip.sourceStart + Double(clip.frames - 1) / clip.rate.fps / 2
+    let output = Double(plan.outputFrames(for: clip) - 1) / clip.rate.fps / 2
+    #expect(abs(copy.motion(at: output).x - clip.picture.motion(at: midpoint).x) < 0.00001)
+  }
+}
+
+@Test func delayedPictureStaysAlignedWithAudioAfterSlowingDown() async throws {
+  let movie = try await MediaFixtures.movie()
+  let asset = AVMutableComposition()
+  let video = try #require(
+    asset.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid))
+  let audio = try #require(
+    asset.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid))
+  let picture = try #require(try await movie.asset.loadTracks(withMediaType: .video).first)
+  let sound = try #require(try await movie.asset.loadTracks(withMediaType: .audio).first)
+  try video.insertTimeRange(
+    CMTimeRange(start: .zero, duration: CMTime(value: 1, timescale: 1)), of: picture,
+    at: CMTime(value: 1, timescale: 2))
+  try audio.insertTimeRange(
+    CMTimeRange(start: .zero, duration: CMTime(value: 2, timescale: 1)), of: sound, at: .zero)
+  let session = try #require(
+    AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetPassthrough))
+  let file = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".mov")
+  let output = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".mov")
+  defer {
+    try? FileManager.default.removeItem(at: file)
+    try? FileManager.default.removeItem(at: output)
+  }
+  try await session.export(to: file, as: .mov)
+  let studio = Studio(independent: true, empty: true)
+  try studio.importMedia([try await MediaSource.open(file)])
+  let product = try await PictureRetimer().write(
+    studio.clip, plan: PictureRetime(speed: 0.5), to: output
+  ) { _ in }
+  #expect(abs(product.duration - 4) < 0.04 && product.hasAudio)
+  let generator = AVAssetImageGenerator(asset: product.asset)
+  generator.requestedTimeToleranceBefore = .zero
+  generator.requestedTimeToleranceAfter = .zero
+  func brightness(_ frame: Int) async throws -> Int {
+    let (image, _) = try await generator.image(at: CMTime(value: Int64(frame), timescale: 30))
+    var pixel = [UInt8](repeating: 0, count: 4)
+    StillRenderer.cpu.render(
+      CIImage(cgImage: image), toBitmap: &pixel, rowBytes: 4,
+      bounds: CGRect(x: 25, y: 25, width: 1, height: 1), format: .RGBA8,
+      colorSpace: CGColorSpace(name: CGColorSpace.sRGB))
+    return pixel.prefix(3).map(Int.init).max() ?? 0
+  }
+  #expect(try await brightness(10) < 15)
+  #expect(try await brightness(48) > 30)
+}
+
+@Test func independentSequencesRetainIdentityAndDontLeaveEmptyFields() async throws {
+  let s = try await threeShots()
+  try #require(s.duplicateSequence(name: "Alternate"))
+  let alt = try #require(s.editing.sequences?.first?.id)
+  let main = try #require(s.editing.sequenceID)
+  try #require(s.activateSequence(alt))
+  #expect(s.editing.sequenceID == alt)
+  try #require(s.activateSequence(main))
+  #expect(s.editing.sequences?.first?.id == alt)
+  var state = s.editing
+  state.sequences = []
+  state.notes = []
+  state.comparisons = []
+  try #require(s.setState(state))
+  #expect(!s.editing.usesCreatorFeatures)
+  let data = try await ProjectFile.encode(s.snapshotForSaving())
+  #expect(try ProjectFile.version(data) == 5)
+}
+
+@Test func retimePreservesGroupsAndDetachedSound() async throws {
+  let s = try await threeShots()
+  let original = s.clips[1]
+  let media = try #require(original.media)
+  try #require(s.detachSound(index: 1))
+  #expect(s.retimeTouchesLinkedClips(s.clips[1], shiftLater: false))
+  #expect(
+    !s.installRetime(
+      media, replacing: s.clips[1], plan: PictureRetime(reverse: true), ripple: false,
+      revision: s.revision))
+  s.undo()
+  try #require(s.scene(.group, ids: [s.clips[1].id, s.clips[2].id]))
+  #expect(s.retimeTouchesLinkedClips(s.clips[0], shiftLater: true))
+  #expect(!s.retimeTouchesLinkedClips(s.clips[0], shiftLater: false))
 }

@@ -316,12 +316,32 @@ enum ProjectFile {
       }
       if let editing, editing.usesCreatorFeatures {
         guard version == baseVersion + 6, Set(editing.catalog.cards.keys).isSubset(of: used),
-          (editing.sequences ?? []).allSatisfy({ cut in
-            cut.clips.allSatisfy { used.contains($0.art) && !media.isEmpty }
-          })
+          (editing.notes ?? []).allSatisfy({ $0.clipID.map(ids.contains) ?? true })
         else { throw Failure.invalid }
       }
       try editing?.validateMetadata(ids: ids, rate: rate)
+      for cut in editing?.sequences ?? [] {
+        let clock = cut.format?.rate ?? .standard
+        let cutIDs = Set(cut.clips.map(\.id))
+        guard (cut.notes ?? []).allSatisfy({ $0.clipID.map(cutIDs.contains) ?? true }) else {
+          throw Failure.invalid
+        }
+        var options = EditingState()
+        cut.fill(&options)
+        for c in cut.clips {
+          guard !media.isEmpty, used.contains(c.art) else { throw Failure.invalid }
+          let file = media[c.art - firstSource]
+          let available =
+            file.still == true
+            ? clock.frameLimit
+            : file.seconds.map { max(1, Int(ceil($0 * clock.fps - 1e-7))) } ?? Int(file.frames)
+          guard c.offset <= available - c.length,
+            options.accepts(
+              id: c.id, layer: c.layer, video: file.video != nil, audio: file.audio,
+              requiresAudio: c.fadeIn + c.fadeOut + c.crossfade > 0)
+          else { throw Failure.invalid }
+        }
+      }
       let end = ends.max() ?? 0
       guard incoming.allSatisfy({ $0 == 0 }), media.isEmpty || used.count == media.count,
         playhead >= 0,

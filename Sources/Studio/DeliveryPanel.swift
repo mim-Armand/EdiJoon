@@ -14,7 +14,7 @@ struct DeliveryPanel: View {
   @State private var showChapters = false
   @State private var plan: CompactPlan?
   @State private var doc: FrameDocument?
-  var chapters: [Chapter] { Chapter.list(studio.orderedNotes, end: studio.lookup.end) }
+  @State private var chapters = [Chapter]()
   var body: some View {
     Form {
       if studio.imported, !studio.clips.isEmpty {
@@ -80,6 +80,7 @@ struct DeliveryPanel: View {
         } header: {
           Text("Compact portable copy")
         } footer: {
+          Text("Whole source files keep their metadata, which can include locations.")
           Text(
             "Only this sequence travels. Used recordings include their picture and sound, including muted or hidden material. Trimmed recordings are re-encoded. Unused library entries, alternate cuts and saved stills stay here."
           )
@@ -96,6 +97,12 @@ struct DeliveryPanel: View {
       .task {
         container = ExportOptions.defaults(studio.clips).container
         await queue.load()
+      }
+      .task(id: studio.revision) {
+        let notes = studio.editing.notes ?? []
+        let end = studio.lookup.end
+        let result = await Task.detached(priority: .utility) { Chapter.list(notes, end: end) }.value
+        if !Task.isCancelled { chapters = result }
       }
       .task(id: "\(studio.revision)-\(margin)") {
         let clips = studio.clips
