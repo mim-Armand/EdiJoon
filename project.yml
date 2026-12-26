@@ -35,7 +35,7 @@ targetTemplates:
         HEADER_SEARCH_PATHS: "$(SRCROOT)/Sources/CutCore/include"
         TARGETED_DEVICE_FAMILY: "1,2"
         MARKETING_VERSION: "0.1"
-        CURRENT_PROJECT_VERSION: 5
+        CURRENT_PROJECT_VERSION: 6
         INFOPLIST_KEY_NSCameraUsageDescription: "Preview and record video into your EdiJoon media library."
         INFOPLIST_KEY_NSMicrophoneUsageDescription: "Record voiceovers and sound for the clips you capture."
         INFOPLIST_KEY_NSSpeechRecognitionUsageDescription: "Transcribe a selected recording into editable captions."

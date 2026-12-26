@@ -230,7 +230,8 @@ enum ProjectFile {
     /// values to the C++ timeline. Subtract before comparing to avoid overflow.
     func validate(portable: Bool) throws {
       let baseVersion = portable ? 2 : 1
-      let extended = version == baseVersion + 4 || version == baseVersion + 6
+      let extended =
+        version == baseVersion + 4 || version == baseVersion + 6 || version == baseVersion + 8
       guard version == baseVersion || version == baseVersion + 2 || extended else {
         throw Failure.unsupportedVersion
       }
@@ -314,8 +315,11 @@ enum ProjectFile {
         tails[layer] = sourceFrames - edit.start - edit.frames
         ends[edit.layer] = edit.position + edit.frames
       }
-      if let editing, editing.usesCreatorFeatures {
-        guard version == baseVersion + 6, Set(editing.catalog.cards.keys).isSubset(of: used),
+      if let editing, editing.usesCreatorFeatures || editing.needsSpecialistReader {
+        guard version == baseVersion + (editing.needsSpecialistReader ? 8 : 6),
+          editing.hasValidLinks(active: clips.map(\.source)),
+          editing.workshop.links.allSatisfy({ used.contains($0.art) }),
+          Set(editing.catalog.cards.keys).isSubset(of: used),
           (editing.notes ?? []).allSatisfy({ $0.clipID.map(ids.contains) ?? true })
         else { throw Failure.invalid }
       }
@@ -446,7 +450,10 @@ enum ProjectFile {
       || (snapshot.format != nil && references.isEmpty)
     let version =
       (assets == nil ? 1 : 2)
-      + (editing.usesCreatorFeatures ? 6 : extended ? 4 : edits.contains(where: \.hasFades) ? 2 : 0)
+      + (editing.needsSpecialistReader
+        ? 8
+        : editing.usesCreatorFeatures
+          ? 6 : extended ? 4 : edits.contains(where: \.hasFades) ? 2 : 0)
     var archive = Archive(
       version: version, format: snapshot.format, playhead: snapshot.playhead,
       selected: snapshot.selected,
@@ -493,7 +500,7 @@ enum ProjectFile {
   private static func decode(_ data: Data, portable: Bool) throws -> Archive {
     guard data.count <= byteLimit else { throw Failure.tooLarge }
     guard let archive = try? JSONDecoder().decode(Archive.self, from: data) else {
-      if let number = try? version(data), number > 8 { throw Failure.unsupportedVersion }
+      if let number = try? version(data), number > 10 { throw Failure.unsupportedVersion }
       throw Failure.invalid
     }
     try archive.validate(portable: portable)

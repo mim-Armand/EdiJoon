@@ -54,12 +54,13 @@ struct EditingState: Codable, Equatable, Sendable {
   var sequences: [AlternateCut]?
   var sequenceName: String?
   var sequenceID: UUID?
+  var specialist: SpecialistState?
   var hasChanges: Bool { self != EditingState() }
 
   func validate(clips: [Clip], rate: FrameRate) throws {
     let ids = Set(clips.map(\.id))
     try validateMetadata(ids: ids, rate: rate)
-    guard ids.count == clips.count,
+    guard hasValidLinks(active: clips.map(\.art)), ids.count == clips.count,
       clips.allSatisfy({ clip in
         accepts(
           id: clip.id, layer: clip.layer, video: clip.media?.hasVideo ?? true,
@@ -89,7 +90,7 @@ struct EditingState: Codable, Equatable, Sendable {
       items.allSatisfy({
         ids.contains($0.key) && $0.value.picture.isValid && $0.value.audio.isValid
       }),
-      catalog.isValid, validCreatorMetadata(rate: rate),
+      catalog.isValid, specialist?.valid != false, validCreatorMetadata(rate: rate),
       library.count <= 4096, Set(library).count == library.count,
       library.allSatisfy({ (Studio.reel.count...Int(Int32.max)).contains($0) }),
       overlays.count <= 10000, Set(overlays.map(\.id)).count == overlays.count,
@@ -144,7 +145,7 @@ extension Studio {
       raw[i].audio = item.audio
       raw[i].trackHidden = track.hidden
       raw[i].trackMuted = track.mute || (solo && !track.solo)
-      raw[i].mixScale = track.gain * editing.masterGain
+      raw[i].mixScale = track.gain * editing.masterGain * item.audio.busGain
       raw[i].pan = track.pan
     }
     syncOffsets.removeAll(keepingCapacity: true)
@@ -237,7 +238,7 @@ extension Studio {
       if next.notes?.isEmpty == true { next.notes = nil }
       if next.sequences?.isEmpty != false {
         next.sequences = nil
-        next.sequenceID = nil
+        if next.specialist == nil { next.sequenceID = nil }
         if next.sequenceName == "Main" { next.sequenceName = nil }
       }
       editing = next

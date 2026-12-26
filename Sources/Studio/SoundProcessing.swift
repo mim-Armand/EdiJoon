@@ -33,13 +33,33 @@ final class SoundProcessing {
       && f.mBitsPerChannel == 32 && f.mSampleRate > 0
     guard floatPCM else { return }
     rate = f.mSampleRate
-    programs = sections.map { section in
-      Segment(
-        start: section.start, end: section.end,
-        envelope: section.settings.points.map {
-          VolumePoint(second: $0.second - section.offset, dB: $0.dB)
-        }, processor: VoiceProcessor(section.settings, rate: rate), boost: section.boost,
-        enabled: section.settings.active)
+    programs.removeAll(keepingCapacity: true)
+    // Compile silence into gaps, outside the render callback. The tap
+    // zeros gaps without ever passing private samples into filter state.
+    // Bypassing effects must not bypass a mute, trim or privacy edit.
+    for section in sections where section.settings.busGain > 0 {
+      let mix = section.settings
+      let fx = mix.bypass ? CreatorAudioSettings() : mix
+      let envelope = fx.points.map {
+        VolumePoint(second: $0.second - section.offset, dB: $0.dB)
+      }
+      let processor = VoiceProcessor(fx, rate: rate)
+      var cursor = max(section.start, (mix.precision?.lower ?? 0) - section.offset)
+      let end = min(section.end, (mix.precision?.upper ?? .infinity) - section.offset)
+      func append(until stop: Double) {
+        guard stop > cursor else { return }
+        programs.append(
+          Segment(
+            start: cursor, end: stop, envelope: envelope,
+            processor: processor, boost: section.boost, enabled: mix.active))
+      }
+      for range in mix.redactedRanges {
+        let start = range.lowerBound - section.offset
+        if start >= end { break }
+        append(until: start)
+        cursor = max(cursor, range.upperBound - section.offset)
+      }
+      append(until: end)
     }
     channels = Array(
       repeating: VoiceProcessor(.init(), rate: rate), count: Int(f.mChannelsPerFrame))
@@ -60,8 +80,15 @@ final class SoundProcessing {
 
   private func process(_ list: UnsafeMutablePointer<AudioBufferList>, count: Int, time: CMTimeRange)
   {
-    guard floatPCM, count > 0, time.start.isNumeric else { return }
+    guard count > 0 else { return }
     let buffers = UnsafeMutableAudioBufferListPointer(list)
+    guard floatPCM, time.start.isNumeric else {
+      // Fail closed if a decoder cannot supply timed floating-point PCM.
+      for buffer in buffers {
+        if let data = buffer.mData { memset(data, 0, Int(buffer.mDataByteSize)) }
+      }
+      return
+    }
     let start = time.start.seconds
     if abs(start - priorEnd) * rate > 1.5 {
       active = -1
@@ -70,14 +97,16 @@ final class SoundProcessing {
     priorEnd = start + Double(count) / rate
     var i = 0
     while i < count {
-      let t = start + Double(i) / rate
+      // Allow for sub-millionth-of-a-sample floating-point error when
+      // rational edit boundaries coincide with an exact sample.
+      let t = start + (Double(i) + 1e-6) / rate
       while next < programs.count && programs[next].end <= t { next += 1 }
       let clip = next < programs.count && programs[next].start <= t ? next : -1
       var stop = count
       var firstGain = 1.0
       var ratio = 1.0
       func edge(_ end: Double) -> Int {
-        max(i + 1, min(count, Int(((end - start) * rate).rounded(.up))))
+        max(i + 1, min(count, Int(((end - start) * rate - 1e-6).rounded(.up))))
       }
       if clip >= 0 {
         let segment = programs[clip]

@@ -119,14 +119,17 @@ struct CompositePreview: View {
     let crop = p.crop(size)
     let scale = p.magnification(size, in: canvas)
     let sample = ReelFrame(edge: c, index: index, time: frame)
-    return CreatorPreview(frame: sample, correction: p.correction, strength: animated.strength)
-      .frame(width: size.width * scale, height: size.height * scale)
-      .offset(x: (size.width / 2 - crop.midX) * scale, y: (size.height / 2 - crop.midY) * scale)
-      .frame(width: crop.width * scale, height: crop.height * scale).clipped()
-      .scaleEffect(x: p.flipX ? -1 : 1, y: p.flipY ? -1 : 1)
-      .rotationEffect(.degrees(p.rotation))
-      .offset(x: p.x * canvas.width, y: p.y * canvas.height)
-      .opacity(p.opacity)
+    return CreatorPreview(
+      frame: sample, correction: p.correction, strength: animated.strength,
+      specialist: p.specialist, seconds: time
+    )
+    .frame(width: size.width * scale, height: size.height * scale)
+    .offset(x: (size.width / 2 - crop.midX) * scale, y: (size.height / 2 - crop.midY) * scale)
+    .frame(width: crop.width * scale, height: crop.height * scale).clipped()
+    .scaleEffect(x: p.flipX ? -1 : 1, y: p.flipY ? -1 : 1)
+    .rotationEffect(.degrees(p.rotation))
+    .offset(x: p.x * canvas.width, y: p.y * canvas.height)
+    .opacity(p.opacity)
   }
 }
 

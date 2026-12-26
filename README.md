@@ -80,6 +80,28 @@ Choose **Editing tools → Create** or open a panel from the Tools menu. For a f
 - **Render queue** saves each job with its own edit decisions. Keep the app open and the sources available. After an interruption, choose **Retry**. Export chapter times or queue one file per chapter. A compact portable copy includes the active sequence and used source intervals with trim and transition margins. Check what will travel, including audio from muted clips. The app re-encodes trimmed recordings. Use **Save a Copy with Media** to keep full originals.
 - **Controls & layouts** saves panel sizes and control spacing on this device. Reassign Split, Move, Mark and Trim here. The keyboard table below lists the defaults. The interface follows the system language, with Spanish and Persian translations. Timeline time runs left to right.
 
+## Studio tools
+
+Open **Editing tools → Studio** on Mac, iPad or iPhone. Import your own recordings to use analysis, rendering and delivery. The illustrated sample works for practicing frame feedback. Use the Studio submenu in the Mac command bar for direct access.
+
+- **Multicam** aligns two to six recordings by timecode or waveform. Check the offsets, choose the continuous sound source and set angle changes.
+- **Nested scenes** turns a whole cut or complete shots from a marked range into a reusable playback file. Open its original shots, edit and choose **Refresh all uses**. Keep the same length and media layout. Refresh inner scenes before outer scenes.
+- **Compare cuts** plays the overlapping part of two sequences side by side. Match starts, a common marker name or the source frame at the playhead. Listen to the active cut and jump between changes.
+- **Advanced picture** supports feathered masks, green keying, tracked blur with manual corrections, variable speed, scopes, color lookup tables and input color profiles. Check fast motion and the edges of a key at full size.
+- **Advanced sound** adjusts sync and trim with sample precision. Group dialogue, music and effects and export aligned stems. **Transcript edit** uses caption timing to move or remove passages. Preview the result with sound.
+- **Joon → Assist** also opens **Suggested rough cut** and **Privacy review**. Build a separate sequence from favorite takes or phrases. Scan one shot and all captions, check the proposed regions and listen before applying. The scan samples at most 24 frames per shot. Check the entire export for missed information. Projects, proxies, raw batch inputs and earlier versions can still contain sensitive material.
+- **Frame feedback** stores a version label, frame, author, comment and drawing. Resolve a note or reopen it at the current frame on a later cut. Drawings stay out of video exports.
+- **Masters & versions** offers supported ProRes and HDR formats, transparent graphics, a ZIP of PNG frames, 24-bit PCM, CMX 3600 EDL and reframed versions. Check the interchange report for details lost on a round trip. Review and adjust tracked framing before queueing.
+- **External display** puts the picture on an extended screen. Turn off display mirroring to keep controls on your device. **Batch presets** saves trims, audio fades, gain, look, title and output choices on this device. Select original recordings and preview before queueing.
+
+### Work across devices
+
+Choose **Sync & handoff** and use one dedicated folder per project in iCloud Drive or another shared file provider. Set up the project, publish and save your local edit. Each version collects the library and timeline with original recordings. Turn on preview transfer to include available proxies. Check storage and let the provider finish syncing.
+
+On the other device, select the same folder and open a version to make an independent offline copy. Share its device code with the owner to request publishing access. Only the editor holding the active sequence lock can publish a whole project. Move the lock after changing sequences. Publish before handing off.
+
+Refresh when you reconnect. If versions diverge, open a shared copy or deliberately publish your local edit as the next version. Prior versions remain available. There is no automatic edit merge. Use this with trusted collaborators. Device roles coordinate publication inside the app. Use your storage provider’s permissions to control access to the files.
+
 ## Voice, sound and subtitles
 
 Place the playhead where the narration should start. In **Voice & sound → Record voiceover**, connect headphones if you want to hear yourself. Start the three-second countdown, watch the input meter, then stop and listen. You can discard a take and try again. Add the take before leaving the panel to keep it on a new audio track. Undo removes that edit in one step.

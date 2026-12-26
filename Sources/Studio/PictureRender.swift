@@ -120,6 +120,7 @@ struct PictureScene: Sendable {
   var layers: [PictureLayer]
   let text: CaptionTrack
   let rate: FrameRate
+  var transparent = false
 }
 
 /// Used only from the serial compositor. Bound both the static art cache
@@ -191,8 +192,14 @@ final class PictureRender {
     let transform = CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: rect.height)
       .concatenating(p.transform(rect.size, in: bounds.size))
       .concatenating(CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: bounds.height))
-    var picture = animated.graded(input, look: layer.look).transformed(by: transform).cropped(
-      to: bounds)
+    let graded: CIImage
+    if let edits = p.specialist {
+      graded = edits.apply(oriented, at: time) { animated.graded($0, look: layer.look) }.cropped(
+        to: input.extent)
+    } else {
+      graded = animated.graded(input, look: layer.look)
+    }
+    var picture = graded.transformed(by: transform).cropped(to: bounds)
     if p.opacity < 1 {
       picture = picture.applyingFilter(
         "CIColorMatrix", parameters: ["inputAVector": CIVector(x: 0, y: 0, z: 0, w: p.opacity)])
@@ -213,7 +220,7 @@ final class PictureRender {
     _ scene: PictureScene, in bounds: CGRect, request: AVAsynchronousVideoCompositionRequest
   ) throws -> CIImage {
     let frame = scene.rate.frame(at: request.compositionTime)
-    var output = CIImage(color: .black).cropped(to: bounds)
+    var output = CIImage(color: scene.transparent ? .clear : .black).cropped(to: bounds)
     var i = 0
     while i < scene.layers.count {
       let left = scene.layers[i]

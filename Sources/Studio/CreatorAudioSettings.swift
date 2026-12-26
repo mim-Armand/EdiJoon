@@ -25,14 +25,102 @@ struct CreatorAudioSettings: Codable, Hashable, Sendable {
   var compression = 0.0
   var limit = false
   var bypass = false
+  // Optional keys keep an untouched recording compatible with earlier cuts.
+  var precision: SampleTiming?
+  var route: SoundRoute?
+  private(set) var privacy: [Range<Double>]?
   static let pointLimit = 4096
 
-  var active: Bool { !bypass && self != .init() }
+  var hasSpecialistEdits: Bool { precision != nil || route != nil || privacy != nil }
+  var bus: SoundBus { route?.bus ?? .main }
+  var busGain: Double { route?.muted == true ? 0 : route?.gain ?? 1 }
+  var delaySeconds: Double { precision?.seconds ?? 0 }
+  var redactedRanges: [Range<Double>] { privacy ?? [] }
+  var active: Bool {
+    privacy != nil || precision != nil || busGain == 0
+      || (!bypass
+        && (!points.isEmpty || hum != .off || limit || noise != 0 || sibilance != 0
+          || room != 0 || bass != 0 || middle != 0 || treble != 0 || compression != 0))
+  }
   var isValid: Bool {
-    points.count <= Self.pointLimit && points.allSatisfy(\.valid)
+    precision?.valid != false && route?.valid != false
+      && redactedRanges.count <= Self.pointLimit
+      && redactedRanges.allSatisfy { !$0.isEmpty && $0.lowerBound >= 0 && $0.upperBound <= 86400 }
+      && zip(redactedRanges, redactedRanges.dropFirst()).allSatisfy {
+        $0.upperBound < $1.lowerBound
+      }
+      && points.count <= Self.pointLimit && points.allSatisfy(\.valid)
       && zip(points, points.dropFirst()).allSatisfy { $0.second < $1.second }
       && [bass, middle, treble].allSatisfy { (-12...12).contains($0) }
       && [noise, sibilance, room, compression].allSatisfy { (0...1).contains($0) }
+  }
+
+  @discardableResult
+  mutating func redact(_ source: Range<Double>) -> Bool {
+    guard !source.isEmpty, source.lowerBound.isFinite, source.upperBound.isFinite else {
+      return false
+    }
+    let span = source.clamped(to: 0..<86400)
+    guard !span.isEmpty else { return false }
+    var result = [Range<Double>]()
+    for range in (redactedRanges + [span]).sorted(by: { $0.lowerBound < $1.lowerBound }) {
+      if let last = result.last, range.lowerBound <= last.upperBound {
+        result[result.count - 1] = last.lowerBound..<max(last.upperBound, range.upperBound)
+      } else {
+        result.append(range)
+      }
+    }
+    guard result.count <= Self.pointLimit else { return false }
+    privacy = result
+    return true
+  }
+
+  mutating func clearRedactions() { privacy = nil }
+  var withoutEffects: Self {
+    var clean = Self()
+    clean.precision = precision
+    clean.privacy = privacy
+    clean.route = route
+    return clean
+  }
+
+  mutating func offsetSpecialist(by shift: Double) {
+    if var timing = precision {
+      timing.lower = timing.lower.map { max(0, $0 - shift) }
+      timing.upper = timing.upper.map { max(0, $0 - shift) }
+      precision = timing
+    }
+    let ranges = redactedRanges.compactMap { range -> Range<Double>? in
+      guard range.upperBound > shift else { return nil }
+      return max(0, range.lowerBound - shift)..<(range.upperBound - shift)
+    }
+    privacy = ranges.isEmpty ? nil : ranges
+  }
+
+  mutating func retimeSpecialist(for clip: Clip, duration: Double, reverse: Bool, ramp: SpeedRamp?)
+  {
+    guard clip.duration > 0, duration > 0 else { return }
+    func map(_ second: Double) -> Double {
+      let fraction = max(0, min(1, (second - clip.sourceStart) / clip.duration))
+      let output = ramp?.outputFraction(fraction) ?? fraction
+      return duration * (reverse ? 1 - output : output)
+    }
+    if var timing = precision {
+      let lower = timing.lower.map(map)
+      let upper = timing.upper.map(map)
+      timing.lower = reverse ? upper : lower
+      timing.upper = reverse ? lower : upper
+      timing.delay = Int(
+        (Double(timing.delay) * (reverse ? -1 : 1) * duration / clip.duration).rounded())
+      precision = timing
+    }
+    var ranges = redactedRanges.compactMap { range -> Range<Double>? in
+      let a = map(range.lowerBound)
+      let b = map(range.upperBound)
+      return a == b ? nil : min(a, b)..<max(a, b)
+    }
+    if reverse { ranges.reverse() }
+    privacy = ranges.isEmpty ? nil : ranges
   }
 
   func decibels(at second: Double) -> Double {

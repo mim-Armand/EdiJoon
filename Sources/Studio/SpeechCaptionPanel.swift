@@ -147,7 +147,7 @@ enum SpeechCaptioning {
     solo.fadeIn = 0
     solo.fadeOut = 0
     solo.crossfade = 0
-    solo.audio = CreatorAudioSettings()
+    solo.audio = clip.audio.withoutEffects
     let clock = clip.rate
     let block = max(1, Int(50 * clock.fps))
     var result = [TextOverlay]()

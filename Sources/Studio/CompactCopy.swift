@@ -77,6 +77,7 @@ struct CompactPlan: Sendable {
     state.catalog = MediaCatalog()
     state.library = []
     state.sequences = nil
+    state.specialist = nil
     state.sequenceID = nil
     state.comparisons = nil
     var marks = [Int: Set<Int>]()
@@ -161,6 +162,8 @@ struct CompactPlan: Sendable {
 
 extension ClipOptions {
   mutating func offsetRecording(by shift: Double) {
+    audio.offsetSpecialist(by: shift)
+    picture.offsetSpecialist(by: shift)
     // Keep the original interpolation domain, including one pre-roll point.
     // Synthesizing a new start would restart easing and alter the motion.
     if var keys = picture.keyframes {

@@ -20,14 +20,44 @@ enum StudioTool: String, CaseIterable, Identifiable {
   case delivery = "Render queue"
   case layout = "Controls & layouts"
   case guide = "Practice & help"
+  case angles = "Multicam"
+  case nests = "Nested scenes"
+  case compare = "Compare cuts"
+  case imaging = "Advanced picture"
+  case buses = "Advanced sound"
+  case transcript = "Transcript edit"
+  case selects = "Suggested rough cut"
+  case privacy = "Privacy review"
+  case feedback = "Frame feedback"
+  case syncFolder = "Sync & handoff"
+  case masters = "Masters & versions"
+  case external = "External display"
+  case batch = "Batch presets"
   var needsClips: Bool {
-    [.titles, .scene, .mixer, .picture, .markers, .reference, .timing, .color].contains(self)
+    [
+      .titles, .scene, .mixer, .picture, .markers, .reference, .timing, .color, .compare, .nests,
+      .imaging, .buses, .transcript, .privacy, .feedback,
+    ].contains(self)
   }
   static let basic = Array(allCases.dropFirst().prefix(8))
-  static let creator = Array(allCases.dropFirst(1 + basic.count))
+  static let creator = Array(allCases.dropFirst(1 + basic.count).prefix(10))
+  static let specialist = Array(allCases.dropFirst(1 + basic.count + creator.count))
   var id: Self { self }
   var icon: String {
     switch self {
+    case .angles: "video.fill"
+    case .nests: "rectangle.stack.badge.plus"
+    case .compare: "rectangle.split.2x1"
+    case .imaging: "scope"
+    case .buses: "waveform.path"
+    case .transcript: "text.alignleft"
+    case .selects: "sparkles"
+    case .privacy: "eye.slash"
+    case .feedback: "pencil.tip"
+    case .syncFolder: "folder.badge.person.crop"
+    case .masters: "film.stack"
+    case .external: "display.2"
+    case .batch: "square.stack.3d.up"
     case .home: "square.grid.2x2"
     case .media: "rectangle.stack.badge.plus"
     case .scene: "selection.pin.in.out"
@@ -51,6 +81,19 @@ enum StudioTool: String, CaseIterable, Identifiable {
   }
   var detail: String {
     switch self {
+    case .angles: "Sync angles and cut with a continuous soundtrack"
+    case .nests: "Collapse shots and reuse editable scenes"
+    case .compare: "Align versions and jump between changes"
+    case .imaging: "Masks, tracking, speed ramps, scopes and LUTs"
+    case .buses: "Subframe sync, buses and stem exports"
+    case .transcript: "Move or remove spoken passages"
+    case .selects: "Build a new cut from favorites or captions"
+    case .privacy: "Check faces, private text and sensitive speech"
+    case .feedback: "Draw, comment and resolve notes on versions"
+    case .syncFolder: "Work offline, share versions and pass editing control"
+    case .masters: "ProRes, image sequences, EDL and reframing"
+    case .external: "Show the clean program on a second screen"
+    case .batch: "Repeat edits, title styles and output settings"
     case .home: "Choose a tool"
     case .media: "Browse, set In and Out, or reuse a source"
     case .scene: "Select across cuts, group clips and mark an export"
@@ -78,6 +121,7 @@ struct EditingTools: View {
   @ObservedObject var studio: Studio
   let projects: ProjectWorkspace
   let skim: Skimmer
+  let playback: MediaPlayback
   let start: StudioTool
   let close: () -> Void
   let add: (Bool) -> Void
@@ -85,7 +129,7 @@ struct EditingTools: View {
   @Binding var focusLayer: Int
   @State private var path: [StudioTool] = []
   @AppStorage("editor.largeControls") private var large = false
-  @State private var creating = false
+  @State private var group = 0
   @State private var appeared = false
   private let accent = TimelineDesign.tandem.focus
 
@@ -116,16 +160,20 @@ struct EditingTools: View {
             }
             Divider()
           }
-          Picker("Tools", selection: $creating) {
-            Text("Edit").tag(false)
-            Text("Create").tag(true)
+          Picker("Tools", selection: $group) {
+            Text("Edit").tag(0)
+            Text("Create").tag(1)
+            Text("Studio").tag(2)
           }.pickerStyle(.segmented).padding(.bottom, 4)
           LazyVGrid(
             columns: [
               GridItem(.adaptive(minimum: 260, maximum: 560), spacing: 10, alignment: .top)
             ], spacing: 10
           ) {
-            ForEach(creating ? StudioTool.creator : StudioTool.basic) { item in
+            ForEach(
+              group == 2
+                ? StudioTool.specialist : group == 1 ? StudioTool.creator : StudioTool.basic
+            ) { item in
               NavigationLink(value: item) {
                 HStack(spacing: 12) {
                   Image(systemName: item.icon).font(.title3).frame(width: 36, height: 40)
@@ -178,7 +226,8 @@ struct EditingTools: View {
       if !appeared {
         appeared = true
         if start != .home {
-          creating = StudioTool.creator.contains(start)
+          group =
+            StudioTool.specialist.contains(start) ? 2 : StudioTool.creator.contains(start) ? 1 : 0
           path = [start]
         }
       }
@@ -191,6 +240,19 @@ struct EditingTools: View {
 
   @ViewBuilder func destination(_ item: StudioTool) -> some View {
     switch item {
+    case .angles: MulticamPanel(studio: studio)
+    case .nests: NestedPanel(studio: studio)
+    case .compare: ComparePanel(studio: studio)
+    case .imaging: SpecialistPicturePanel(studio: studio)
+    case .buses: SpecialistSoundPanel(studio: studio)
+    case .transcript: TranscriptEditPanel(studio: studio)
+    case .selects: RoughCutPanel(studio: studio)
+    case .privacy: PrivacyPanel(studio: studio)
+    case .feedback: FeedbackPanel(studio: studio)
+    case .syncFolder: ExchangePanel(studio: studio, projects: projects, skim: skim, close: close)
+    case .masters: SpecialistDeliveryPanel(studio: studio, skim: skim)
+    case .external: MonitorPanel(studio: studio, playback: playback)
+    case .batch: BatchPanel(studio: studio)
     case .home: EmptyView()
     case .capture: CreatorMediaPanel(studio: studio)
     case .timing: TimingPanel(studio: studio)

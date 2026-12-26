@@ -46,6 +46,8 @@ struct RenderTicket: Identifiable, Codable, Sendable {
   var created = Date()
   var title: String
   var options: ExportOptions
+  var master: MasterProfile?
+  var graphicsOnly: Bool?
   var interval: Range<Int>?
   var compactMargin: Int?
   var status = Status.waiting
@@ -55,7 +57,11 @@ struct RenderTicket: Identifiable, Codable, Sendable {
       separatedBy: CharacterSet.alphanumerics.union(CharacterSet(charactersIn: " _-")).inverted
     ).joined(separator: "-")
     return String((clean.isEmpty ? "Export" : clean).prefix(46)) + "."
-      + (compactMargin == nil ? options.container.rawValue : "edijoonbundle")
+      + fileExtension
+  }
+  var fileExtension: String {
+    if compactMargin != nil { return "edijoonbundle" }
+    return master == .png ? "zip" : options.container.rawValue
   }
   func directory(_ root: URL) -> URL {
     root.appendingPathComponent(id.uuidString, isDirectory: true)
@@ -75,6 +81,7 @@ actor RenderStore {
     snap.library = [:]
     snap.editing.library = []
     snap.editing.sequences = nil
+    snap.editing.specialist = nil
     snap.editing.sequenceID = nil
     snap.editing.catalog = MediaCatalog()
     snap.editing.comparisons = nil
@@ -92,6 +99,18 @@ actor RenderStore {
       }
     } catch {
       for url in staged { try? FileManager.default.removeItem(at: url) }
+      throw error
+    }
+  }
+  func prepareVersions(_ versions: [(RenderTicket, ProjectSnapshot)]) async throws {
+    var staged = [RenderTicket]()
+    do {
+      for (item, snapshot) in versions {
+        try await prepare([item], snapshot: snapshot)
+        staged.append(item)
+      }
+    } catch {
+      for item in staged { try? remove(item) }
       throw error
     }
   }
@@ -130,7 +149,7 @@ actor RenderStore {
           at: dir, includingPropertiesForKeys: Array(keys))
       {
         for file in files
-        where file.pathExtension == item.options.container.rawValue
+        where file.pathExtension == item.fileExtension
           && file.lastPathComponent != item.filename
           && UUID(uuidString: file.deletingPathExtension().lastPathComponent) != nil
         {
@@ -170,7 +189,8 @@ actor RenderStore {
     } else {
       try await MediaExport.write(
         frozen.clips, format: frozen.format, to: item.output(root), options: item.options,
-        range: item.interval, progress: progress)
+        range: item.interval, master: item.master, graphicsOnly: item.graphicsOnly == true,
+        progress: progress)
     }
   }
 }
@@ -199,19 +219,35 @@ actor RenderStore {
     busy = false
   }
   func enqueue(_ list: [RenderTicket], snapshot: ProjectSnapshot) async {
-    guard !busy, !list.isEmpty else { return }
+    await schedule(list) { try await self.store.prepare(list, snapshot: snapshot) }
+  }
+  @discardableResult
+  func enqueueVersions(_ versions: [(RenderTicket, ProjectSnapshot)]) async -> Bool {
+    await schedule(versions.map { $0.0 }) { try await self.store.prepareVersions(versions) }
+  }
+  @discardableResult
+  private func schedule(_ list: [RenderTicket], prepare: () async throws -> Void) async -> Bool {
+    await load()
+    guard !busy, !list.isEmpty else {
+      issue = busy ? "The queue is saving another edit. Try again shortly." : "Choose an export."
+      return false
+    }
     guard list.count <= 100, list.count + jobs.count <= 200 else {
-      issue = "Queue up to 100 chapters at once and keep up to 200 jobs."
-      return
+      issue = "Queue up to 100 outputs at once and keep up to 200 jobs."
+      return false
     }
     busy = true
     issue = ""
     defer { busy = false }
     do {
-      try await store.prepare(list, snapshot: snapshot)
+      try await prepare()
       jobs.append(contentsOf: list)
       advance()
-    } catch { issue = error.localizedDescription }
+      return true
+    } catch {
+      issue = error.localizedDescription
+      return false
+    }
   }
   func retry(_ item: RenderTicket) {
     guard let i = jobs.firstIndex(where: { $0.id == item.id }),

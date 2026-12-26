@@ -347,7 +347,8 @@ struct SequencePanel: View {
             Spacer()
             Button("Open") { failed = !studio.activateSequence(cut.id) }.buttonStyle(.bordered)
             Button("Delete", systemImage: "trash", role: .destructive) { removing = cut }
-              .labelStyle(.iconOnly).buttonStyle(.borderless)
+              .labelStyle(.iconOnly).buttonStyle(.borderless).disabled(
+                studio.editing.workshop.links.contains { $0.id == cut.id })
           }
         }
       } header: {
