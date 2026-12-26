@@ -20,6 +20,7 @@ final class FileAccess: @unchecked Sendable {
 
 final class MediaSource: Hashable, @unchecked Sendable {
   let id = UUID()
+  let previewID: String?
   let name: String
   let asset: AVURLAsset
   let format: VideoFormat?
@@ -51,6 +52,7 @@ final class MediaSource: Hashable, @unchecked Sendable {
     audio: CMTimeRange?,
     package: FileAccess? = nil, isStill: Bool = false, offlineReference: Data? = nil
   ) {
+    self.previewID = offlineReference == nil ? MediaPreviewCache.fingerprint(access.url) : nil
     self.isStill = isStill
     self.offlineReference = offlineReference
     self.package = package
@@ -168,15 +170,21 @@ enum ImportError: LocalizedError {
   case notLocal, protected, unsupported, tooLong, limit, changedRate, photoUnavailable, noTrack
   var errorDescription: String? {
     switch self {
-    case .notLocal: "Choose a local movie, image or audio file."
-    case .photoUnavailable: "Photos couldn’t load this item. Check your connection and try again."
-    case .protected: "Protected media can’t be edited."
-    case .unsupported: "This file has no readable video, image or audio."
-    case .tooLong: "Choose a file shorter than 24 hours."
+    case .notLocal: String(localized: "Choose a local movie, image or audio file.")
+    case .photoUnavailable:
+      String(localized: "Photos couldn’t load this item. Check your connection and try again.")
+    case .protected: String(localized: "Protected media can’t be edited.")
+    case .unsupported: String(localized: "This file has no readable video, image or audio.")
+    case .tooLong: String(localized: "Choose a file shorter than 24 hours.")
     case .changedRate:
-      "The audio edits won’t fit at this video’s frame rate. Check for very short cuts or a timeline over 24 hours."
-    case .noTrack: "Add or unlock a compatible track before appending this media."
-    case .limit: "The import would exceed the 24-hour or 4,096-clip project limit."
+      String(
+        localized:
+          "The audio edits won’t fit at this video’s frame rate. Check for very short cuts or a timeline over 24 hours."
+      )
+    case .noTrack:
+      String(localized: "Add or unlock a compatible track before appending this media.")
+    case .limit:
+      String(localized: "The import would exceed the 24-hour or 4,096-clip project limit.")
     }
   }
 }

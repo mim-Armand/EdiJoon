@@ -32,7 +32,7 @@ case "$mode" in
           CODE_SIGNING_ALLOWED=NO build
         if [[ $mode == bundle ]]; then
             ditto "$job/macOS/Build/Products/Release/EdiJoon.app" "$PWD/EdiJoon.app"
-            codesign --force --sign - "$PWD/EdiJoon.app"
+            codesign --force --sign - --entitlements Resources/EdiJoon-macOS.entitlements "$PWD/EdiJoon.app"
             codesign --verify --deep --strict "$PWD/EdiJoon.app"
         fi;;
     *) echo 'Use build, render, bundle, ios or test.'; exit 1;;

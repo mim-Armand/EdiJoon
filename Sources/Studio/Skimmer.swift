@@ -206,6 +206,23 @@ struct ClipRange: Equatable {
     tip = next
   }
 
+  init?(index: Int, frames: Range<Int>, kind: TrackKind, studio: Studio) {
+    guard studio.clips.indices.contains(index), !frames.isEmpty else { return nil }
+    let clip = studio.clips[index]
+    guard clip.interval.clamped(to: frames) == frames,
+      kind == .video ? clip.hasVideo : clip.hasAudio
+    else { return nil }
+    projectID = studio.projectID
+    revision = studio.revision
+    self.index = index
+    self.kind = kind
+    id = clip.id
+    layer = clip.layer
+    limits = clip.interval
+    anchor = frames.lowerBound
+    tip = frames.upperBound - 1
+  }
+
   init?(point: CGPoint, layout: RailLayout, map: TimelineMap, studio: Studio) {
     guard (0..<layout.width).contains(point.x), let row = layout.row(at: point.y) else {
       return nil

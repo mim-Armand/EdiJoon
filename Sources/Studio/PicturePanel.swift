@@ -91,7 +91,8 @@ struct PicturePanel: View {
               }
               Spacer()
               Button("Reset") {
-                p = PictureSettings()
+                p = PictureSettings(
+                  correction: p.correction, keyframes: p.keyframes, stability: p.stability)
                 join = false
               }
             }.buttonStyle(.bordered)
@@ -209,7 +210,7 @@ struct PicturePanel: View {
   }
 }
 
-private struct PictureChoices: View {
+struct PictureChoices: View {
   let studio: Studio
   let choices: [Int]
   let selection: Int

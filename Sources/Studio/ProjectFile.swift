@@ -45,15 +45,22 @@ enum ProjectFile {
     case invalid, unsupportedVersion, tooLarge, incompletePackage, emptyTimeline, durationMismatch
     var errorDescription: String? {
       switch self {
-      case .invalid: "This file doesn’t contain a valid EdiJoon edit."
+      case .invalid: String(localized: "This file doesn’t contain a valid EdiJoon edit.")
       case .unsupportedVersion:
-        "This project uses features this version of EdiJoon can’t read. Open it in a newer version. Your original is unchanged."
+        String(
+          localized:
+            "This project uses features this version of EdiJoon can’t read. Open it in a newer version. Your original is unchanged."
+        )
       case .incompletePackage:
-        "Relink missing files before collecting media into a new portable project."
-      case .emptyTimeline: "Add a clip before choosing a project thumbnail."
+        String(
+          localized: "Relink missing files before collecting media into a new portable project.")
+      case .emptyTimeline: String(localized: "Add a clip before choosing a project thumbnail.")
       case .durationMismatch:
-        "Choose a file with the same duration as the offline original so trims and sync stay in place."
-      case .tooLarge: "This project file exceeds the 64 MB limit."
+        String(
+          localized:
+            "Choose a file with the same duration as the offline original so trims and sync stay in place."
+        )
+      case .tooLarge: String(localized: "This project file exceeds the 64 MB limit.")
       }
     }
   }
@@ -223,7 +230,7 @@ enum ProjectFile {
     /// values to the C++ timeline. Subtract before comparing to avoid overflow.
     func validate(portable: Bool) throws {
       let baseVersion = portable ? 2 : 1
-      let extended = version == baseVersion + 4
+      let extended = version == baseVersion + 4 || version == baseVersion + 6
       guard version == baseVersion || version == baseVersion + 2 || extended else {
         throw Failure.unsupportedVersion
       }
@@ -306,6 +313,13 @@ enum ProjectFile {
         incoming[layer] = crossfade
         tails[layer] = sourceFrames - edit.start - edit.frames
         ends[edit.layer] = edit.position + edit.frames
+      }
+      if let editing, editing.usesCreatorFeatures {
+        guard version == baseVersion + 6, Set(editing.catalog.cards.keys).isSubset(of: used),
+          (editing.sequences ?? []).allSatisfy({ cut in
+            cut.clips.allSatisfy { used.contains($0.art) && !media.isEmpty }
+          })
+        else { throw Failure.invalid }
       }
       try editing?.validateMetadata(ids: ids, rate: rate)
       let end = ends.max() ?? 0
@@ -399,6 +413,7 @@ enum ProjectFile {
       guard let index = ids[$0] else { throw Failure.invalid }
       return index
     }
+    try editing.remapCreatorMedia(ids)
     var marks = [Int: [Int]]()
     for (source, positions) in snapshot.marks where !positions.isEmpty {
       if let id = ids[source] { marks[id] = positions.sorted() }
@@ -410,7 +425,8 @@ enum ProjectFile {
       || edits.contains { $0.layer > 1 } || references.contains { $0.still == true }
       || (snapshot.format != nil && references.isEmpty)
     let version =
-      (assets == nil ? 1 : 2) + (extended ? 4 : edits.contains(where: \.hasFades) ? 2 : 0)
+      (assets == nil ? 1 : 2)
+      + (editing.usesCreatorFeatures ? 6 : extended ? 4 : edits.contains(where: \.hasFades) ? 2 : 0)
     var archive = Archive(
       version: version, format: snapshot.format, playhead: snapshot.playhead,
       selected: snapshot.selected,
@@ -457,7 +473,7 @@ enum ProjectFile {
   private static func decode(_ data: Data, portable: Bool) throws -> Archive {
     guard data.count <= byteLimit else { throw Failure.tooLarge }
     guard let archive = try? JSONDecoder().decode(Archive.self, from: data) else {
-      if let number = try? version(data), number > 6 { throw Failure.unsupportedVersion }
+      if let number = try? version(data), number > 8 { throw Failure.unsupportedVersion }
       throw Failure.invalid
     }
     try archive.validate(portable: portable)

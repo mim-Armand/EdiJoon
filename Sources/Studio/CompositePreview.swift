@@ -21,10 +21,12 @@ struct CompositePreview: View {
   var proposal: PictureSettings?
   var text: TextOverlay?
   var guides = false
+  var bypassLook = false
 
   private func proposed(_ i: Int) -> Clip {
     var c = studio.clips[i]
     if i == editingIndex, let proposal { c.picture = proposal }
+    if i == editingIndex, bypassLook { c.look = .original }
     return c
   }
 
@@ -108,12 +110,14 @@ struct CompositePreview: View {
   }
 
   private func picture(_ c: Clip, index: Int, canvas: CGSize) -> some View {
-    let p = c.picture
+    let time = c.sourceStart + Double(frame - c.position) / c.rate.fps
+    let animated = c.picture.animated(at: time)
     let size = c.media?.format?.size ?? CGSize(width: 1024, height: 576)
+    let p = animated.settings.stabilized(at: time, input: size, canvas: canvas)
     let crop = p.crop(size)
     let scale = p.magnification(size, in: canvas)
     let sample = ReelFrame(edge: c, index: index, time: frame)
-    return MediaPicture(frame: sample, quality: .preview, trackingEdge: true, transparent: true)
+    return CreatorPreview(frame: sample, correction: p.correction, strength: animated.strength)
       .frame(width: size.width * scale, height: size.height * scale)
       .offset(x: (size.width / 2 - crop.midX) * scale, y: (size.height / 2 - crop.midY) * scale)
       .frame(width: crop.width * scale, height: crop.height * scale).clipped()

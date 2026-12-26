@@ -91,16 +91,23 @@ extension FocusedValues {
       }
     #endif
     CommandMenu("Tools") {
-      ForEach(Array(StudioTool.allCases.dropFirst().enumerated()), id: \.offset) { index, tool in
-        Button(tool.rawValue) { monitor?.openTool(tool) }
+      ForEach(Array(StudioTool.basic.enumerated()), id: \.offset) { index, tool in
+        Button(LocalizedStringKey(tool.rawValue)) { monitor?.openTool(tool) }
           .keyboardShortcut(
             KeyEquivalent(Character(String(index + 1))), modifiers: [.command, .option]
           )
           .disabled(
             monitor == nil || monitor?.screen == .welcome
               || (monitor?.screen != .timeline
-                && [.scene, .mixer, .titles, .picture].contains(tool))
+                && tool.needsClips)
           )
+      }
+      Divider()
+      ForEach(StudioTool.creator) { tool in
+        Button(LocalizedStringKey(tool.rawValue)) { monitor?.openTool(tool) }
+          .disabled(
+            monitor == nil || monitor?.screen == .welcome
+              || (monitor?.screen != .timeline && tool.needsClips))
       }
     }
     CommandMenu("Monitor") {

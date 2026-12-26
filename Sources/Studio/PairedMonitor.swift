@@ -110,6 +110,8 @@ struct MonitorFocus: Equatable {
 }
 
 struct PairedMonitor: View {
+  @AppStorage("editor.referenceShare") private var share = 0.37
+  private var referenceFraction: CGFloat { min(0.49, max(0.25, share)) }
   let d: TimelineDesign
   let shots: ShotComparison
   var studio: Studio?
@@ -327,7 +329,7 @@ struct PairedMonitor: View {
   @ViewBuilder func tandem(_ w: CGFloat, _ h: CGFloat, _ narrow: Bool) -> some View {
     if narrow || h > w * 0.7 {
       let margin: CGFloat = 7
-      let above = min(w * 9 / 16, h * 0.65)
+      let above = min(w * 9 / 16, h * (1.02 - referenceFraction))
       let below = min(h - above - margin, w * 0.27)
       VStack(spacing: margin) {
         tandemTile(.program, w, above)
@@ -335,7 +337,7 @@ struct PairedMonitor: View {
       }
     } else {
       let gap: CGFloat = h < 190 ? 5 : 12
-      let right = min(w * 0.37, max(130, h * 1.1))
+      let right = min(w * referenceFraction, max(130, h * 1.1))
       let left = min(w - right - gap, h * 1.95)
       let major = min(h, max(70, right * 0.60))
       let small = max(1, min(h - major - gap, right * 0.31))

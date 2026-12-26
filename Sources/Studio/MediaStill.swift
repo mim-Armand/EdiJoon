@@ -67,6 +67,11 @@ private struct StillKey: Hashable, Sendable {
       as NSString
   }
   var time: CMTime { rate.time(frame) }
+  func diskKey(for media: MediaSource) -> String? {
+    guard quality != .viewer, let id = media.previewID else { return nil }
+    return
+      "\(id)|\(frame)|\(quality.rawValue)|\(look.rawValue)|\(rate.numerator)/\(rate.denominator)"
+  }
 }
 
 /// The actor owns scheduling and cache bookkeeping. AVFoundation decodes
@@ -204,10 +209,27 @@ actor StillFrames {
       running[batch] = Task.detached(priority: first.quality.priority) { [renderer] in
         // Keep the security scope alive even if the last view cancels mid-read.
         defer { withExtendedLifetime(source) {} }
+        var missing = [StillKey]()
+        for key in keys {
+          if Task.isCancelled { break }
+          if let id = key.diskKey(for: source), let image = await MediaPreviewCache.shared.image(id)
+          {
+            await self.deliver(key, batch: batch, image: image)
+          } else {
+            missing.append(key)
+          }
+        }
+        guard !missing.isEmpty, !Task.isCancelled else {
+          await self.finish(batch, keys: keys)
+          return
+        }
         if source.isStill {
           if !Task.isCancelled, let image = source.stillImage(maximum: first.quality.longestSide) {
             let result = renderer.render(image, quality: first.quality, look: first.look)
             await self.deliver(first, batch: batch, image: result)
+            if let id = first.diskKey(for: source) {
+              await MediaPreviewCache.shared.schedule(result, key: id)
+            }
           }
           await self.finish(batch, keys: keys)
           return
@@ -220,13 +242,16 @@ actor StillFrames {
         generator.maximumSize = CGSize(width: cap, height: cap)
         await withTaskCancellationHandler {
           guard !Task.isCancelled else { return }
-          for await result in generator.images(for: keys.map(\.time)) {
+          for await result in generator.images(for: missing.map(\.time)) {
             guard !Task.isCancelled else { break }
             guard let key = keys.first(where: { $0.time == result.requestedTime }),
               let decoded = try? result.image
             else { continue }
             let image = renderer.render(decoded, quality: first.quality, look: first.look)
             await self.deliver(key, batch: batch, image: image)
+            if let id = key.diskKey(for: source) {
+              await MediaPreviewCache.shared.schedule(image, key: id)
+            }
           }
         } onCancel: {
           generator.cancelAllCGImageGeneration()

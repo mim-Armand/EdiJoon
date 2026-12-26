@@ -1,0 +1,507 @@
+import AVFoundation
+
+struct PictureRetime: Equatable, Sendable {
+  var speed = 1.0
+  var preservePitch = true
+  var reverse = false
+  var hold: Int?
+  var holdLength = 90
+
+  func outputFrames(for clip: Clip) -> Int {
+    if hold != nil { return holdLength }
+    guard speed.isFinite, (0.25...4).contains(speed) else { return 0 }
+    return max(1, Int((Double(clip.frames) / speed).rounded()))
+  }
+
+  /// Keep the mix fully editable. For trimmed envelopes, interpolate at
+  /// the cut in linear amplitude, just as the playback tap does.
+  func remapAudio(_ clip: Clip) -> CreatorAudioSettings {
+    guard hold == nil, clip.hasAudio else { return .init() }
+    var mix = clip.audio
+    let points = mix.points
+    guard let first = points.first, let last = points.last else { return mix }
+    let start = clip.sourceStart
+    let end = start + clip.duration
+    let duration = Double(outputFrames(for: clip)) / clip.rate.fps
+    func at(_ t: Double) -> VolumePoint {
+      let a = points.last { $0.second <= t } ?? first
+      let b = points.first { $0.second >= t } ?? last
+      guard a.second < b.second else { return VolumePoint(second: t, dB: a.dB) }
+      let f = (t - a.second) / (b.second - a.second)
+      let gain = (1 - f) * pow(10, a.dB / 20) + f * pow(10, b.dB / 20)
+      return VolumePoint(second: t, dB: min(12, max(-60, 20 * log10(gain))))
+    }
+    var visible = points.filter { $0.second >= start && $0.second <= end }
+    if first.second < start && visible.first?.second != start {
+      visible.insert(at(start), at: 0)
+    }
+    if last.second > end && visible.last?.second != end { visible.append(at(end)) }
+    if reverse { visible.reverse() }
+    mix.points = visible.map { point in
+      let delta = reverse ? end - point.second : point.second - start
+      return VolumePoint(second: delta / clip.duration * duration, dB: point.dB)
+    }
+    return mix
+  }
+
+  /// Map the existing animation onto the new media clock. Keep endpoints
+  /// even when a trimmed clip starts halfway through a keyframed motion.
+  func remap(_ clip: Clip) -> PictureSettings {
+    var picture = clip.picture
+    let first = clip.sourceStart
+    let last = first + Double(clip.frames - 1) / clip.rate.fps
+    let length = Double(outputFrames(for: clip) - 1) / clip.rate.fps
+    func outputTime(_ t: Double) -> Double {
+      let f = last > first ? (t - first) / (last - first) : 0
+      return (reverse ? 1 - f : f) * length
+    }
+    let freeze = hold != nil || length == 0 || first == last
+    func visibleTimes(_ original: [Double]) -> [Double] {
+      if freeze { return [first + Double(hold ?? 0) / clip.rate.fps] }
+      var times = original.filter { $0 >= first && $0 <= last }
+      if let start = original.first, start < first, times.first != first {
+        times.insert(first, at: 0)
+      }
+      if let end = original.last, end > last, times.last != last { times.append(last) }
+      return times
+    }
+    if var keys = picture.keyframes, !keys.isEmpty {
+      let times = visibleTimes(keys.map(\.time))
+      let forward = times.map { picture.motion(at: $0) }
+      keys = forward.enumerated().map { i, key in
+        var v = key
+        v.time = freeze ? 0 : outputTime(v.time)
+        if reverse && i > 0 { v.eased = forward[i - 1].eased }
+        return v
+      }
+      picture.keyframes = keys.sorted { $0.time < $1.time }
+    }
+    if var stability = picture.stability, !stability.offsets.isEmpty {
+      var source = stability
+      source.amount = 1
+      let times = visibleTimes(source.offsets.map(\.time))
+      stability.offsets = times.map { time in
+        let offset = source.correction(at: time)
+        return PictureStability.Offset(
+          time: freeze ? 0 : outputTime(time), x: offset.x, y: offset.y)
+      }.sorted { $0.time < $1.time }
+      picture.stability = stability
+    }
+    return picture
+  }
+}
+
+extension Studio {
+  /// Generated recordings are ordinary library assets, so existing playback,
+  /// trimming, export and portable packaging all address the same exact frames.
+  @discardableResult
+  func installRetime(
+    _ source: MediaSource, replacing clip: Clip, plan: PictureRetime,
+    ripple: Bool, revision expected: UInt64
+  ) -> Bool {
+    let frames = plan.outputFrames(for: clip)
+    guard revision == expected, unlocked(clip.layer), !source.isOffline, source.hasVideo,
+      frames > 0, frames <= rate.frameLimit - clip.position,
+      source.frameCount(at: rate) >= frames, library.count < 4096, nextSourceID < Int(Int32.max),
+      let index = clips.firstIndex(where: { $0.id == clip.id })
+    else { return false }
+    let art = nextSourceID
+    var next = clips
+    var state = editing
+    let delta = frames - clip.frames
+    if ripple && delta != 0 {
+      for i in next.indices where next[i].layer == clip.layer && next[i].position >= clip.end {
+        next[i].position += delta
+      }
+    }
+    let hasSound = source.hasAudio && clip.hasAudio
+    let content: TrackContent = hasSound ? .linked : .picture
+    let fadeIn = hasSound ? min(frames, clip.fadeIn) : 0
+    let picture = plan.remap(clip)
+    next[index] = Clip(
+      id: clip.id, art: art, title: source.name, duration: Double(frames) / rate.fps,
+      gain: clip.gain, position: clip.position, layer: clip.layer, look: clip.look,
+      sourceFrames: source.frameCount(at: rate), media: source, rate: rate, fadeIn: fadeIn,
+      fadeOut: hasSound ? min(frames - fadeIn, clip.fadeOut) : 0, content: content,
+      picture: picture,
+      mutedGain: clip.mutedGain)
+    state.items[clip.id, default: ClipOptions()].content = content
+    state.items[clip.id]?.sync = nil
+    state.items[clip.id]?.picture = picture
+    state.items[clip.id]?.audio = hasSound ? plan.remapAudio(clip) : .init()
+    sources[art] = source
+    nextSourceID += 1
+    guard applyScene(next, state: state, target: clip.id) else {
+      sources[art] = nil
+      nextSourceID = art
+      return false
+    }
+    return true
+  }
+}
+
+/// The asset reader, writer and synchronous PCM copies live on a dedicated
+/// serial queue. The reverse path holds one bounded window of pixels at a time.
+actor PictureRetimer {
+  private nonisolated let queue = DispatchSerialQueue(label: "EdiJoon.retime", qos: .userInitiated)
+  nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
+
+  func write(
+    _ clip: Clip, plan: PictureRetime, to url: URL,
+    progress: @Sendable (Double) async -> Void
+  ) async throws -> MediaSource {
+    let length = plan.outputFrames(for: clip)
+    guard let media = clip.media, clip.hasVideo, !media.isStill, !media.isOffline,
+      let format = media.format,
+      let video = try await media.asset.loadTracks(withMediaType: .video).first,
+      length > 0, length <= clip.rate.frameLimit,
+      !FileManager.default.fileExists(atPath: url.path),
+      plan.hold.map({ (0..<clip.frames).contains($0) }) ?? true
+    else { throw CreatorPictureError.missing }
+    defer { withExtendedLifetime(media) {} }
+    var complete = false
+    defer { if !complete { try? FileManager.default.removeItem(at: url) } }
+    let rate = clip.rate
+    let duration = rate.time(length)
+    let start = rate.time(clip.sourceOffset + (plan.hold ?? 0))
+    let motion = plan.hold == nil
+    let source = CMTimeRange(start: start, duration: rate.time(motion ? clip.frames : 1))
+    let available = try await video.load(.timeRange).intersection(source)
+    guard available.duration > .zero else { throw CreatorPictureError.missing }
+    let asset = AVMutableComposition()
+    guard
+      let target = asset.addMutableTrack(
+        withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid)
+    else { throw CreatorPictureError.incompatible }
+    target.naturalTimeScale = max(1, 48000 / rate.numerator) * rate.numerator
+    try target.insertTimeRange(available, of: video, at: .zero)
+    target.scaleTimeRange(
+      CMTimeRange(start: .zero, duration: available.duration), toDuration: duration)
+    let (natural, transform) = try await video.load(.naturalSize, .preferredTransform)
+    guard let geometry = VideoGeometry(size: natural, transform: transform) else {
+      throw CreatorPictureError.incompatible
+    }
+    let size = CGSize(
+      width: ceil(format.size.width / 2) * 2, height: ceil(format.size.height / 2) * 2)
+    let videoComposition = AVMutableVideoComposition()
+    let instruction = AVMutableVideoCompositionInstruction()
+    instruction.timeRange = CMTimeRange(start: .zero, duration: duration)
+    let layer = AVMutableVideoCompositionLayerInstruction(assetTrack: target)
+    layer.setTransform(geometry.fit(in: size), at: .zero)
+    instruction.layerInstructions = [layer]
+    videoComposition.instructions = [instruction]
+    videoComposition.renderSize = size
+    videoComposition.frameDuration = rate.frameDuration
+
+    var sound: AVMutableCompositionTrack?
+    if motion, clip.hasAudio,
+      let track = try await media.asset.loadTracks(withMediaType: .audio).first
+    {
+      let span = try await track.load(.timeRange).intersection(source)
+      if span.duration > .zero {
+        guard
+          let destination = asset.addMutableTrack(
+            withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)
+        else { throw CreatorPictureError.incompatible }
+        let offset = span.start - source.start
+        try destination.insertTimeRange(span, of: track, at: offset)
+        let tail = offset + span.duration
+        if tail < source.duration {
+          destination.insertEmptyTimeRange(CMTimeRange(start: tail, end: source.duration))
+        }
+        destination.scaleTimeRange(
+          CMTimeRange(start: .zero, duration: source.duration), toDuration: duration)
+        sound = destination
+      }
+    }
+    try Task.checkCancellation()
+    let pitch: AVAudioTimePitchAlgorithm = plan.preservePitch ? .spectral : .varispeed
+    let reversed = plan.reverse && motion
+    let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
+    writer.directoryForTemporaryFiles = url.deletingLastPathComponent()
+    let settings: [String: Any] = [
+      AVVideoCodecKey: max(size.width, size.height) > 4096
+        ? AVVideoCodecType.hevc : AVVideoCodecType.h264,
+      AVVideoWidthKey: Int(size.width), AVVideoHeightKey: Int(size.height),
+      AVVideoCompressionPropertiesKey: [
+        AVVideoExpectedSourceFrameRateKey: rate.fps,
+        AVVideoAverageBitRateKey: min(
+          120_000_000, max(2_000_000, Int(size.width * size.height * rate.fps * 0.25))),
+      ],
+    ]
+    guard writer.canApply(outputSettings: settings, forMediaType: .video) else {
+      throw CreatorPictureError.incompatible
+    }
+    let videoInput = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
+    videoInput.mediaTimeScale = target.naturalTimeScale
+    writer.movieTimeScale = target.naturalTimeScale
+    let adaptor = AVAssetWriterInputPixelBufferAdaptor(
+      assetWriterInput: videoInput, sourcePixelBufferAttributes: nil)
+    guard writer.canAdd(videoInput) else { throw CreatorPictureError.incompatible }
+    writer.add(videoInput)
+    let pcmURL = url.deletingLastPathComponent().appendingPathComponent(UUID().uuidString + ".pcm")
+    defer { try? FileManager.default.removeItem(at: pcmURL) }
+    var audioInput: AVAssetWriterInput?
+    var audio: RetimedAudio?
+    if let sound {
+      let input = AVAssetWriterInput(
+        mediaType: .audio,
+        outputSettings: [
+          AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 48000, AVNumberOfChannelsKey: 2,
+          AVEncoderBitRateKey: 256000,
+        ])
+      guard writer.canAdd(input) else { throw CreatorPictureError.incompatible }
+      writer.add(input)
+      audioInput = input
+      audio = try RetimedAudio(
+        asset: asset, track: sound, pitch: pitch, reverse: reversed ? pcmURL : nil,
+        duration: duration)
+    }
+    try Task.checkCancellation()
+    guard writer.startWriting() else { throw writer.error ?? CreatorPictureError.incompatible }
+    defer { if writer.status == .writing { writer.cancelWriting() } }
+    writer.startSession(atSourceTime: .zero)
+    // Stay in the encoder's two-plane YUV format. Roughly 48 MiB of
+    // reversed output frames allows four UHD frames per seek on a phone.
+    let bytesPerFrame = size.width * size.height * 1.5
+    let batch = reversed ? min(48, max(1, Int(50_331_648 / bytesPerFrame))) : length
+    var pending = [CVPixelBuffer]()
+    var output: RetimedPictures?
+    var frame = 0
+    var last = ContinuousClock.now
+    var deadline = last.advanced(by: .seconds(60))
+    while frame < length || audioInput != nil {
+      try Task.checkCancellation()
+      guard writer.status == .writing else {
+        throw writer.error ?? CreatorPictureError.incompatible
+      }
+      var advanced = false
+      if let input = audioInput, input.isReadyForMoreMediaData, let audio {
+        try autoreleasepool {
+          if let sample = try audio.next() {
+            guard input.append(sample) else {
+              throw writer.error ?? CreatorPictureError.incompatible
+            }
+          } else {
+            input.markAsFinished()
+            audioInput = nil
+          }
+        }
+        advanced = true
+      }
+      if frame < length && videoInput.isReadyForMoreMediaData {
+        if output == nil || (reversed && pending.isEmpty) {
+          let remaining = length - frame
+          let count = min(batch, remaining)
+          let first = reversed ? remaining - count : 0
+          let part = try AVAssetReader(asset: asset)
+          let lead = reversed ? Int(ceil(rate.fps / format.rate.fps / plan.speed)) : 0
+          let start = max(0, first - lead)
+          part.timeRange = CMTimeRange(start: rate.time(start), end: rate.time(first + count))
+          let images = AVAssetReaderVideoCompositionOutput(
+            videoTracks: [target],
+            videoSettings: [
+              kCVPixelBufferPixelFormatTypeKey as String:
+                kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+            ])
+          images.videoComposition = videoComposition
+          images.alwaysCopiesSampleData = false
+          guard part.canAdd(images) else { throw CreatorPictureError.incompatible }
+          part.add(images)
+          guard part.startReading() else { throw part.error ?? CreatorPictureError.incompatible }
+          let samples = RetimedPictures(reader: part, output: images)
+          output = samples
+          if reversed {
+            for i in first..<(first + count) {
+              try Task.checkCancellation()
+              try autoreleasepool {
+                try pending.append(samples.image(at: rate.time(i)))
+              }
+            }
+            part.cancelReading()
+          }
+        }
+        try autoreleasepool {
+          // A project frame can span multiple source frames. A hold must
+          // always sample the first, including on high frame-rate originals.
+          let buffer =
+            try reversed ? pending.popLast() : output?.image(at: motion ? rate.time(frame) : .zero)
+          guard let buffer else { throw CreatorPictureError.timing }
+          guard adaptor.append(buffer, withPresentationTime: rate.time(frame)) else {
+            throw writer.error ?? CreatorPictureError.incompatible
+          }
+        }
+        frame += 1
+        if frame == length { videoInput.markAsFinished() }
+        advanced = true
+      }
+      if last.duration(to: .now) > .milliseconds(120) {
+        await progress(Double(frame) / Double(length))
+        last = .now
+      }
+      if advanced {
+        deadline = ContinuousClock.now.advanced(by: .seconds(60))
+      } else {
+        guard ContinuousClock.now < deadline else { throw CreatorPictureError.timing }
+        try await Task.sleep(for: .milliseconds(2))
+      }
+    }
+    output = nil
+    writer.endSession(atSourceTime: duration)
+    await writer.finishWriting()
+    guard writer.status == .completed else {
+      throw writer.error ?? CreatorPictureError.incompatible
+    }
+    let result = try await MediaSource.open(url)
+    try Task.checkCancellation()
+    guard result.hasVideo, result.hasAudio == (sound != nil), result.frameCount(at: rate) >= length,
+      abs(result.duration - duration.seconds) <= 1 / rate.fps
+    else { throw CreatorPictureError.timing }
+    complete = true
+    return result
+  }
+}
+
+/// A composition reader can coalesce identical frames, for example during
+/// slow motion or a hold. Sample the presentation clock rather than assuming
+/// that every copyNextSampleBuffer() corresponds to one frame on the timeline.
+private final class RetimedPictures {
+  let reader: AVAssetReader
+  let output: AVAssetReaderVideoCompositionOutput
+  private var next: CMSampleBuffer?
+  private var current: CVPixelBuffer?
+
+  init(reader: AVAssetReader, output: AVAssetReaderVideoCompositionOutput) {
+    self.reader = reader
+    self.output = output
+  }
+
+  deinit {
+    if reader.status == .reading { reader.cancelReading() }
+  }
+
+  func image(at time: CMTime) throws -> CVPixelBuffer {
+    if next == nil, current == nil { next = output.copyNextSampleBuffer() }
+    while let sample = next, current == nil || sample.presentationTimeStamp <= time {
+      current = sample.imageBuffer
+      next = output.copyNextSampleBuffer()
+    }
+    if let error = reader.error { throw error }
+    guard let current else { throw CreatorPictureError.timing }
+    return current
+  }
+}
+
+/// Read scaled sound once, so the pitch processor has continuous input.
+/// Only reverse playback needs disk staging. Chunks retain stereo pairing.
+private final class RetimedAudio {
+  let reader: AVAssetReader
+  let output: AVAssetReaderAudioMixOutput
+  var file: FileHandle?
+  var format: CMAudioFormatDescription?
+  var remaining = 0
+  var cursor = 0
+  private let sampleRate: Int32 = 48000
+  private let stride = 4
+
+  init(
+    asset: AVAsset, track: AVAssetTrack, pitch: AVAudioTimePitchAlgorithm, reverse: URL?,
+    duration: CMTime
+  ) throws {
+    reader = try AVAssetReader(asset: asset)
+    output = AVAssetReaderAudioMixOutput(
+      audioTracks: [track],
+      audioSettings: [
+        AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: 48000,
+        AVNumberOfChannelsKey: 2, AVLinearPCMBitDepthKey: 16, AVLinearPCMIsFloatKey: false,
+        AVLinearPCMIsBigEndianKey: false, AVLinearPCMIsNonInterleaved: false,
+      ])
+    output.audioTimePitchAlgorithm = pitch
+    guard reader.canAdd(output) else { throw CreatorPictureError.incompatible }
+    reader.add(output)
+    guard reader.startReading() else { throw reader.error ?? CreatorPictureError.incompatible }
+    if let url = reverse {
+      guard FileManager.default.createFile(atPath: url.path, contents: nil) else {
+        throw CocoaError(.fileWriteUnknown)
+      }
+      let handle = try FileHandle(forUpdating: url)
+      file = handle
+      remaining = Int(duration.convertScale(sampleRate, method: .roundHalfAwayFromZero).value)
+      try handle.truncate(atOffset: UInt64(remaining * stride))
+      while reader.status == .reading {
+        try Task.checkCancellation()
+        try autoreleasepool {
+          guard let sample = output.copyNextSampleBuffer() else { return }
+          if format == nil { format = sample.formatDescription }
+          let offset = Int(
+            sample.presentationTimeStamp.convertScale(sampleRate, method: .roundHalfAwayFromZero)
+              .value)
+          let start = max(0, offset)
+          let frames = min(remaining, offset + sample.numSamples) - start
+          guard frames > 0 else { return }
+          guard let buffer = sample.dataBuffer else { throw CreatorPictureError.incompatible }
+          var bytes = Data(count: frames * stride)
+          let status = bytes.withUnsafeMutableBytes { storage in
+            CMBlockBufferCopyDataBytes(
+              buffer, atOffset: (start - offset) * stride,
+              dataLength: storage.count, destination: storage.baseAddress!)
+          }
+          guard status == noErr else { throw CreatorPictureError.incompatible }
+          try handle.seek(toOffset: UInt64(start * stride))
+          try handle.write(contentsOf: bytes)
+        }
+      }
+      guard reader.status == .completed, format != nil else {
+        throw reader.error ?? CreatorPictureError.timing
+      }
+    }
+  }
+
+  deinit {
+    try? file?.close()
+    if reader.status == .reading { reader.cancelReading() }
+  }
+
+  func next() throws -> CMSampleBuffer? {
+    guard let file, let format else {
+      let sample = output.copyNextSampleBuffer()
+      if let error = reader.error { throw error }
+      return sample
+    }
+    guard remaining > 0 else { return nil }
+    let count = min(8192, remaining)
+    remaining -= count
+    try file.seek(toOffset: UInt64(remaining * stride))
+    guard var bytes = try file.read(upToCount: count * stride), bytes.count == count * stride else {
+      throw CreatorPictureError.timing
+    }
+    bytes.withUnsafeMutableBytes { raw in
+      var pairs = raw.bindMemory(to: UInt32.self)
+      pairs.reverse()
+    }
+    var block: CMBlockBuffer?
+    guard
+      CMBlockBufferCreateWithMemoryBlock(
+        allocator: kCFAllocatorDefault, memoryBlock: nil,
+        blockLength: bytes.count, blockAllocator: kCFAllocatorDefault, customBlockSource: nil,
+        offsetToData: 0, dataLength: bytes.count, flags: 0, blockBufferOut: &block) == noErr,
+      let block
+    else { throw CreatorPictureError.incompatible }
+    let status = bytes.withUnsafeBytes { storage in
+      CMBlockBufferReplaceDataBytes(
+        with: storage.baseAddress!, blockBuffer: block,
+        offsetIntoDestination: 0, dataLength: storage.count)
+    }
+    guard status == noErr else { throw CreatorPictureError.incompatible }
+    var sample: CMSampleBuffer?
+    guard
+      CMAudioSampleBufferCreateReadyWithPacketDescriptions(
+        allocator: kCFAllocatorDefault,
+        dataBuffer: block, formatDescription: format, sampleCount: count,
+        presentationTimeStamp: CMTime(value: Int64(cursor), timescale: sampleRate),
+        packetDescriptions: nil, sampleBufferOut: &sample) == noErr, let sample
+    else { throw CreatorPictureError.incompatible }
+    cursor += count
+    return sample
+  }
+}

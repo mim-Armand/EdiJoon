@@ -12,8 +12,29 @@ struct TitlesPanel: View {
   @State private var message: String?
   @State private var importing = false
 
+  @State private var language = ""
+  private var languages: [String] {
+    Set(studio.overlays.compactMap { $0.kind == .caption ? ($0.language ?? "") : nil })
+      .union([language]).sorted()
+  }
+  private var burnTrack: Bool {
+    !studio.overlays.contains { $0.kind == .caption && ($0.language ?? "") != language && $0.burn }
+  }
   private var cues: [TextOverlay] {
-    studio.overlays.filter { $0.kind == .caption }
+    studio.overlays.filter { $0.kind == .caption && ($0.language ?? "") == language }
+  }
+
+  private func add(_ kind: TextOverlay.Kind) {
+    guard studio.lookup.end > 0 else { return }
+    let start = min(studio.lookup.end - 1, max(0, studio.playheadFrame))
+    let length = Int((studio.rate.fps * 3).rounded())
+    let end = min(studio.lookup.end, start + max(1, length))
+    var value = TextOverlay.make(kind, from: start, to: end)
+    if kind == .caption {
+      value.language = language.isEmpty ? nil : language
+      value.burn = burnTrack
+    }
+    draft = value
   }
 
   var body: some View {
@@ -21,16 +42,28 @@ struct TitlesPanel: View {
       Section {
         Menu {
           ForEach(TextOverlay.Kind.allCases, id: \.self) { kind in
-            Button(kind.rawValue) {
-              let start = min(studio.lookup.end - 1, max(0, studio.playheadFrame))
-              let end = min(studio.lookup.end, start + max(1, Int((studio.rate.fps * 3).rounded())))
-              draft = TextOverlay.make(kind, from: start, to: end)
+            Button(LocalizedStringKey(kind.rawValue)) {
+              add(kind)
             }
           }
         } label: {
           Label("Add at playhead", systemImage: "plus.circle.fill")
         }
         .disabled(studio.lookup.end == 0)
+        NavigationLink {
+          SpeechCaptionPanel(studio: studio) { language = $0 }
+        } label: {
+          Label("Transcribe speech", systemImage: "waveform.badge.mic")
+        }
+      }
+      Section {
+        if languages.count > 1 {
+          Picker("Show track", selection: $language) {
+            ForEach(languages, id: \.self) { value in Text(SubtitleLanguage.label(value)).tag(value)
+            }
+          }
+        }
+        SubtitleLanguage(choice: $language)
         Button("Import SRT or WebVTT", systemImage: "square.and.arrow.down") { picking = true }
           .disabled(importing || studio.lookup.end == 0)
         if importing { ProgressView("Reading subtitles") }
@@ -46,29 +79,36 @@ struct TitlesPanel: View {
             }
           }
           Toggle(
-            "Burn in all captions",
+            "Burn in this language",
             isOn: Binding(
               get: { cues.allSatisfy(\.burn) },
               set: { burn in
                 var changed = studio.overlays
                 for i in changed.indices where changed[i].kind == .caption {
-                  changed[i].burn = burn
+                  if (changed[i].language ?? "") == language {
+                    changed[i].burn = burn
+                  } else if burn {
+                    changed[i].burn = false
+                  }
                 }
                 _ = studio.setOverlays(changed)
               }))
         }
+      } header: {
+        Text("Subtitle track")
       } footer: {
         Text(
-          "Burned-in captions appear during playback and in the movie. Both subtitle formats include every caption."
+          "Choose a language before importing or adding captions. Export writes only that track. Burning in a language switches off the others."
         )
       }
-      Section("Titles and captions · \(studio.overlays.count)") {
+      Section("Titles and captions") {
         let rows = studio.overlays.filter {
-          searching.isEmpty || $0.text.localizedCaseInsensitiveContains(searching)
+          ($0.kind != .caption || ($0.language ?? "") == language)
+            && (searching.isEmpty || $0.displayText.localizedCaseInsensitiveContains(searching))
         }.sorted { $0.start < $1.start }
         if rows.isEmpty {
           Text(
-            studio.overlays.isEmpty
+            searching.isEmpty
               ? "Add timed text or import captions to start." : "No matching text."
           ).foregroundStyle(.secondary)
         }
@@ -78,13 +118,13 @@ struct TitlesPanel: View {
           } label: {
             VStack(alignment: .leading, spacing: 6) {
               HStack {
-                Text(cue.kind.rawValue).foregroundStyle(.secondary)
+                Text(LocalizedStringKey(cue.kind.rawValue)).foregroundStyle(.secondary)
                 Spacer()
                 if !cue.burn { Label("File only", systemImage: "doc.text") }
                 Text(stamp(Double(cue.start) / studio.rate.fps, rate: studio.rate))
                   .monospacedDigit()
               }.font(.caption)
-              Text(cue.text).lineLimit(2).multilineTextAlignment(.leading)
+              Text(cue.displayText).lineLimit(2).multilineTextAlignment(.leading)
               if cue.end > studio.lookup.end {
                 Label("Past end of timeline", systemImage: "exclamationmark.triangle")
                   .foregroundStyle(.orange).font(.caption)
@@ -104,7 +144,7 @@ struct TitlesPanel: View {
     .navigationTitle("Titles and captions")
     .searchable(text: $searching, prompt: "Find text")
     .navigationDestination(item: $draft) { item in
-      OverlayEditor(studio: studio, item: item)
+      OverlayEditor(studio: studio, item: item) { language = $0 }
     }
     .fileImporter(isPresented: $picking, allowedContentTypes: CaptionDocument.readableContentTypes)
     { result in
@@ -112,14 +152,20 @@ struct TitlesPanel: View {
         let url = try result.get()
         let id = studio.projectID
         let rate = studio.rate
+        let track = language
+        let burn = burnTrack
         importing = true
         Task { @MainActor in
           defer { importing = false }
           do {
-            let values = try await Task.detached(priority: .userInitiated) {
+            var values = try await Task.detached(priority: .userInitiated) {
               try CaptionFile.read(url, rate: rate)
             }.value
             guard studio.projectID == id, studio.rate == rate else { return }
+            for i in values.indices {
+              values[i].language = track.isEmpty ? nil : track
+              values[i].burn = burn
+            }
             if studio.overlays.count + values.count > 10000 {
               message = CaptionError.count.localizedDescription
             } else if !studio.setOverlays(studio.overlays + values) {
@@ -129,9 +175,17 @@ struct TitlesPanel: View {
         }
       } catch { message = error.localizedDescription }
     }
+    .onAppear {
+      if cues.isEmpty,
+        let first = studio.overlays.first(where: { $0.kind == .caption && $0.burn })
+          ?? studio.overlays.first(where: { $0.kind == .caption })
+      {
+        language = first.language ?? ""
+      }
+    }
     .fileExporter(
       isPresented: $saving, document: document, contentType: format.type,
-      defaultFilename: "Captions.\(format.rawValue)"
+      defaultFilename: "Captions\(language.isEmpty ? "":"-"+language).\(format.rawValue)"
     ) { result in
       if case .failure(let error) = result { message = error.localizedDescription }
     }
@@ -148,6 +202,8 @@ struct TitlesPanel: View {
 private struct OverlayEditor: View {
   @ObservedObject var studio: Studio
   @State var item: TextOverlay
+  let selectTrack: (String) -> Void
+  @State private var renameSpeaker = false
   @State private var split: Int = 0
   @State private var failed = false
   @Environment(\.dismiss) private var dismiss
@@ -155,8 +211,10 @@ private struct OverlayEditor: View {
   private var maximum: Int { max(1, studio.lookup.end, original?.end ?? 0) }
   private var valid: Bool { item.isValid && item.end <= maximum }
   private var next: TextOverlay? {
-    studio.overlays.filter { $0.id != item.id && $0.kind == .caption && $0.start >= item.start }.min
-    { $0.start < $1.start }
+    studio.overlays.filter {
+      $0.id != item.id && $0.kind == .caption && $0.start >= item.start
+        && $0.language == item.language
+    }.min { $0.start < $1.start }
   }
 
   var body: some View {
@@ -174,15 +232,36 @@ private struct OverlayEditor: View {
           if item.text.utf8.count > 8192 {
             Label("Shorten this text to 8 KB or less.", systemImage: "exclamationmark.triangle")
           }
-          if item.kind == .caption { Toggle("Burn into movie", isOn: $item.burn) }
+          if item.kind == .caption {
+            TextField(
+              "Speaker name",
+              text: Binding(
+                get: { item.speaker ?? "" }, set: { item.speaker = $0.isEmpty ? nil : $0 }))
+            if original?.speaker != nil && original?.speaker != item.speaker {
+              Toggle("Rename this speaker across the track", isOn: $renameSpeaker)
+            }
+            SubtitleLanguage(
+              choice: Binding(
+                get: { item.language ?? "" }, set: { item.language = $0.isEmpty ? nil : $0 }))
+            Toggle("Burn into movie", isOn: $item.burn)
+          }
+          Picker("Text direction", selection: $item.rtl) {
+            Text("Automatic").tag(Optional<Bool>.none)
+            Text("Left to right").tag(Optional(false))
+            Text("Right to left").tag(Optional(true))
+          }
         }
         timing
         Section("Appearance") {
           Picker("Font", selection: $item.font) {
-            ForEach(TextOverlay.Typeface.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            ForEach(TextOverlay.Typeface.allCases, id: \.self) {
+              Text(LocalizedStringKey($0.rawValue)).tag($0)
+            }
           }
           Picker("Alignment", selection: $item.alignment) {
-            ForEach(TextOverlay.Alignment.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            ForEach(TextOverlay.Alignment.allCases, id: \.self) {
+              Text(LocalizedStringKey($0.rawValue)).tag($0)
+            }
           }.pickerStyle(.segmented)
           PictureSlider("Text size", value: $item.size, range: 0.02...0.24)
           PictureSlider("Vertical position", value: $item.y)
@@ -274,11 +353,30 @@ private struct OverlayEditor: View {
 
   private func commit(_ values: [TextOverlay], alsoRemoving: UUID? = nil) {
     var revised = studio.overlays.filter { $0.id != alsoRemoving }
+    if !values.isEmpty && item.kind == .caption && item.burn {
+      for i in revised.indices
+      where revised[i].kind == .caption && revised[i].language != item.language {
+        revised[i].burn = false
+      }
+    }
+    if renameSpeaker, !values.isEmpty, let speaker = original?.speaker {
+      for i in revised.indices
+      where revised[i].kind == .caption && revised[i].speaker == speaker
+        && revised[i].language == original?.language
+      {
+        revised[i].speaker = item.speaker
+      }
+    }
     if let i = revised.firstIndex(where: { $0.id == item.id }) {
       revised.replaceSubrange(i...i, with: values)
     } else {
       revised.append(contentsOf: values)
     }
-    if studio.setOverlays(revised) { dismiss() } else { failed = true }
+    if studio.setOverlays(revised) {
+      if item.kind == .caption { selectTrack(item.language ?? "") }
+      dismiss()
+    } else {
+      failed = true
+    }
   }
 }

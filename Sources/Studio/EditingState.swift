@@ -26,6 +26,11 @@ struct ClipOptions: Codable, Equatable, Sendable {
   var picture = PictureSettings()
   var group: UUID?
   var sync: UUID?
+  var audioSettings: CreatorAudioSettings?
+  var audio: CreatorAudioSettings {
+    get { audioSettings ?? .init() }
+    set { audioSettings = newValue == .init() ? nil : newValue }
+  }
 }
 
 /// Only editing decisions are serialized. Decoders and scoped URLs stay in
@@ -39,6 +44,15 @@ struct EditingState: Codable, Equatable, Sendable {
   var masterGain = 1.0
   var customCanvas = false
   var keepsProject = false
+  private(set) var organization: MediaCatalog?
+  var catalog: MediaCatalog {
+    get { organization ?? .init() }
+    set { organization = newValue == .init() ? nil : newValue }
+  }
+  var notes: [EditNote]?
+  var comparisons: [SavedStill]?
+  var sequences: [AlternateCut]?
+  var sequenceName: String?
   var hasChanges: Bool { self != EditingState() }
 
   func validate(clips: [Clip], rate: FrameRate) throws {
@@ -71,7 +85,10 @@ struct EditingState: Codable, Equatable, Sendable {
         i == t.layer && !t.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
           && t.name.count <= 80 && (0...2).contains(t.gain) && (-1...1).contains(t.pan)
       }), items.count <= ids.count,
-      items.allSatisfy({ ids.contains($0.key) && $0.value.picture.isValid }),
+      items.allSatisfy({
+        ids.contains($0.key) && $0.value.picture.isValid && $0.value.audio.isValid
+      }),
+      catalog.isValid, validCreatorMetadata(rate: rate),
       library.count <= 4096, Set(library).count == library.count,
       library.allSatisfy({ (Studio.reel.count...Int(Int32.max)).contains($0) }),
       overlays.count <= 10000, Set(overlays.map(\.id)).count == overlays.count,
@@ -83,6 +100,8 @@ struct EditingState: Codable, Equatable, Sendable {
 
   mutating func rescale(from old: FrameRate, to new: FrameRate) {
     guard old != new else { return }
+    catalog.rescale(from: old, to: new)
+    rescaleNotes(from: old, to: new)
     for id in items.keys { items[id]?.picture.rescale(from: old, to: new) }
     for i in overlays.indices { overlays[i].rescale(from: old, to: new) }
     if let range = selection {
@@ -121,6 +140,7 @@ extension Studio {
       let item = editing.items[id] ?? ClipOptions()
       raw[i].content = item.content
       raw[i].picture = item.picture
+      raw[i].audio = item.audio
       raw[i].trackHidden = track.hidden
       raw[i].trackMuted = track.mute || (solo && !track.solo)
       raw[i].mixScale = track.gain * editing.masterGain
@@ -194,6 +214,9 @@ extension Studio {
             }
           }
         }
+      }
+      if !opening, next.notes == editing.notes, next.sequences == editing.sequences {
+        next.followNotes(previous: clips, updated: result)
       }
       if !opening && result.first?.media != nil || (!opening && result.isEmpty) {
         let present = Set(result.map(\.art))

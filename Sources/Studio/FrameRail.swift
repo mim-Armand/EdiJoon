@@ -834,6 +834,18 @@ struct FrameRail: View {
           }
         }.allowsHitTesting(false).accessibilityHidden(true)
       }
+      if let notes = studio.editing.notes, !notes.isEmpty {
+        Canvas { context, size in
+          for note in notes {
+            let x = map.x(Double(note.frame) + 0.5)
+            guard x >= 0 && x <= size.width else { continue }
+            let color: Color = note.kind == .chapter ? .yellow : note.kind == .clip ? .cyan : .mint
+            let flag = CGRect(x: x - 3, y: size.height - 8, width: 7, height: 7)
+            context.fill(
+              note.kind == .chapter ? Path(flag) : Path(ellipseIn: flag), with: .color(color))
+          }
+        }.frame(width: w, height: layout.ruler).allowsHitTesting(false).accessibilityHidden(true)
+      }
       if head >= 0 && head <= w {
         Rectangle().fill(d.head).frame(width: 2, height: h).offset(x: head - 1)
         Image(systemName: "bookmark.fill").font(.system(size: 16)).foregroundStyle(d.head).offset(

@@ -142,7 +142,7 @@ extension Studio {
         withJSONObject: obj, options: [.sortedKeys, .prettyPrinted]), as: UTF8.self)
   }
 }
-struct AgentReview: View {
+struct QuickProposal: View {
   @ObservedObject var studio: Studio
   @State private var pending: Proposal?
   @State private var error: String?
@@ -212,9 +212,7 @@ struct AgentReview: View {
           "These quick edits run locally. Share the timeline as JSON with your agent and paste its proposed edit here for review."
         ).font(.callout).foregroundStyle(.secondary)
         HStack {
-          ShareLink(item: studio.snapshot) {
-            Label("Share timeline", systemImage: "square.and.arrow.up")
-          }.buttonStyle(.bordered)
+          Text("Use Sharing to preview a timeline before sending it.").font(.footnote)
           PasteButton(payloadType: String.self) { strings in
             guard let text = strings.first,
               let value = try? JSONDecoder().decode(Proposal.self, from: Data(text.utf8)),
@@ -244,7 +242,7 @@ struct AgentReview: View {
       }.padding(24)
     }.background(Color.night).environment(\.colorScheme, .dark)
       #if os(macOS)
-        .frame(width: 490, height: 650)
+        .frame(minWidth: 450, minHeight: 400)
       #endif
   }
 }

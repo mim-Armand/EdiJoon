@@ -52,6 +52,8 @@ extension Studio {
       state.items = [:]
       state.overlays = []
       state.selection = nil
+      state.notes = nil
+      state.comparisons = nil
     }
     let canvas =
       (replace && !editing.customCanvas ? nil : format) ?? items.lazy.compactMap { $0.format }.first
