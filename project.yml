@@ -53,4 +53,3 @@ targets:
     settings:
       base:
         CODE_SIGN_ENTITLEMENTS: Resources/EdiJoon-macOS.entitlements
-        INFOPLIST_KEY_NSScreenCaptureUsageDescription: "Record the screen you select into the media library."
