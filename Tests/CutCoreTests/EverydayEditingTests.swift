@@ -163,3 +163,134 @@ private func editingMovie() async throws -> Studio {
   try studio.restore(studio.snapshotForSaving())
   #expect(studio.format == output && !studio.canUndo)
 }
+
+@Test @MainActor func marksFollowCanvasChangesWithoutRoundingAwayUndo() async throws {
+  let studio = try await editingMovie()
+  let skim = Skimmer()
+  let art = studio.clip.art
+  skim.mark(studio.clip, at: 58)
+  skim.mark(studio.clip, at: 59)
+  let output = VideoFormat(
+    rate: FrameRate(numerator: 24, denominator: 1), size: CGSize(width: 640, height: 360))
+  try #require(studio.setCanvas(output))
+  let marks = skim.marks(for: studio)
+  #expect(marks[art] == [46, 47])
+  _ = try await ProjectFile.encode(studio.snapshotForSaving(marks: marks))
+  studio.undo()
+  #expect(skim.marks(for: studio)[art] == [58, 59])
+  studio.redo()
+  #expect(skim.marks(for: studio)[art] == [46, 47])
+  skim.loadMarks([art: [19]], at: studio.rate)
+  #expect(skim.marks(for: studio)[art] == [19])
+}
+
+@Test @MainActor func sampleClipboardCannotLeakIntoImportedMediaThroughEmptyTimeline() async throws
+{
+  let studio = Studio(motion: true, independent: true)
+  let layout = RailLayout(design: .tandem, width: 1000, height: 200, independent: true)
+  let map = Skimmer().map(studio, .tandem, width: layout.width)
+  let pt = CGPoint(x: map.x(120.5), y: layout.rect(.video, 0).midY)
+  let range = try #require(ClipRange(point: pt, layout: layout, map: map, studio: studio))
+  try #require(studio.editRange(.copy, range))
+  let copied = try #require(studio.clipboard)
+  try #require(studio.scene(.delete, ids: Set(studio.clips.map(\.id))))
+  try studio.importMedia([try await MediaFixtures.movie()])
+  #expect(studio.clipboard == nil)
+  #expect(!studio.fits(copied, layer: 0, at: 60))
+  _ = try await ProjectFile.encode(studio.snapshotForSaving())
+}
+
+@Test func pictureTransitionsStayOnTheOriginalTrailingBoundary() async throws {
+  let studio = try await editingMovie()
+  let picture = PictureSettings(scale: 0.8, transition: .fade, transitionFrames: 5)
+  try #require(studio.setPicture(picture, index: 0))
+  studio.seek(1)
+  studio.split()
+  #expect(studio.clips.map(\.picture.transition) == [.cut, .fade])
+  #expect(studio.clips.map(\.picture.scale) == [0.8, 0.8])
+  studio.undo()
+  #expect(studio.clip.picture == picture)
+  try #require(studio.scene(.delete, ids: [studio.clip.id], interval: 20..<40))
+  #expect(studio.clips.map(\.picture.transition) == [.cut, .fade])
+  studio.undo()
+  studio.seek(1)
+  try #require(
+    studio.placeSource(
+      art: studio.clip.art, range: 0..<5, content: .linked, mode: .insert, layer: 0))
+  #expect(
+    studio.clips.sorted { $0.position < $1.position }.map(\.picture.transition) == [
+      .cut, .cut, .fade,
+    ])
+}
+
+@Test func copiedSoundPairsRemainIndependentAndAudioFramesSuppressVideo() async throws {
+  let studio = try await editingMovie()
+  try #require(studio.detachSound(index: 0))
+  try #require(studio.scene(.copy, ids: Set(studio.clips.map(\.id))))
+  let copy = try #require(studio.sceneClipboard)
+  try #require(studio.placeParts(copy, mode: .append, layer: nil, at: 0))
+  let pair = try #require(studio.pair(for: 2))
+  #expect(pair.video == 2 && pair.audio == 3)
+  #expect(studio.pair(for: 0)?.audio == 1)
+  let frame = ReelFrame(61, in: studio.clips, preferring: 3)
+  #expect(!frame.hasVideo && frame.media?.hasVideo == true)
+  try #require(studio.place(id: studio.clips[3].id, layer: studio.clips[3].layer, at: 70))
+  #expect(studio.syncOffsets[studio.clips[3].id] == 10)
+  #expect(studio.syncOffsets[studio.clips[0].id] == nil)
+}
+
+@Test func foldedTracksTargetVisibleAndAudibleClips() async throws {
+  let studio = try await editingMovie()
+  try #require(studio.addTrack(.linked, name: "Upper"))
+  try #require(
+    studio.placeSource(
+      art: studio.clip.art, range: 0..<30, content: .linked, mode: .append, layer: 2))
+  var track = studio.editing.tracks[2]
+  track.hidden = true
+  track.mute = true
+  try #require(studio.updateTrack(track))
+  for kind in [TrackKind.video, .audio] {
+    #expect(TrackRow(kind: kind, layer: nil).target(at: 5, in: studio.clips) == 0)
+    #expect(TrackRow(kind: kind, layer: 2).target(at: 5, in: studio.clips) == 1)
+  }
+}
+
+@Test @MainActor func offlineAudioStaysQuietUntilTransportIsRequested() async throws {
+  let studio = Studio(independent: true, empty: true)
+  try studio.importMedia([
+    MediaSource.offline(
+      name: "missing.wav", format: nil, duration: 1, audio: true, reference: Data())
+  ])
+  let playback = MediaPlayback()
+  await playback.prepare(studio) { nil }
+  #expect(playback.problem == nil && !playback.preparing)
+  studio.playing = true
+  playback.play(studio, selection: nil)
+  #expect(!studio.playing && playback.problem?.contains("Relink") == true)
+}
+
+@Test func mutedGainSurvivesSceneSubdivisionAndUnmute() async throws {
+  let studio = try await editingMovie()
+  studio.volume(1.5)
+  studio.toggleMute()
+  try #require(studio.scene(.delete, ids: [studio.clip.id], interval: 15..<35))
+  #expect(studio.clips.count == 2)
+  for i in studio.clips.indices {
+    #expect(studio.unmuteGain(at: i) == 1.5)
+    studio.select(i)
+    studio.toggleMute()
+    #expect(studio.clip.gain == 1.5)
+  }
+}
+
+@Test func defaultsOnAnExistingSliceSurviveLaterEdits() async throws {
+  let studio = try await editingMovie()
+  studio.seek(1)
+  studio.split()
+  try #require(studio.setPicture(PictureSettings(opacity: 0.35), index: 0))
+  studio.select(1)
+  studio.trim(0.2)
+  #expect(studio.clips[1].picture == PictureSettings())
+  studio.undo()
+  #expect(studio.clips[1].picture == PictureSettings())
+}

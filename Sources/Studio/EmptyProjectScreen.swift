@@ -89,6 +89,9 @@ struct EmptyProjectScreen: View {
                 .keyboardShortcut("t", modifiers: [.command, .shift]).frame(minHeight: 40)
               if studio.editing.hasChanges || studio.imported {
                 Button("Save Project") { action(.save) }.keyboardShortcut("s")
+                Button("Save Project As…") { action(.saveAs) }.keyboardShortcut(
+                  "s", modifiers: [.command, .shift])
+                if studio.imported { Button("Save a Copy with Media…") { action(.portable) } }
               }
             }
             .multilineTextAlignment(.center).frame(maxWidth: .infinity)

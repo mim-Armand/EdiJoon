@@ -16,6 +16,7 @@ enum TimelineDesign: CaseIterable {
 
 struct ReelFrame: Equatable {
   let media: MediaSource?
+  let hasVideo: Bool
   let rate: FrameRate
   let art: Int
   let frame: Int
@@ -54,6 +55,7 @@ struct ReelFrame: Equatable {
     guard let i = hit ?? (lookup == nil ? clips.shot(at: point) : lookup?.shot(point, in: clips))
     else {
       media = nil
+      hasVideo = false
       art = -1
       index = -1
       frame = 0
@@ -63,6 +65,7 @@ struct ReelFrame: Equatable {
     }
     let c = clips[i]
     media = c.media
+    hasVideo = c.hasVideo
     art = c.art
     name = c.title
     look = c.look
@@ -160,10 +163,10 @@ struct TrackRow: Equatable {
   // Explicit rows remain addressable even when muted.
   func target(at frame: Int, in clips: [Clip]) -> Int? {
     guard let i = clips.shot(at: frame, layer: layer, kind: kind) else { return nil }
-    if kind == .audio, layer == nil, clips[i].layer == 1, clips[i].gain == 0,
-      let lower = clips.shot(at: frame, layer: 0, kind: .audio), clips[lower].gain > 0
-    {
-      return lower
+    if kind == .audio, layer == nil, clips[i].mixGain == 0 {
+      return clips.indices.filter {
+        clips[$0].contains(frame) && clips[$0].mixGain > 0
+      }.max { clips[$0].layer < clips[$1].layer } ?? i
     }
     return i
   }
@@ -380,7 +383,37 @@ struct LayerDrop: Equatable {
   @Published var moveTool = false
   @Published var snapping = true
   @Published var keys: [Int: Set<Int>] = [:] {
-    didSet { orderedMarks = nil }
+    didSet {
+      orderedMarks = nil
+      markAnchor = nil
+    }
+  }
+  private var markAnchor: (FrameRate, [Int: Set<Int>])?
+  private var displayedRate: FrameRate = .standard
+
+  func loadMarks(_ values: [Int: Set<Int>], at rate: FrameRate) {
+    keys = values
+    displayedRate = rate
+  }
+
+  // Keep the unrounded positions until the next user edit. Undoing an FPS
+  // change restores adjacent marks even if both mapped to a single frame.
+  @discardableResult func marks(for studio: Studio) -> [Int: Set<Int>] {
+    let clock = studio.rate
+    guard clock != displayedRate else { return keys }
+    let anchor = markAnchor ?? (displayedRate, keys)
+    var updated = [Int: Set<Int>]()
+    for (art, frames) in anchor.1 {
+      let count =
+        studio.sources[art].map { Int($0.frameCount(at: clock)) }
+        ?? Int(ceil(5 * clock.fps - 1e-7))
+      updated[art] = Set(
+        frames.map { min(count - 1, Int((Double($0) * clock.fps / anchor.0.fps).rounded())) })
+    }
+    displayedRate = clock
+    if keys != updated { keys = updated }
+    markAnchor = anchor
+    return keys
   }
   var snapIndex: SnapIndex?
   private var orderedMarks: [Int: [Int]]?
@@ -551,6 +584,7 @@ struct LayerDrop: Equatable {
     }
   }
   func mark(_ clip: Clip, at local: Int) {
+    displayedRate = clip.rate
     if keys[clip.art, default: []].contains(local) {
       keys[clip.art]?.remove(local)
     } else {

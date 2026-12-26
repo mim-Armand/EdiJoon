@@ -38,6 +38,7 @@ extension Clip {
     part.duration = Double(inside.count) / rate.fps
     if part.position != position { part.fadeIn = 0 }
     if inside.upperBound != end {
+      part.picture.removeTransition()
       part.fadeOut = 0
       part.crossfade = 0
     }
@@ -82,11 +83,18 @@ extension Studio {
   /// A batch either commits every clip and track option or leaves the old
   /// cut intact. Never transfer a crossfade to an unrelated new neighbor.
   @discardableResult
-  func applyScene(_ proposal: [Clip], state: EditingState, target: Int? = nil) -> Bool {
+  func applyScene(
+    _ proposal: [Clip], state: EditingState, target: Int? = nil, joins: [Int: Int] = [:]
+  ) -> Bool {
     var result = proposal
+    var state = state
+    for c in proposal
+    where c.picture.transition == .cut && state.items[c.id]?.picture.transitionFrames ?? 0 > 0 {
+      state.items[c.id]?.picture.removeTransition()
+    }
     if result.contains(where: { $0.crossfade > 0 }) {
       let index = TimelineIndex(result)
-      var neighbors = [Int: Int]()
+      var neighbors = joins
       for c in clips where c.crossfade > 0 {
         if let next = lookup.hit(c.end, in: clips, layer: c.layer) {
           neighbors[c.id] = clips[next].id
@@ -192,6 +200,7 @@ extension Studio {
       replacement.position = original.position
       replacement.layer = original.layer
       replacement.look = original.look
+      replacement.picture = original.picture
       replacement.crossfade = 0
       state.items[original.id, default: ClipOptions()].content = first.content
       state.items[original.id]?.sync = nil
@@ -235,33 +244,52 @@ extension Studio {
     }
     let target = serial
     var groups: [UUID: UUID] = [:]
+    var pairs = [UUID: UUID]()
+    let pairSizes = Dictionary(
+      grouping: payload.parts.compactMap { payload.options[$0.id]?.sync }, by: { $0 }
+    ).mapValues(\.count)
+    var joins = [Int: Int]()
+    if payload.parts.contains(where: { $0.crossfade > 0 }) {
+      let index = TimelineIndex(payload.parts)
+      for (i, c) in payload.parts.enumerated() where c.crossfade > 0 {
+        if let other = index.hit(c.end, in: payload.parts, layer: c.layer) {
+          joins[target + i] = target + other
+        }
+      }
+    }
     for var clip in payload.parts {
       var options = payload.options[clip.id] ?? ClipOptions()
       if let group = options.group {
         if groups[group] == nil { groups[group] = UUID() }
         options.group = groups[group]
       }
-      options.sync = nil
+      if let pair = options.sync, pairSizes[pair] == 2 {
+        if pairs[pair] == nil { pairs[pair] = UUID() }
+        options.sync = pairs[pair]
+      } else {
+        options.sync = nil
+      }
       options.content = clip.content
       state.items[serial] = options
       clip.position += start
       clip.id = serial
       clip.layer = layer ?? clip.layer
-      clip.crossfade = 0
       result.append(clip)
       serial += 1
     }
-    return applyScene(result, state: state, target: target)
+    return applyScene(result, state: state, target: target, joins: joins)
   }
 
   @discardableResult
   func pasteSelection(mode: PlacementMode, layer: Int) -> Bool {
     guard let f = clipboard else { return false }
-    let part = Clip(
+    var part = Clip(
       id: 0, art: f.art, title: sources[f.art]?.name ?? "", duration: Double(f.frames) / rate.fps,
       gain: f.gain, sourceStart: Double(f.source) / rate.fps,
       layer: layer, look: f.look, sourceFrames: f.sourceFrames, media: sources[f.art], rate: rate,
       fadeIn: f.fadeIn, fadeOut: f.fadeOut, content: f.options.content)
+    part.mutedGain = f.gain == 0 ? f.unmuteGain : nil
+    part.picture = f.options.picture
     return placeParts(
       SceneClipboard(parts: [part], options: [0: f.options], span: f.frames), mode: mode,
       layer: layer, at: playheadFrame)
@@ -356,6 +384,7 @@ extension Studio {
       state.items[picture.id]?.content = .linked
       state.items[picture.id]?.sync = nil
       result[pair.video].gain = audio.gain
+      result[pair.video].mutedGain = audio.mutedGain
       result[pair.video].fadeIn = min(audio.fadeIn, picture.frames)
       result[pair.video].fadeOut = min(audio.fadeOut, picture.frames - result[pair.video].fadeIn)
       result[pair.video].content = .linked

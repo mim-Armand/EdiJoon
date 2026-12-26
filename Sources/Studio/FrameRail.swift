@@ -211,6 +211,7 @@ struct Miniature: View, Equatable {
     init(_ image: CGImage) { self.image = image }
   }
   @MainActor private func bitmap() -> CGImage? {
+    let frame = min(149, Int(Double(self.frame) * Studio.fps / rate.fps))
     let key = NSNumber(value: art * 1000 + frame)
     if let cached = Self.cache.object(forKey: key) { return cached.image }
     let renderer = ImageRenderer(
@@ -339,6 +340,14 @@ extension ShotSpan {
   // Keep the same envelope through splits and trims of the six 5 s sources.
   private static let envelopes = Studio.reel.indices.map { Studio.wave(600, seed: 11 + $0) }
   var audioBins: ArraySlice<Double> {
+    if clip.media == nil, Self.envelopes.indices.contains(clip.art), clip.rate != .standard,
+      source >= 0, source + clip.frames <= Int(clip.sourceFrames)
+    {
+      let table = Self.envelopes[clip.art]
+      return (0..<clip.frames * 4).map { i in
+        table[min(table.count - 1, Int(Double(source * 4 + i) * Studio.fps / clip.rate.fps))]
+      }[...]
+    }
     guard clip.media == nil, Self.envelopes.indices.contains(clip.art),
       source >= 0, source + clip.frames <= Self.envelopes[clip.art].count / 4
     else { return [] }
@@ -358,7 +367,7 @@ struct AudioDrawing {
     pitch = max(1, map.width) / CGFloat(count)
     levels = Array(repeating: 0, count: count)
     var edges: [Double] = []
-    for shot in shots where shot.clip.hasAudio && shot.clip.gain > 0 {
+    for shot in shots where shot.clip.hasAudio && shot.clip.mixGain > 0 {
       let columns = self.columns(for: shot)
       guard !columns.isEmpty else { continue }
       if let media = shot.clip.media {
@@ -370,7 +379,7 @@ struct AudioDrawing {
         for i in columns {
           let peak = envelope.peak(
             from: max(start, edges[i] + offset), to: min(end, edges[i + 1] + offset))
-          add(peak * shot.clip.gain, at: i, mixed: mixed)
+          add(peak * shot.clip.mixGain, at: i, mixed: mixed)
         }
         continue
       }
@@ -386,7 +395,7 @@ struct AudioDrawing {
         while column < columns.upperBound && center(column) < x {
           let t = (center(column) - previousX) / max(0.0001, x - previousX)
           let value = previousLevel + (level - previousLevel) * t
-          add(value * shot.clip.gain, at: column, mixed: mixed)
+          add(value * shot.clip.mixGain, at: column, mixed: mixed)
           column += 1
         }
         if column == columns.upperBound { break }
@@ -394,7 +403,7 @@ struct AudioDrawing {
         previousLevel = level
       }
       while column < columns.upperBound {
-        add(previousLevel * shot.clip.gain, at: column, mixed: mixed)
+        add(previousLevel * shot.clip.mixGain, at: column, mixed: mixed)
         column += 1
       }
     }
@@ -466,11 +475,13 @@ struct AudioDrawing {
     for shot in (mixed ? shots.sorted { $0.left < $1.left } : shots) where shot.clip.hasAudio {
       var label: String?
       if let media = shot.clip.media {
-        if media.waveform.failed {
+        if media.isOffline {
+          label = "Offline"
+        } else if media.waveform.failed {
           label = "Waveform unavailable"
         } else if media.waveform.envelope == nil {
           label = "Reading audio…"
-        } else if !media.hasVideo {
+        } else if !shot.clip.hasVideo {
           label = media.name
         }
       }

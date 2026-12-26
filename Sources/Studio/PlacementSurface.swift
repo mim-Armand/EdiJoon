@@ -33,9 +33,11 @@ struct RangePlacement {
     let target = (skim ?? Skimmer()).snappedPlacement(
       at: desired, length: fragment.frames, layer: layer, map: map, studio: studio, lifting: origin)
     let unchanged = origin?.layer == layer && origin?.frames.lowerBound == target.position
+    let valid =
+      !unchanged && target.allowed && studio.canPlaceFragment(fragment, layer: layer)
+      && (origin.map { studio.unlocked($0.layer) } ?? true)
     return Target(
-      layer: layer, position: target.position, valid: !unchanged && target.allowed,
-      guide: unchanged ? nil : target.guide)
+      layer: layer, position: target.position, valid: valid, guide: valid ? target.guide : nil)
   }
 }
 
@@ -84,7 +86,8 @@ struct PlacementSurface: View {
       guard !dragging else { return }
       switch phase {
       case .active(let point):
-        proposal = placement.target(point, from: nil, map: map, layout: layout, in: studio, skim: skim)
+        proposal = placement.target(
+          point, from: nil, map: map, layout: layout, in: studio, skim: skim)
       case .ended: proposal = nil
       }
     }
@@ -131,7 +134,9 @@ struct PlacementSurface: View {
           Text(fragment.kind == .audio ? "Choose an audio row" : "Choose a video row")
             .foregroundStyle(.secondary)
         }
-        IconKey("arrow.right.and.line.vertical.and.arrow.left", "Toggle snapping", size: 15, hit: 34) {
+        IconKey(
+          "arrow.right.and.line.vertical.and.arrow.left", "Toggle snapping", size: 15, hit: 34
+        ) {
           proposal = nil
           skim.snapping.toggle()
         }

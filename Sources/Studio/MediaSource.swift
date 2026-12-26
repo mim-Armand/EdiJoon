@@ -264,7 +264,6 @@ struct ImportBatch: Sendable {
 
 @MainActor final class MediaImport: ObservableObject {
   @Published var choosing = false
-  var libraryOnly = false
   @Published private(set) var total = 0
   @Published private(set) var completed = 0
   @Published var problem: String?
@@ -277,17 +276,22 @@ struct ImportBatch: Sendable {
     total = 0
   }
 
-  func load(_ urls: [URL], into studio: Studio, imported: @escaping () -> Void) {
-    load(inputs: urls.map(ImportBatch.Input.file), into: studio, imported: imported)
+  func load(
+    _ urls: [URL], into studio: Studio, libraryOnly: Bool = false, imported: @escaping () -> Void
+  ) {
+    load(
+      inputs: urls.map(ImportBatch.Input.file), into: studio, libraryOnly: libraryOnly,
+      imported: imported)
   }
 
-  func load(inputs: [ImportBatch.Input], into studio: Studio, imported: @escaping () -> Void) {
+  func load(
+    inputs: [ImportBatch.Input], into studio: Studio, libraryOnly: Bool = false,
+    imported: @escaping () -> Void
+  ) {
     guard !busy, !inputs.isEmpty else { return }
     total = inputs.count
     completed = 0
     studio.playing = false
-    let toLibrary = libraryOnly
-    libraryOnly = false
     let startingRevision = studio.revision
     let startingProject = studio.projectID
     work = Task { [weak self] in
@@ -308,7 +312,7 @@ struct ImportBatch: Sendable {
           return
         }
         if !batch.sources.isEmpty {
-          try batch.publish(into: studio, libraryOnly: toLibrary)
+          try batch.publish(into: studio, libraryOnly: libraryOnly)
           imported()
         }
         if !batch.failures.isEmpty {

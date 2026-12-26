@@ -112,7 +112,7 @@ The toolbar opens just above the selection. Use the frame count below the overvi
 | Cut | Copies the selected frames into EdiJoon’s clipboard and leaves a gap. |
 | Copy | Keeps the clip in place and saves just the selection, including its gain and color. |
 | Delete | Removes the selected frames without replacing the clipboard. |
-| Ripple | Deletes the interval and pulls later clips forward. Choosing both lanes also cuts through overlapping material. |
+| Ripple | Deletes the interval and pulls later clips forward. Choosing all tracks includes hidden and overlapping clips. |
 | Move | Tap a free destination or drag the selection to another time or layer. Green indicates a valid destination. Red indicates an occupied one. |
 | Effects | Select video for Monochrome, Warm, Cool, Vivid or Original. Select audio for mute and volume changes. |
 | Clear | Dismisses the selection without editing the clip. |

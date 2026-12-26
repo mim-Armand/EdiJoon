@@ -44,6 +44,10 @@ struct PictureSettings: Hashable, Codable, Sendable {
   var opacity = 1.0
   var transition: Transition = .cut
   var transitionFrames = 0
+  mutating func removeTransition() {
+    transition = .cut
+    transitionFrames = 0
+  }
   var color: PictureColor = .black
 
   var isValid: Bool {

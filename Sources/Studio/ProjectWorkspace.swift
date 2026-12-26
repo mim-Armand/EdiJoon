@@ -207,7 +207,7 @@ extension URL {
         return
       }
       if case .new = action { newProject = true } else { newProject = false }
-      skim.keys = [:]
+      skim.loadMarks([:], at: studio.rate)
       savedMarks = [:]
       url = nil
       opening = nil
@@ -250,7 +250,7 @@ extension URL {
       guard version == studio.revision else { throw WorkspaceError.changed }
       try studio.restore(snapshot)
       newProject = false
-      skim.keys = snapshot.marks
+      skim.loadMarks(snapshot.marks, at: studio.rate)
       savedMarks = snapshot.marks
       url = source
       isDraft =
@@ -291,7 +291,7 @@ extension URL {
     savingSkim = skim
     run("Saving project") { [self] in
       let version = studio.revision
-      let snapshot = studio.snapshotForSaving(marks: skim.keys)
+      let snapshot = studio.snapshotForSaving(marks: skim.marks(for: studio))
       let file = try destination ?? ProjectStorage.scratchFile(suggested)
       let inPlace = !asCopy && !isDraft && file == url
       do {
@@ -328,7 +328,7 @@ extension URL {
     checkpoint(studio, skim: skim)
     run("Collecting media") { [self] in
       // A pending package save can replace external URLs with their local copies.
-      let snapshot = studio.snapshotForSaving(marks: skim.keys)
+      let snapshot = studio.snapshotForSaving(marks: skim.marks(for: studio))
       let file = try destination ?? ProjectStorage.scratchFile(suggested)
       do {
         try await ProjectFile.savePortable(snapshot, to: file, updating: false) {
@@ -362,9 +362,11 @@ extension URL {
     var destination: URL?
     #if os(macOS)
       if photos == nil {
-        guard let chosen = Self.destination(suggested, type: options.container.type),
-          chosen.pathExtension.lowercased() == ext
-        else { return }
+        guard let chosen = Self.destination(suggested, type: options.container.type) else { return }
+        guard chosen.pathExtension.lowercased() == ext else {
+          error = "Use the .\(ext) extension for this export or choose a different format."
+          return
+        }
         destination = chosen
       }
     #endif
@@ -636,6 +638,7 @@ extension ProjectWorkspace {
   }
 
   func edited(_ studio: Studio, skim: Skimmer) {
+    skim.marks(for: studio)
     pending?.cancel()
     guard enabled, autosaveIssue == nil, !switching, !confirmSwitch,
       dirty(studio, skim) || autosaving
@@ -673,7 +676,7 @@ extension ProjectWorkspace {
     else { return }
     firstEdit = nil
     let version = studio.revision
-    let snapshot = studio.snapshotForSaving(marks: skim.keys)
+    let snapshot = studio.snapshotForSaving(marks: skim.marks(for: studio))
     let existing = url
     let expected = manifest
     let draft = isDraft || existing == nil

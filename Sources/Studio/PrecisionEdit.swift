@@ -122,6 +122,7 @@ struct PrecisionEdit: Equatable {
 extension ReelFrame {
   init(edge clip: Clip, index: Int, time: Int) {
     media = clip.media
+    hasVideo = clip.hasVideo
     rate = clip.rate
     art = clip.art
     frame = clip.sourceOffset + time - clip.position

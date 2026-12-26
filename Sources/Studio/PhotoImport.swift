@@ -90,7 +90,8 @@ final class PhotoImport: Transferable {
 
 extension MediaImport {
   func loadPhotos(
-    _ items: [PhotosPickerItem], into studio: Studio, imported: @escaping () -> Void
+    _ items: [PhotosPickerItem], into studio: Studio, libraryOnly: Bool = false,
+    imported: @escaping () -> Void
   ) {
     let inputs = items.map { item in
       ImportBatch.Input.photo {
@@ -100,6 +101,6 @@ extension MediaImport {
         return copy
       }
     }
-    load(inputs: inputs, into: studio, imported: imported)
+    load(inputs: inputs, into: studio, libraryOnly: libraryOnly, imported: imported)
   }
 }

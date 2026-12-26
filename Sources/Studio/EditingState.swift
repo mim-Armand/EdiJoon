@@ -149,6 +149,15 @@ extension Studio {
   // evicting a snapshot also drops its metadata and unused file grants.
   func reload(_ proposal: EditingState? = nil, opening: Bool = false) {
     let token = EJCutSnapshotToken(timeline)
+    if opening {
+      currentLinks = [:]
+      linkHistory = [:]
+    } else if let savedLinks = linkHistory[token] {
+      currentLinks = savedLinks
+      for (art, source) in savedLinks { sources[art] = source }
+    } else if !currentLinks.isEmpty {
+      linkHistory[token] = currentLinks
+    }
     var result = Self.read(timeline, motion: motion, sources: sources)
     if opening {
       states = [:]
@@ -162,10 +171,26 @@ extension Studio {
         next.rescale(from: rate, to: VideoFormat.read(timeline)?.rate ?? .standard)
         if !next.items.isEmpty {
           let prior = next.items
-          for i in result.indices where prior[result[i].id] == nil {
-            if var inherited = prior[Int(EJCutParent(timeline, i))] {
+          let previousIDs = Set(clips.map(\.id))
+          var sliced = Set<Int>()
+          for i in result.indices where !previousIDs.contains(result[i].id) {
+            let parent = Int(EJCutParent(timeline, i))
+            if var inherited = prior[parent] {
               inherited.sync = nil
               next.items[result[i].id] = inherited
+              sliced.insert(parent)
+            }
+          }
+          // A transform covers every fragment. A transition belongs only
+          // to the fragment that keeps the outgoing source boundary.
+          if !sliced.isEmpty {
+            var ends = [Int: Int]()
+            for c in clips where sliced.contains(c.id) { ends[c.id] = c.sourceOffset + c.frames }
+            for (i, c) in result.enumerated() {
+              let parent = previousIDs.contains(c.id) ? c.id : Int(EJCutParent(timeline, i))
+              if let end = ends[parent], c.sourceOffset + c.frames != end {
+                next.items[c.id]?.picture.removeTransition()
+              }
             }
           }
         }
@@ -189,6 +214,7 @@ extension Studio {
     }
     if states.count > 129 || hasAbandonedRedo {
       states = states.filter { EJCutHasSnapshot(timeline, $0.key) }
+      linkHistory = linkHistory.filter { states[$0.key] != nil }
     }
     hasAbandonedRedo = canRedo
     projectClips(&result)
@@ -228,7 +254,7 @@ extension Studio {
         EJPlacement(
           segment: segment, position: Int64(c.position), layer: Int32(c.layer),
           effect: c.look.rawValue,
-          unmuteGain: gains?[i] ?? unmute[c.id] ?? (c.gain > 0 ? c.gain : 1)))
+          unmuteGain: gains?[i] ?? c.mutedGain ?? (c.gain > 0 ? c.gain : unmute[c.id] ?? 1)))
       ramps.append(c.audioFades)
     }
     let success = records.withUnsafeBufferPointer { p in
@@ -294,10 +320,23 @@ extension Studio {
     }
     guard !replacements.isEmpty else { return }
     let old = sources
+    let previous = currentLinks
+    currentLinks.merge(replacements) { _, new in new }
     sources = changed
     guard publish(clips, state: editing, canvas: format) else {
       sources = old
+      currentLinks = previous
       throw CocoaError(.fileReadCorruptFile)
+    }
+    let originals = old.filter { replacements[$0.key] != nil && previous[$0.key] == nil }
+    if !originals.isEmpty {
+      for token in states.keys where token != EJCutSnapshotToken(timeline) {
+        if linkHistory[token] == nil {
+          linkHistory[token] = originals
+        } else {
+          linkHistory[token]?.merge(originals) { existing, _ in existing }
+        }
+      }
     }
   }
 }

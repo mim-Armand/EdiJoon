@@ -120,8 +120,10 @@ struct TitlesPanel: View {
               try CaptionFile.read(url, rate: rate)
             }.value
             guard studio.projectID == id, studio.rate == rate else { return }
-            if !studio.setOverlays(studio.overlays + values) {
+            if studio.overlays.count + values.count > 10000 {
               message = CaptionError.count.localizedDescription
+            } else if !studio.setOverlays(studio.overlays + values) {
+              message = "Check that the cues contain text and fit within the 24-hour project limit."
             }
           } catch { message = error.localizedDescription }
         }

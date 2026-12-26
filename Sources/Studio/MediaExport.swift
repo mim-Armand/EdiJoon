@@ -47,6 +47,10 @@ enum MediaExport {
       clips, format: options.canvas(project), exporting: true, audioOnly: !movie)
     guard movie == (cut.videoComposition != nil) else { throw ExportFailure.format }
     let rate = format?.rate ?? clips.first?.rate ?? .standard
+    if movie, let range, !clips.contains(where: { $0.hasAudio && $0.audioFrames.overlaps(range) }) {
+      cut = MediaComposition(
+        asset: cut.asset, videoComposition: cut.videoComposition, audioMix: nil)
+    }
     if movie, options.cadence != .original {
       guard let video = cut.videoComposition?.mutableCopy() as? AVMutableVideoComposition else {
         throw ExportFailure.format

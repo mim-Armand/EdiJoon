@@ -5,6 +5,9 @@ extension Studio {
   /// aborts the operation rather than exposing frames outside its source.
   private func conformed(_ originals: [Clip], to clock: FrameRate) throws -> [Clip] {
     if clock == rate { return originals }
+    if library.values.contains(where: ProjectFile.needsOriginalDuration) {
+      throw ImportError.changedRate
+    }
     let factor = clock.fps / rate.fps
     func convert(_ n: Int) -> Int { Int((Double(n) * factor).rounded()) }
     return try originals.map { original in

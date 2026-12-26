@@ -859,7 +859,8 @@ enum ProjectFile {
         look: VideoLook(rawValue: edit.look) ?? .original,
         sourceFrames: source?.frameCount(at: rate) ?? Int64(ceil(5 * rate.fps - 1e-7)),
         media: source, rate: rate,
-        fadeIn: edit.fadeIn ?? 0, fadeOut: edit.fadeOut ?? 0, crossfade: edit.crossfade ?? 0)
+        fadeIn: edit.fadeIn ?? 0, fadeOut: edit.fadeOut ?? 0, crossfade: edit.crossfade ?? 0,
+        mutedGain: edit.gain == 0 ? edit.unmuteGain : nil)
     }
     let editing = archive.editing ?? EditingState()
     try editing.validate(clips: clips, rate: rate)
@@ -882,6 +883,11 @@ extension ProjectFile {
         // Older linked documents can contain only a bookmark.
         return file.resolveBookmark().flatMap { PhotoImport.identifier(for: $0) }
       })
+  }
+
+  static func needsOriginalDuration(_ source: MediaSource) -> Bool {
+    guard let data = source.offlineReference else { return false }
+    return (try? JSONDecoder().decode(Reference.self, from: data))?.seconds == nil
   }
 
   static func replacement(

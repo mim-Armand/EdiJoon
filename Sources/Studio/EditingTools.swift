@@ -173,6 +173,12 @@ struct CanvasPanel: View {
     return CGSize(width: even(long * min(1, value)), height: even(long / max(1, value)))
   }
   private func apply() {
+    if clock != studio.rate,
+      studio.library.values.contains(where: ProjectFile.needsOriginalDuration)
+    {
+      message = "Relink older offline media before changing the frame rate."
+      return
+    }
     let output = VideoFormat(rate: clock, size: dimensions)
     message =
       studio.setCanvas(output)

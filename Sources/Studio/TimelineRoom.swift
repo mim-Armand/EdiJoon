@@ -6,6 +6,7 @@ struct TimelineRoom: View {
   @StateObject private var studio: Studio
   @StateObject var skim = Skimmer()
   @StateObject private var importer = MediaImport()
+  @State private var pickerAddsToLibrary = false
   @State private var choosingPhotos = false
   @State private var photos: [PhotosPickerItem] = []
   @State private var photoProjectID: UUID?
@@ -348,18 +349,23 @@ struct TimelineRoom: View {
         guard !selection.isEmpty else { return }
         photos = []
         guard !projects.busy, photoProjectID == studio.projectID else { return }
-        importer.loadPhotos(selection, into: studio, imported: didImport)
+        importer.loadPhotos(
+          selection, into: studio, libraryOnly: pickerAddsToLibrary, imported: didImport)
+        pickerAddsToLibrary = false
       }
       .fileImporter(
         isPresented: $importer.choosing, allowedContentTypes: projects.picker.types,
         allowsMultipleSelection: projects.picker == .media
       ) { result in
-        defer { projects.picker = .media }
+        defer {
+          projects.picker = .media
+          pickerAddsToLibrary = false
+        }
         switch result {
         case .success(let files):
           guard let file = files.first else { return }
           switch projects.picker {
-          case .media: loadFiles(files)
+          case .media: loadFiles(files, libraryOnly: pickerAddsToLibrary)
           case .project: projects.request(.open(file), studio: studio, skim: skim)
           case .replacement(let id): projects.replace(file, id: id, studio: studio, skim: skim)
           }
@@ -402,7 +408,6 @@ struct TimelineRoom: View {
       .onChange(of: studio.revision) {
         if let precision, !precision.valid(in: studio) { idle() }
         projects.edited(studio, skim: skim)
-        if let clip = studio.selectedClip { focusLayer = clip.layer }
         pin = nil
         placement = nil
         skim.clearRange()
@@ -412,6 +417,9 @@ struct TimelineRoom: View {
         } else {
           skim.follow(studio)
         }
+      }
+      .onChange(of: studio.selectedClip?.layer) { _, layer in
+        if !studio.playing, let layer { focusLayer = layer }
       }
       .onChange(of: studio.playheadFrame) {
         if precision == nil { skim.follow(studio) }
@@ -477,8 +485,9 @@ struct TimelineRoom: View {
     studio.playing = false
     guard let photos = pendingLibraryImport else { return }
     pendingLibraryImport = nil
+    guard !projects.busy, !importer.busy else { return }
     if photos { choosePhotos() } else { chooseFiles() }
-    importer.libraryOnly = true
+    pickerAddsToLibrary = true
   }
   func projectAction(_ action: ProjectAction) {
     guard !projects.busy, !importer.busy else { return }
@@ -502,12 +511,12 @@ struct TimelineRoom: View {
     guard !projects.busy, !importer.busy else { return }
     idle()
     projects.picker = .media
-    importer.libraryOnly = false
+    pickerAddsToLibrary = false
     importer.choosing = true
   }
-  func loadFiles(_ files: [URL]) {
+  func loadFiles(_ files: [URL], libraryOnly: Bool = false) {
     idle()
-    importer.load(files, into: studio, imported: didImport)
+    importer.load(files, into: studio, libraryOnly: libraryOnly, imported: didImport)
   }
   func didImport() {
     skim.clearRange()
@@ -520,7 +529,7 @@ struct TimelineRoom: View {
   private func choosePhotos() {
     guard !projects.busy, !importer.busy else { return }
     idle()
-    importer.libraryOnly = false
+    pickerAddsToLibrary = false
     photoProjectID = studio.projectID
     choosingPhotos = true
   }
@@ -538,7 +547,7 @@ struct TimelineRoom: View {
     }
     return MonitorActions(
       openTool: openTools, project: projectAction, screen: projects.screen(for: studio),
-      canExport: studio.imported && !studio.clips.isEmpty,
+      canExport: studio.imported && !studio.clips.isEmpty, canCopyMedia: studio.imported,
       focus: focus,
       toggleProgram: toggleProgram,
       togglePane: { focus.toggle($0) }, toggleWindow: { focus.toggleWindow() },
@@ -581,7 +590,7 @@ struct TimelineRoom: View {
     if studio.ripple(range, allLayers: allLayers) {
       studio.announce("Ripple deleted \(range.frames.count) frames")
     } else {
-      studio.announce("Ripple needs at least one remaining clip and room for any splits.")
+      studio.announce("Check the track locks and available space for splits.")
     }
   }
 
@@ -1241,7 +1250,7 @@ struct TimelineRoom: View {
         )
         helpRow(
           "arrow.left.to.line", "Ripple delete",
-          "Select a range and choose Ripple. Remove time on one lane or across both, including overlapping clips. To close an existing gap, seek into it and open More clip tools."
+          "Select a range and choose Ripple. Remove time on one lane or across all tracks, including hidden tracks. To close an existing gap, seek into it and open More clip tools."
         )
         helpRow(
           "timeline.selection", "Trim, roll and fade",

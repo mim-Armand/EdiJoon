@@ -24,6 +24,7 @@ struct Clip: Identifiable, Hashable {
   var overlays: [TextOverlay] = []
   var trackHidden = false
   var trackMuted = false
+  var mutedGain: Double?
   var mixScale = 1.0
   var pan = 0.0
   var mixGain: Double { trackMuted || !hasAudio ? 0 : min(2, gain * mixScale) }
@@ -51,6 +52,7 @@ extension Array where Element == Clip {
     for i in indices where self[i].contains(frame) {
       let c = self[i]
       if let layer, c.layer != layer { continue }
+      if kind == .video && layer == nil && c.trackHidden { continue }
       if kind == .video && !c.hasVideo || kind == .audio && !c.hasAudio { continue }
       if kind == nil && (!c.hasVideo || c.trackHidden) {
         if !c.hasVideo && (audio.map({ self[$0].layer < c.layer }) ?? true) { audio = i }
@@ -163,6 +165,11 @@ final class Studio: ObservableObject {
     for (key, source) in sources {
       if let local = replacements[source.id] { sources[key] = local }
     }
+    for token in linkHistory.keys {
+      for (art, source) in linkHistory[token] ?? [:] {
+        if let local = replacements[source.id] { linkHistory[token]?[art] = local }
+      }
+    }
     mediaGeneration &+= 1
     reload()
   }
@@ -175,6 +182,9 @@ final class Studio: ObservableObject {
   private var dismissal: Task<Void, Never>?
   var editing = EditingState()
   var syncOffsets = [Int: Int]()
+  // Only sources that have been relinked need per-revision references.
+  var currentLinks = [Int: MediaSource]()
+  var linkHistory = [UInt64: [Int: MediaSource]]()
   var states: [UInt64: EditingState] = [0: EditingState()]
   var hasAbandonedRedo = false
   var sceneClipboard: SceneClipboard?
@@ -182,7 +192,12 @@ final class Studio: ObservableObject {
   var nextSourceID = Studio.reel.count
   private(set) var lookup: TimelineIndex
   /// Includes media only reachable through history or the clipboard.
-  var retainedMediaURLs: [URL] { sources.values.map(\.url) }
+  var retainedMediaURLs: [URL] {
+    if linkHistory.isEmpty { return sources.values.map(\.url) }
+    var urls = Set(sources.values.map(\.url))
+    for links in linkHistory.values { urls.formUnion(links.values.map(\.url)) }
+    return Array(urls)
+  }
   // A transaction either replaces the whole sample or appends real files.
   // Clearing the clipboard across this boundary keeps both kinds disjoint.
   var imported: Bool { clips.first?.media != nil || (clips.isEmpty && !editing.library.isEmpty) }
@@ -197,8 +212,8 @@ final class Studio: ObservableObject {
       }
       program = clips.programSpans
       lookup = TimelineIndex(clips)
-      if !oldValue.isEmpty && (oldValue.first?.media != nil) != imported {
-        clipboard = nil
+      if let fragment = clipboard, !belongsToProject(fragment) { clipboard = nil }
+      if let first = sceneClipboard?.parts.first, (first.media != nil) != imported {
         sceneClipboard = nil
       }
       pruneSources()
@@ -256,6 +271,8 @@ final class Studio: ObservableObject {
     savedThumbnail = nil
     clipboard = nil
     sources.removeAll()
+    currentLinks = [:]
+    linkHistory = [:]
     states = [EJCutSnapshotToken(timeline): EditingState()]
     editing = EditingState()
     sceneClipboard = nil
@@ -284,7 +301,8 @@ final class Studio: ObservableObject {
         sourceStart: Double(item.start) / rate.fps, position: Int(EJCutPosition(cut, i)),
         layer: Int(EJCutLayer(cut, i)), look: VideoLook(rawValue: EJCutEffect(cut, i)) ?? .original,
         sourceFrames: item.sourceFrames, media: sources[art], rate: rate,
-        fadeIn: Int(fades.fadeIn), fadeOut: Int(fades.fadeOut), crossfade: Int(fades.crossfade))
+        fadeIn: Int(fades.fadeIn), fadeOut: Int(fades.fadeOut), crossfade: Int(fades.crossfade),
+        mutedGain: item.gain == 0 ? EJCutUnmuteGain(cut, i) : nil)
     }
     if hasFades { result.constrainFades(in: cut) }
     return result
@@ -301,6 +319,9 @@ final class Studio: ObservableObject {
     }
     let output = format ?? items.lazy.compactMap { $0.format }.first
     let clock = output?.rate ?? .standard
+    if clock != rate && library.values.contains(where: ProjectFile.needsOriginalDuration) {
+      throw ImportError.changedRate
+    }
     if items.contains(where: \.isStill) || editing.hasChanges {
       try addMedia(items, toLibraryOnly: false)
       return
@@ -610,7 +631,9 @@ struct RangeFragment: Equatable {
     guard range.frames.lowerBound >= clip.position, range.frames.upperBound <= clip.end else {
       return nil
     }
-    options = studio.editing.items[clip.id] ?? ClipOptions()
+    var settings = studio.editing.items[clip.id] ?? ClipOptions()
+    if range.frames.upperBound != clip.end { settings.picture.removeTransition() }
+    options = settings
     art = clip.art
     sourceFrames = clip.sourceFrames
     source =
@@ -635,17 +658,24 @@ enum RangeEdit {
 }
 
 extension Studio {
+  private func belongsToProject(_ fragment: RangeFragment) -> Bool {
+    imported ? sources[fragment.art] != nil : Self.reel.indices.contains(fragment.art)
+  }
+
+  func canPlaceFragment(_ fragment: RangeFragment, layer: Int) -> Bool {
+    belongsToProject(fragment)
+      && accepts(
+        layer,
+        video: fragment.options.content != .sound && (sources[fragment.art]?.hasVideo ?? true),
+        audio: fragment.options.content != .picture && (sources[fragment.art]?.hasAudio ?? true))
+  }
+
   /// Validate against the portions that remain after lifting the range.
   /// Adjacent frames and overlaps on the other layer are always legal.
   func fits(_ fragment: RangeFragment, lifting range: ClipRange? = nil, layer: Int, at start: Int)
     -> Bool
   {
-    guard independent,
-      accepts(
-        layer,
-        video: fragment.options.content != .sound && (sources[fragment.art]?.hasVideo ?? true),
-        audio: fragment.options.content != .picture && (sources[fragment.art]?.hasAudio ?? true)),
-      start >= 0,
+    guard independent, canPlaceFragment(fragment, layer: layer), start >= 0,
       start <= rate.frameLimit - fragment.frames
     else { return false }
     let end = start + fragment.frames

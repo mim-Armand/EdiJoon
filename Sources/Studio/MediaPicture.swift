@@ -12,15 +12,17 @@ struct MediaPicture: View {
         Label("Offline · " + media.name, systemImage: "externaldrive.badge.exclamationmark")
           .font(.callout).foregroundStyle(.orange).lineLimit(2).padding()
           .frame(maxWidth: .infinity, maxHeight: .infinity).background(.black)
-      } else if media.hasVideo {
+      } else if frame.hasVideo {
         MediaStill(
           source: media, frame: frame.frame, quality: quality, look: frame.look, rate: frame.rate,
           trackingEdge: trackingEdge, transparent: transparent)
       } else {
         AudioPicture(source: media, frame: frame.frame, rate: frame.rate)
       }
-    } else if frame.art >= 0 {
-      MotionFrame(art: frame.art, frame: frame.frame).videoLook(frame.look)
+    } else if frame.art >= 0 && frame.hasVideo {
+      MotionFrame(
+        art: frame.art, frame: min(149, Int(Double(frame.frame) * Studio.fps / frame.rate.fps))
+      ).videoLook(frame.look)
     } else {
       Color.black
     }

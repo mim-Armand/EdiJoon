@@ -126,3 +126,20 @@ private func output(_ ext: String) -> URL {
   let decoded = try JSONDecoder().decode(ExportPreset.self, from: JSONEncoder().encode(preset))
   #expect(decoded.name == "Screen" && decoded.options == options)
 }
+
+@Test func exportingAPictureOnlyIntervalOmitsUnrelatedAudio() async throws {
+  let studio = Studio(independent: true)
+  try studio.importMedia([try await MediaFixtures.movie()])
+  try #require(
+    studio.placeSource(
+      art: studio.clip.art, range: 0..<30, content: .picture, mode: .append, layer: 0))
+  let url = output("mov")
+  defer { try? FileManager.default.removeItem(at: url) }
+  try await MediaExport.write(studio.clips, format: studio.format, to: url, range: 60..<90) { _ in }
+  let asset = AVURLAsset(url: url)
+  let audio = try await asset.loadTracks(withMediaType: .audio)
+  let video = try await asset.loadTracks(withMediaType: .video)
+  #expect(audio.isEmpty && video.count == 1)
+  let duration = try await asset.load(.duration)
+  #expect(abs(duration.seconds - 1) < 0.001)
+}
