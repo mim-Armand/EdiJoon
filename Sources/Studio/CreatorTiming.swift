@@ -366,7 +366,14 @@ struct SequencePanel: View {
         Button("Delete \(cut.name)", role: .destructive) {
           var state = studio.editing
           state.sequences?.removeAll { $0.id == cut.id }
-          studio.setState(state)
+          state.workshop.links.removeAll { $0.id == cut.id }
+          failed = !studio.setState(state)
+        }
+      } message: { cut in
+        if studio.editing.workshop.links.contains(where: { $0.id == cut.id }) {
+          Text(
+            "Existing uses keep the last rendered file. Deleting this scene detaches them from the original shots."
+          )
         }
       }
   }

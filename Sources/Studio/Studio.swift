@@ -23,6 +23,7 @@ struct Clip: Identifiable, Hashable {
   var picture = PictureSettings()
   var audio = CreatorAudioSettings()
   var overlays: [TextOverlay] = []
+  var staleScene = false
   var trackHidden = false
   var trackMuted = false
   var mutedGain: Double?
@@ -746,7 +747,9 @@ extension Studio {
 
   @discardableResult
   func paste(layer: Int, at position: Int) -> Bool {
-    guard let f = clipboard, fits(f, layer: layer, at: position) else { return false }
+    guard let f = clipboard, fits(f, layer: layer, at: position),
+      editing.hasValidLinks(active: clips.map(\.art) + [f.art])
+    else { return false }
     var item = EJSegment(
       id: 0, source: Int32(f.art), sourceFrames: f.sourceFrames,
       start: Int64(f.source), frames: Int64(f.frames), gain: f.gain)
@@ -757,6 +760,7 @@ extension Studio {
     else { return false }
     var state = editing
     var options = f.options
+    if let route = activeRoutes[options.audio.bus] { options.audio.route = route }
     options.sync = nil
     options.group = nil
     state.items[Int(EJCutSerial(timeline))] = options

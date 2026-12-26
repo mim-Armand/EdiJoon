@@ -209,6 +209,8 @@ struct CreatorPreview: View {
   let frame: ReelFrame
   let correction: PictureCorrection?
   let strength: Double
+  var specialist: SpecialistPicture?
+  var seconds: Double = 0
 
   private struct Request: Equatable, Sendable {
     let source: MediaSource
@@ -217,15 +219,20 @@ struct CreatorPreview: View {
     let look: VideoLook
     let correction: PictureCorrection?
     let strength: Double
+    let specialist: SpecialistPicture?
+    let seconds: Double
 
     func render() async -> CGImage? {
       guard
-        let input = await StillFrames.shared.image(
-          source: source, frame: frame, quality: .preview, rate: rate),
+        let input = await SpecialistPicture.sourceImage(
+          source, frame: frame, rate: rate, edits: specialist),
         !Task.isCancelled
       else { return nil }
       let p = AnimatedPicture(settings: PictureSettings(correction: correction), strength: strength)
-      let image = p.graded(CIImage(cgImage: input), look: look)
+      let raw = CIImage(cgImage: input)
+      let image =
+        specialist?.apply(raw, at: seconds) { p.graded($0, look: look) }
+        ?? p.graded(raw, look: look)
       let renderer = StillRenderer()
       let context =
         renderer.forceCPU ? StillRenderer.cpu : (StillRenderer.metal ?? StillRenderer.cpu)
@@ -240,11 +247,12 @@ struct CreatorPreview: View {
 
   var body: some View {
     if let media = frame.media, !media.isOffline, frame.hasVideo,
-      correction != nil || (strength < 1 && frame.look != .original)
+      specialist != nil || correction != nil || (strength < 1 && frame.look != .original)
     {
       let request = Request(
         source: media, frame: media.isStill ? 0 : frame.frame, rate: frame.rate,
-        look: frame.look, correction: correction, strength: strength)
+        look: frame.look, correction: correction, strength: strength, specialist: specialist,
+        seconds: specialist?.regions.isEmpty == false ? seconds : 0)
       ZStack {
         if let output, output.0 == media.id {
           Image(decorative: output.1, scale: 1).resizable().scaledToFit()

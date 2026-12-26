@@ -166,6 +166,7 @@ extension EditingState {
   }
   mutating func remapCreatorMedia(_ ids: [Int: Int]) throws {
     catalog.remap(ids)
+    try remapLinks(ids)
     if var values = sequences {
       for i in values.indices {
         for j in values[i].clips.indices {

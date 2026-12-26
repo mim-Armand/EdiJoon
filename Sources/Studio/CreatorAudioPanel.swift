@@ -202,8 +202,8 @@ private struct ClipSoundEditor: View {
         case 1: cleanup
         default: tone
         }
-        Button("Reset sound processing") { edit = CreatorAudioSettings() }
-          .disabled(edit == CreatorAudioSettings())
+        Button("Reset sound processing") { edit = edit.withoutEffects }
+          .disabled(edit == edit.withoutEffects)
       }.formStyle(.grouped)
       if let message {
         Text(message).font(.footnote).foregroundStyle(.secondary).padding(.horizontal)
@@ -226,7 +226,15 @@ private struct ClipSoundEditor: View {
     .onChange(of: edit) { old, new in
       var processed = new
       processed.bypass = old.bypass
-      if old == processed { player.setBypass(new.bypass) } else { player.stop() }
+      if old == processed {
+        if new.hasSpecialistEdits {
+          if player.running { player.play(clip, edit: new, resume: true) }
+        } else {
+          player.setBypass(new.bypass)
+        }
+      } else {
+        player.stop()
+      }
     }
     .onDisappear {
       player.stop()
@@ -454,7 +462,8 @@ private struct VolumeDrawing: View {
     running = false
   }
   func setBypass(_ bypass: Bool) { player?.currentItem?.audioMix = bypass ? nil : mix }
-  func play(_ clip: Clip, edit: CreatorAudioSettings) {
+  func play(_ clip: Clip, edit: CreatorAudioSettings, resume: Bool = false) {
+    let start = resume ? player?.currentTime() : nil
     stop()
     var solo = clip
     solo.position = 0
@@ -466,7 +475,7 @@ private struct VolumeDrawing: View {
     solo.fadeOut = 0
     solo.crossfade = 0
     solo.audio = edit
-    solo.audio.bypass = false
+    if !edit.hasSpecialistEdits { solo.audio.bypass = false }
     error = nil
     running = true
     work = Task {
@@ -478,9 +487,13 @@ private struct VolumeDrawing: View {
         #endif
         let item = AVPlayerItem(asset: value.asset)
         mix = value.audioMix
-        item.audioMix = edit.bypass ? nil : mix
+        item.audioMix = edit.bypass && !edit.hasSpecialistEdits ? nil : mix
         let next = AVPlayer(playerItem: item)
         player = next
+        if let start, start.isNumeric {
+          await next.seek(to: start, toleranceBefore: .zero, toleranceAfter: .zero)
+          try Task.checkCancellation()
+        }
         next.play()
         while item.status != .failed {
           try await Task.sleep(for: .milliseconds(140))

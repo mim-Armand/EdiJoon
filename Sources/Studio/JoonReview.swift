@@ -266,10 +266,26 @@ struct AgentReview: View {
         Text("Review").tag(0)
         Text("Quick edit").tag(1)
         Text("Sharing").tag(2)
+        Text("Assist").tag(3)
       }.pickerStyle(.segmented).padding(.horizontal)
       switch tab {
       case 1: QuickProposal(studio: studio)
       case 2: SharingPanel(studio: studio)
+      case 3:
+        NavigationStack {
+          List {
+            NavigationLink {
+              RoughCutPanel(studio: studio)
+            } label: {
+              Label("Suggested rough cut", systemImage: "sparkles")
+            }
+            NavigationLink {
+              PrivacyPanel(studio: studio)
+            } label: {
+              Label("Privacy review", systemImage: "eye.slash")
+            }.disabled(studio.clips.isEmpty)
+          }
+        }
       default: BatchReview(studio: studio, close: { dismiss() })
       }
     }.preferredColorScheme(.dark).tint(Color.ice)

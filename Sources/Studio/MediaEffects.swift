@@ -17,9 +17,12 @@ private final class LookInstruction: NSObject, AVVideoCompositionInstructionProt
 
 /// Unmodified programs use AVFoundation's built-in compositor. Install this
 /// worker for color effects, layered pictures, transitions or burned-in text.
-final class MediaEffects: NSObject, AVVideoCompositing, @unchecked Sendable {
+class MediaEffects: NSObject, AVVideoCompositing, @unchecked Sendable {
   static func configure(_ video: AVMutableVideoComposition, instructions: [MediaVideoInstruction]) {
-    video.customVideoCompositorClass = MediaEffects.self
+    let managed = instructions.contains { instruction in
+      instruction.scene?.layers.contains { $0.settings.specialist?.needsWideInput == true } == true
+    }
+    video.customVideoCompositorClass = managed ? ColorManagedEffects.self : MediaEffects.self
     video.instructions = instructions.map(LookInstruction.init)
   }
 
@@ -28,12 +31,27 @@ final class MediaEffects: NSObject, AVVideoCompositing, @unchecked Sendable {
   private var revision = 0
   private let renderer = StillRenderer()
   private let layers = PictureRender()
+  // AVFoundation selects the source conversion before the first request.
+  // Preserve highlights until the explicit tone-mapping step.
+  var hdr: Bool { false }
+  var wideInput: Bool { hdr }
+  var supportsWideColorSourceFrames: Bool { wideInput }
+  var supportsHDRSourceFrames: Bool { wideInput }
   var sourcePixelBufferAttributes: [String: any Sendable]? {
-    requiredPixelBufferAttributesForRenderContext
+    var attributes = requiredPixelBufferAttributesForRenderContext
+    if wideInput {
+      attributes[kCVPixelBufferPixelFormatTypeKey as String] = [
+        kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange,
+        kCVPixelFormatType_64RGBAHalf,
+        kCVPixelFormatType_32BGRA,
+      ]
+    }
+    return attributes
   }
   var requiredPixelBufferAttributesForRenderContext: [String: any Sendable] {
     [
-      kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+      kCVPixelBufferPixelFormatTypeKey as String: hdr
+        ? kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange : kCVPixelFormatType_32BGRA,
       kCVPixelBufferIOSurfacePropertiesKey as String: [:] as [String: any Sendable],
     ]
   }
@@ -91,7 +109,9 @@ final class MediaEffects: NSObject, AVVideoCompositing, @unchecked Sendable {
       image = edit.look.applying(to: fitted).composited(over: image).cropped(to: rect)
     }
     func draw(_ context: CIContext) throws {
+      if hdr { SpecialistHDR.tag(output) }
       let destination = CIRenderDestination(pixelBuffer: output)
+      if hdr { destination.colorSpace = CGColorSpace(name: CGColorSpace.itur_2100_HLG) }
       let task = try context.startTask(toRender: image, to: destination)
       _ = try task.waitUntilCompleted()
     }
@@ -99,7 +119,9 @@ final class MediaEffects: NSObject, AVVideoCompositing, @unchecked Sendable {
       do {
         try draw(gpu)
         return output
-      } catch { /* Retry this frame in software. */  }
+      } catch {
+        // Retry this frame in software.
+      }
     }
     try draw(StillRenderer.cpu)
     return output

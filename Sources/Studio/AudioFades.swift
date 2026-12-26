@@ -32,6 +32,18 @@ extension Clip {
     return (position + audible.lowerBound - start)..<(position + audible.upperBound - start)
   }
 
+  // Coverage used by export and speech analysis, including partial frame
+  // buffers. Crossfade availability still uses the original media handles.
+  var timedAudioFrames: Range<Int> {
+    guard let timing = audio.precision, let media, hasAudio else { return audioFrames }
+    let lower = max(media.audioSeconds.lowerBound, timing.lower ?? 0)
+    let upper = min(media.audioSeconds.upperBound, timing.upper ?? 86400)
+    guard upper > lower else { return position..<position }
+    let first = Int(floor((lower + timing.seconds) * rate.fps + 1e-7)) + position - sourceOffset
+    let last = Int(ceil((upper + timing.seconds) * rate.fps - 1e-7)) + position - sourceOffset
+    return (first..<max(first, last)).clamped(to: interval)
+  }
+
   private func handles(into next: Clip) -> (before: Int, after: Int) {
     // Both sources must cover the same complete ramp, sample for sample.
     let left = availableAudio(wholeFrames: true)

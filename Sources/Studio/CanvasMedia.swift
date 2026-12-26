@@ -54,6 +54,9 @@ extension Studio {
       state.selection = nil
       state.notes = nil
       state.comparisons = nil
+      state.specialist = nil
+      state.sequenceID = nil
+      state.sequenceName = nil
     }
     let canvas =
       (replace && !editing.customCanvas ? nil : format) ?? items.lazy.compactMap { $0.format }.first

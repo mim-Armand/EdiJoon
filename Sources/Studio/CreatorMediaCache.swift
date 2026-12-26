@@ -186,7 +186,9 @@ actor MediaPreviewCache {
       files[url] = File(bytes: data.count, touched: .now, kind: kind)
       bytes += data.count
       evict(keeping: url)
-    } catch { /* A cache miss always falls back to the original file. */  }
+    } catch {
+      // A cache miss always falls back to the original file.
+    }
   }
 
   func envelope(_ key: String, duration: Double) -> AudioEnvelope? {
@@ -280,6 +282,51 @@ actor MediaPreviewCache {
       return false
     }
     return true
+  }
+
+  // Synchronized proxies are optional. Stage into the private cache before
+  // opening and keep originals authoritative for audio, edits, and export.
+  func importPreview(_ url: URL, for source: MediaSource, expected: Data) async throws {
+    guard !hasProxy(source), let id = source.previewID, source.hasVideo, !source.isStill,
+      !source.isOffline
+    else { return }
+    let info = try url.resourceValues(forKeys: [
+      .fileSizeKey, .isRegularFileKey, .isSymbolicLinkKey,
+    ])
+    guard info.isRegularFile == true, info.isSymbolicLink != true, let size = info.fileSize,
+      size > 0, size <= budget
+    else { throw CacheFailure.space }
+    let target = file(id, kind: .proxy)
+    guard leases[target] == nil, generating.insert(target).inserted else {
+      throw CacheFailure.running
+    }
+    defer { generating.remove(target) }
+    let token = generation
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    let staging = root.appendingPathComponent(".\(UUID()).mov")
+    defer { try? FileManager.default.removeItem(at: staging) }
+    try FileManager.default.copyItem(at: url, to: staging)
+    let attrs = try FileManager.default.attributesOfItem(atPath: staging.path)
+    guard attrs[.type] as? FileAttributeType == .typeRegular, attrs[.size] as? Int == size else {
+      throw CacheFailure.space
+    }
+    guard try ProjectExchange.digest(staging) == expected else { throw CacheFailure.timing }
+    let asset = AVURLAsset(url: staging)
+    guard let output = try await asset.loadTracks(withMediaType: .video).first,
+      let original = try await source.asset.loadTracks(withMediaType: .video).first
+    else { throw ImportError.unsupported }
+    let (time, dimensions) = try await output.load(.timeRange, .naturalSize)
+    let extent = try await original.load(.timeRange)
+    guard time.start == .zero, extent.start == .zero,
+      max(dimensions.width, dimensions.height) <= 1280,
+      abs((time.duration - extent.duration).seconds) < 1 / (source.format?.rate.fps ?? 30)
+    else { throw CacheFailure.timing }
+    try Task.checkCancellation()
+    guard generation == token else { throw CancellationError() }
+    try FileManager.default.moveItem(at: staging, to: target)
+    files[target] = File(bytes: size, touched: .now, kind: .proxy)
+    bytes += size
+    evict(keeping: target)
   }
 
   func createProxy(_ source: MediaSource) async throws {

@@ -111,11 +111,13 @@ struct ExportOptions: Codable, Equatable, Sendable {
 
   var audioRate: Int { container == .wav ? sampleRate * 32 : quality.audioRate }
 
-  var audioSettings: [String: Any] {
-    if container == .wav {
+  var audioSettings: [String: Any] { audioSettings(master: nil) }
+  func audioSettings(master: MasterProfile?) -> [String: Any] {
+    if container == .wav || master != nil {
       return [
         AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: sampleRate,
-        AVNumberOfChannelsKey: 2, AVLinearPCMBitDepthKey: 16, AVLinearPCMIsFloatKey: false,
+        AVNumberOfChannelsKey: 2, AVLinearPCMBitDepthKey: master == nil ? 16 : 24,
+        AVLinearPCMIsFloatKey: false,
         AVLinearPCMIsNonInterleaved: false, AVLinearPCMIsBigEndianKey: false,
       ]
     }
@@ -134,7 +136,7 @@ struct ExportCheck: Equatable, Sendable {
 
   static func inspect(
     _ clips: [Clip], format: VideoFormat?, options: ExportOptions, range: Range<Int>?,
-    folder: URL? = nil
+    folder: URL? = nil, master: MasterProfile? = nil, graphicsOnly: Bool = false
   ) async -> Self {
     var issues: [String] = []
     var warnings: [String] = []
@@ -149,10 +151,24 @@ struct ExportCheck: Equatable, Sendable {
         warnings: [])
     }
 
+    if let master, options != master.options {
+      issues.append("Use the original project size, frame rate and 48 kHz audio for this master.")
+    }
     let movie = options.container.movie
+    if clips.contains(where: { $0.staleScene && $0.interval.overlaps(frames) }) {
+      issues.append(WorkshopError.sceneRefresh.localizedDescription)
+    }
     let shots = clips.filter { ($0.position..<$0.end).overlaps(frames) }
     let video = shots.filter { $0.hasVideo && !$0.trackHidden }
-    let audio = shots.filter { $0.hasAudio && $0.audioFrames.overlaps(frames) }
+    let hasSound = master != .png && !graphicsOnly
+    let audio = hasSound ? shots.filter { $0.hasAudio && $0.timedAudioFrames.overlaps(frames) } : []
+    if graphicsOnly,
+      clips.first?.overlays.contains(where: {
+        $0.burn && $0.start < frames.upperBound && $0.end > frames.lowerBound
+      }) != true
+    {
+      issues.append("Include an interval with a burned title or caption.")
+    }
     if movie && !ExportOptions.defaults(clips).container.movie {
       issues.append("No visible picture. Choose WAV or M4A, or show a video track.")
     }
@@ -161,7 +177,7 @@ struct ExportCheck: Equatable, Sendable {
     }
     if !audio.isEmpty && audio.allSatisfy({ $0.mixGain <= 0 || $0.trackMuted }) {
       warnings.append("All sound in this interval is muted.")
-    } else if audio.isEmpty && movie {
+    } else if audio.isEmpty && movie && hasSound {
       warnings.append("This movie will be silent.")
     }
 
@@ -182,13 +198,13 @@ struct ExportCheck: Equatable, Sendable {
 
     var cursor = frames.lowerBound
     var gaps = 0
-    let coverage = movie ? video.map { $0.position..<$0.end } : audio.map(\.audioFrames)
+    let coverage = movie ? video.map { $0.position..<$0.end } : audio.map(\.timedAudioFrames)
     for span in coverage.sorted(by: { $0.lowerBound < $1.lowerBound }) {
       gaps += max(0, span.lowerBound - cursor)
       cursor = max(cursor, span.upperBound)
     }
     gaps += max(0, frames.upperBound - cursor)
-    if gaps > 0 {
+    if gaps > 0 && !graphicsOnly {
       warnings.append(
         movie
           ? "\(gaps) frames have no underlying picture." : "\(gaps) frames have no audio coverage.")
@@ -198,8 +214,8 @@ struct ExportCheck: Equatable, Sendable {
     // levels without requiring a full decode just to show the export sheet.
     var changes: [(Int, Double)] = []
     for clip in audio where !clip.trackMuted && clip.mixGain > 0 {
-      changes.append((clip.audioFrames.lowerBound, clip.mixGain))
-      changes.append((clip.audioFrames.upperBound, -clip.mixGain))
+      changes.append((clip.timedAudioFrames.lowerBound, clip.mixGain))
+      changes.append((clip.timedAudioFrames.upperBound, -clip.mixGain))
     }
     var gain = 0.0
     for (_, delta) in changes.sorted(by: { $0.0 == $1.0 ? $0.1 < $1.1 : $0.0 < $1.0 }) {
@@ -210,7 +226,8 @@ struct ExportCheck: Equatable, Sendable {
       }
     }
 
-    var bps = audio.isEmpty ? 0 : options.audioRate
+    let audioRate = master == nil ? options.audioRate : 48_000 * 2 * 24
+    var bps = audio.isEmpty ? 0 : audioRate
     if movie, let canvas = options.canvas(ExportOptions.projectFormat(clips, format: format)) {
       let size = canvas.size
       let fps = options.cadence.rate(rate).fps
@@ -222,14 +239,16 @@ struct ExportCheck: Equatable, Sendable {
       {
         issues.append("Choose an even-sized output with a supported codec and frame rate.")
       }
-      bps += options.videoRate(size, fps: fps)
+      bps += master?.bitsPerSecond(size, fps: fps) ?? options.videoRate(size, fps: fps)
     }
 
     let bytes = Int64(ceil(Double(bps) * Double(frames.count) / rate.fps / 8))
     if options.container == .wav && bytes > Int64(UInt32.max) - 4096 {
       issues.append("This WAV exceeds 4 GB. Shorten the interval or choose M4A.")
     }
-    let scratch = 2 * bytes + 16 * 1024 * 1024
+    // PNG frames, the coordinated archive and the shareable copy can
+    // coexist until the final atomic move completes.
+    let scratch = (master == .png ? 3 : 2) * bytes + 16 * 1024 * 1024
     if let folder,
       let free = try? folder.resourceValues(forKeys: [.volumeAvailableCapacityKey])
         .volumeAvailableCapacity,

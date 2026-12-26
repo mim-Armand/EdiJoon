@@ -143,9 +143,13 @@ actor MediaComposer {
       let offset = clip.sourceOffset + frames.lowerBound - clip.position
       let wanted = CMTimeRange(
         start: clip.rate.time(offset), duration: clip.rate.time(frames.count))
-      let available = wanted.intersection(track.available)
+      let delay = track.geometry == nil ? (clip.audio.precision?.offset ?? .zero) : .zero
+      // Shift the recording, not the cut. AVFoundation accepts rational
+      // sample times, so a one-sample nudge never snaps to a picture frame.
+      let shifted = CMTimeRange(start: wanted.start - delay, duration: wanted.duration)
+      let available = shifted.intersection(track.available)
       guard available.isValid, !available.isEmpty, available.duration.isNumeric else { return nil }
-      let destination = clip.rate.time(frames.lowerBound) + (available.start - wanted.start)
+      let destination = clip.rate.time(frames.lowerBound) + (available.start - shifted.start)
       segment = AVCompositionTrackSegment(
         url: track.proxy ?? source.url, trackID: track.id, sourceTimeRange: available,
         targetTimeRange: CMTimeRange(start: destination, duration: available.duration))
@@ -202,7 +206,7 @@ actor MediaComposer {
 
   func build(
     _ clips: [Clip], format: VideoFormat? = nil, exporting: Bool = false,
-    audioOnly: Bool = false, previews: [UUID: URL] = [:]
+    audioOnly: Bool = false, previews: [UUID: URL] = [:], transparent: Bool = false
   ) async throws
     -> MediaComposition
   {
@@ -240,10 +244,10 @@ actor MediaComposer {
     }
     let end = rate.time(last)
     let asset = AVMutableComposition()
-    if clips.needsPictureLayers {
+    if clips.needsPictureLayers || transparent {
       let video = try await makeStack(
         clips, sources: sources, in: asset, until: end,
-        size: format?.size, rate: rate, exporting: exporting)
+        size: format?.size, rate: rate, exporting: exporting, transparent: transparent)
       let sound = try audioEdits(clips, sources: sources)
       let audio = try makeAudio(sound, in: asset, until: end)
       try Task.checkCancellation()
@@ -290,18 +294,11 @@ actor MediaComposer {
       for i in lane.indices {
         try Task.checkCancellation()
         let clip = lane[i]
-        var outgoing = 0
-        var nextLead = 0
-        if clip.crossfade > 0, i + 1 < lane.count, lane[i + 1].position == clip.end {
-          let next = lane[i + 1]
-          outgoing = min(clip.crossfade, clip.crossfadeLimit(into: next))
-          nextLead = clip.crossfadeLead(into: next, frames: outgoing)
-        }
-        let frames = (clip.position - lead)..<(clip.end + outgoing - nextLead)
+        let window = AudioWindow(lane, index: i, lead: lead)
         if let media = clip.media, let track = sources[media.id]?.audio,
           let edit = Edit(
-            clip, track: track, frames: frames, source: media,
-            fadeIn: max(incoming, clip.fadeIn), fadeOut: max(outgoing, clip.fadeOut))
+            clip, track: track, frames: window.frames, source: media,
+            fadeIn: max(incoming, clip.fadeIn), fadeOut: max(window.outgoing, clip.fadeOut))
         {
           var bus = layer
           if let previous = sound[layer]?.last {
@@ -320,8 +317,8 @@ actor MediaComposer {
           }
           sound[bus, default: []].append(edit)
         }
-        lead = nextLead
-        incoming = outgoing
+        lead = window.nextLead
+        incoming = window.outgoing
       }
     }
     return sound
@@ -495,7 +492,7 @@ extension MediaComposer {
   /// layers and each lane uses a second decoder only for overlapping shots.
   private func makeStack(
     _ clips: [Clip], sources: [UUID: Tracks], in asset: AVMutableComposition,
-    until end: CMTime, size: CGSize?, rate: FrameRate, exporting: Bool
+    until end: CMTime, size: CGSize?, rate: FrameRate, exporting: Bool, transparent: Bool
   ) async throws -> AVVideoComposition? {
     let original =
       size ?? clips.lazy.compactMap { $0.media?.format?.size }.first
@@ -577,7 +574,7 @@ extension MediaComposer {
           timeRange: CMTimeRange(start: cursor, end: point),
           trackID: nil, transform: .identity,
           look: .original,
-          scene: PictureScene(layers: slice, text: overlays, rate: rate)))
+          scene: PictureScene(layers: slice, text: overlays, rate: rate, transparent: transparent)))
       cursor = point
     }
     for event in events {

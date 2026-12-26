@@ -309,6 +309,7 @@ struct TimelineRoom: View {
         }
       }
       .onChange(of: studio.projectID) {
+        DisplayOutput.shared.stop()
         idle()
         // Opening a document through Files can replace the project under a picker.
         choosingPhotos = false
@@ -400,7 +401,8 @@ struct TimelineRoom: View {
       .sheet(isPresented: $help) { guide }
       .sheet(item: $tools, onDismiss: afterTools) { panel in
         EditingTools(
-          studio: studio, projects: projects, skim: skim, start: panel, close: { tools = nil },
+          studio: studio, projects: projects, skim: skim, playback: playback, start: panel,
+          close: { tools = nil },
           add: { photos in
             pendingLibraryImport = photos
             tools = nil
@@ -442,6 +444,7 @@ struct TimelineRoom: View {
         }
       }
       .onDisappear {
+        DisplayOutput.shared.stop()
         importer.cancel()
         projects.cancel()
         resumeLoop = false

@@ -109,6 +109,14 @@ extension FocusedValues {
             monitor == nil || monitor?.screen == .welcome
               || (monitor?.screen != .timeline && tool.needsClips))
       }
+      Menu("Studio") {
+        ForEach(StudioTool.specialist) { tool in
+          Button(LocalizedStringKey(tool.rawValue)) { monitor?.openTool(tool) }
+            .disabled(
+              monitor == nil || monitor?.screen == .welcome
+                || (monitor?.screen != .timeline && tool.needsClips))
+        }
+      }
     }
     CommandMenu("Monitor") {
       Button(monitor?.focus.pane == nil ? "Enlarge program" : "Restore comparison") {
@@ -233,6 +241,7 @@ struct StudioScene: App {
   #if os(macOS)
     @NSApplicationDelegateAdaptor(ProjectApplication.self) private var appDelegate
   #else
+    @UIApplicationDelegateAdaptor(MonitorApplication.self) private var monitorDelegate
     @Environment(\.scenePhase) private var phase
   #endif
   var body: some Scene {

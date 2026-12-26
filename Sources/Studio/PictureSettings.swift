@@ -44,6 +44,10 @@ struct PictureSettings: Hashable, Codable, Sendable {
   var opacity = 1.0
   var transition: Transition = .cut
   var transitionFrames = 0
+  mutating func resetFraming() {
+    self = PictureSettings(
+      correction: correction, keyframes: keyframes, stability: stability, specialist: specialist)
+  }
   mutating func removeTransition() {
     transition = .cut
     transitionFrames = 0
@@ -53,6 +57,8 @@ struct PictureSettings: Hashable, Codable, Sendable {
   var correction: PictureCorrection?
   var keyframes: [PictureKeyframe]?
   var stability: PictureStability?
+  var specialist: SpecialistPicture?
+  var hasSpecialistEdits: Bool { specialist != nil }
 
   var hasCreatorEdits: Bool {
     correction != nil || keyframes != nil || stability != nil
@@ -64,7 +70,7 @@ struct PictureSettings: Hashable, Codable, Sendable {
       && (-1...1).contains(x) && (-1...1).contains(y) && (0.05...8).contains(scale)
       && (-180...180).contains(rotation) && (0...1).contains(opacity)
       && (0...86_400_000).contains(transitionFrames)
-      && validCreatorEdits
+      && validCreatorEdits && specialist?.isValid != false
   }
 
   mutating func rescale(from: FrameRate, to: FrameRate) {

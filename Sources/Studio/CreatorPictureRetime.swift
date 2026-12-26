@@ -1,4 +1,5 @@
 import AVFoundation
+import CoreImage
 
 struct PictureRetime: Equatable, Sendable {
   var speed = 1.0
@@ -6,8 +7,14 @@ struct PictureRetime: Equatable, Sendable {
   var reverse = false
   var hold: Int?
   var holdLength = 90
+  var ramp: SpeedRamp?
+  var blend = false
 
   func outputFrames(for clip: Clip) -> Int {
+    if let ramp {
+      guard ramp.isValid, !reverse, hold == nil else { return 0 }
+      return max(1, Int((Double(clip.frames) * ramp.durationFactor).rounded()))
+    }
     if hold != nil { return holdLength }
     guard speed.isFinite, (0.25...4).contains(speed) else { return 0 }
     return max(1, Int((Double(clip.frames) / speed).rounded()))
@@ -18,11 +25,12 @@ struct PictureRetime: Equatable, Sendable {
   func remapAudio(_ clip: Clip) -> CreatorAudioSettings {
     guard hold == nil, clip.hasAudio else { return .init() }
     var mix = clip.audio
+    let duration = Double(outputFrames(for: clip)) / clip.rate.fps
+    mix.retimeSpecialist(for: clip, duration: duration, reverse: reverse, ramp: ramp)
     let points = mix.points
     guard let first = points.first, let last = points.last else { return mix }
     let start = clip.sourceStart
     let end = start + clip.duration
-    let duration = Double(outputFrames(for: clip)) / clip.rate.fps
     func at(_ t: Double) -> VolumePoint {
       VolumePoint(second: t, dB: mix.decibels(at: t))
     }
@@ -34,7 +42,9 @@ struct PictureRetime: Equatable, Sendable {
     if reverse { visible.reverse() }
     mix.points = visible.map { point in
       let delta = reverse ? end - point.second : point.second - start
-      return VolumePoint(second: delta / clip.duration * duration, dB: point.dB)
+      let fraction = delta / clip.duration
+      return VolumePoint(
+        second: (ramp?.outputFraction(fraction) ?? fraction) * duration, dB: point.dB)
     }
     return mix
   }
@@ -43,10 +53,15 @@ struct PictureRetime: Equatable, Sendable {
   /// even when a trimmed clip starts halfway through a keyframed motion.
   func remap(_ clip: Clip) -> PictureSettings {
     var picture = clip.picture
+    picture.retimeRegions(for: clip, plan: self)
     let first = clip.sourceStart
     let last = first + Double(clip.frames - 1) / clip.rate.fps
     let length = Double(outputFrames(for: clip) - 1) / clip.rate.fps
     func outputTime(_ t: Double) -> Double {
+      if let ramp {
+        return ramp.outputFraction((t - first) / clip.duration) * Double(outputFrames(for: clip))
+          / clip.rate.fps
+      }
       let f = last > first ? (t - first) / (last - first) : 0
       return (reverse ? 1 - f : f) * length
     }
@@ -141,8 +156,10 @@ extension Studio {
       // The new recording starts at zero and may run in the opposite direction.
       for i in notes.indices where notes[i].clipID == clip.id {
         let old = max(0, min(clip.frames - 1, notes[i].frame - clip.position))
+        let fraction = Double(old) / Double(clip.frames)
         let mapped = min(
-          frames - 1, Int((Double(old) * Double(frames) / Double(clip.frames)).rounded()))
+          frames - 1,
+          Int(((plan.ramp?.outputFraction(fraction) ?? fraction) * Double(frames)).rounded()))
         notes[i].sourceFrame = plan.hold != nil ? 0 : (plan.reverse ? frames - 1 - mapped : mapped)
       }
       state.notes = notes
@@ -201,7 +218,12 @@ actor PictureRetimer {
     if offset + available.duration < span {
       target.insertEmptyTimeRange(CMTimeRange(start: offset + available.duration, end: span))
     }
-    target.scaleTimeRange(CMTimeRange(start: .zero, duration: span), toDuration: duration)
+    // For a ramp, read each source frame once and sample the exact inverse
+    // curve. Constant retimes retain the existing composition fast path.
+    let videoDuration = plan.ramp == nil ? duration : span
+    if plan.ramp == nil {
+      target.scaleTimeRange(CMTimeRange(start: .zero, duration: span), toDuration: duration)
+    }
     let (natural, transform) = try await video.load(.naturalSize, .preferredTransform)
     guard let geometry = VideoGeometry(size: natural, transform: transform) else {
       throw CreatorPictureError.incompatible
@@ -210,7 +232,7 @@ actor PictureRetimer {
       width: ceil(format.size.width / 2) * 2, height: ceil(format.size.height / 2) * 2)
     let videoComposition = AVMutableVideoComposition()
     let instruction = AVMutableVideoCompositionInstruction()
-    instruction.timeRange = CMTimeRange(start: .zero, duration: duration)
+    instruction.timeRange = CMTimeRange(start: .zero, duration: videoDuration)
     let layer = AVMutableVideoCompositionLayerInstruction(assetTrack: target)
     layer.setTransform(geometry.fit(in: size), at: .zero)
     instruction.layerInstructions = [layer]
@@ -234,8 +256,12 @@ actor PictureRetimer {
         if tail < source.duration {
           destination.insertEmptyTimeRange(CMTimeRange(start: tail, end: source.duration))
         }
-        destination.scaleTimeRange(
-          CMTimeRange(start: .zero, duration: source.duration), toDuration: duration)
+        if let ramp = plan.ramp {
+          try ramp.scaleAudio(destination, from: source.duration, to: duration)
+        } else {
+          destination.scaleTimeRange(
+            CMTimeRange(start: .zero, duration: source.duration), toDuration: duration)
+        }
         sound = destination
       }
     }
@@ -260,8 +286,17 @@ actor PictureRetimer {
     let videoInput = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
     videoInput.mediaTimeScale = target.naturalTimeScale
     writer.movieTimeScale = target.naturalTimeScale
+    let blend = plan.ramp != nil && plan.blend
+    let attributes: [String: Any]? =
+      blend
+      ? [
+        kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+        kCVPixelBufferWidthKey as String: Int(size.width),
+        kCVPixelBufferHeightKey as String: Int(size.height),
+        kCVPixelBufferIOSurfacePropertiesKey as String: [:] as [String: Any],
+      ] : nil
     let adaptor = AVAssetWriterInputPixelBufferAdaptor(
-      assetWriterInput: videoInput, sourcePixelBufferAttributes: nil)
+      assetWriterInput: videoInput, sourcePixelBufferAttributes: attributes)
     guard writer.canAdd(videoInput) else { throw CreatorPictureError.incompatible }
     writer.add(videoInput)
     let pcmURL = url.deletingLastPathComponent().appendingPathComponent(UUID().uuidString + ".pcm")
@@ -322,12 +357,13 @@ actor PictureRetimer {
           let part = try AVAssetReader(asset: asset)
           let lead = reversed ? Int(ceil(rate.fps / format.rate.fps / plan.speed)) : 0
           let start = max(0, first - lead)
-          part.timeRange = CMTimeRange(start: rate.time(start), end: rate.time(first + count))
+          part.timeRange = CMTimeRange(
+            start: rate.time(start), end: reversed ? rate.time(first + count) : videoDuration)
           let images = AVAssetReaderVideoCompositionOutput(
             videoTracks: [target],
             videoSettings: [
               kCVPixelBufferPixelFormatTypeKey as String:
-                kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+                blend ? kCVPixelFormatType_32BGRA : kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
             ])
           images.videoComposition = videoComposition
           images.alwaysCopiesSampleData = false
@@ -349,8 +385,18 @@ actor PictureRetimer {
         try autoreleasepool {
           // A project frame can span multiple source frames. A hold must
           // always sample the first, including on high frame-rate originals.
+          let time: CMTime
+          if let ramp = plan.ramp {
+            let fraction = ramp.sourceFraction(Double(frame) / Double(length))
+            time = CMTime(seconds: fraction * span.seconds, preferredTimescale: 600000)
+          } else {
+            time = motion ? rate.time(frame) : .zero
+          }
           let buffer =
-            try reversed ? pending.popLast() : output?.image(at: motion ? rate.time(frame) : .zero)
+            try reversed
+            ? pending.popLast()
+            : output?.image(
+              at: time, blendIn: blend ? adaptor.pixelBufferPool : nil)
           guard let buffer else { throw CreatorPictureError.timing }
           guard adaptor.append(buffer, withPresentationTime: rate.time(frame)) else {
             throw writer.error ?? CreatorPictureError.incompatible
@@ -395,6 +441,7 @@ private final class RetimedPictures {
   let output: AVAssetReaderVideoCompositionOutput
   private var next: CMSampleBuffer?
   private var current: CVPixelBuffer?
+  private var currentTime = CMTime.zero
 
   init(reader: AVAssetReader, output: AVAssetReaderVideoCompositionOutput) {
     self.reader = reader
@@ -405,15 +452,34 @@ private final class RetimedPictures {
     if reader.status == .reading { reader.cancelReading() }
   }
 
-  func image(at time: CMTime) throws -> CVPixelBuffer {
+  func image(at time: CMTime, blendIn pool: CVPixelBufferPool? = nil) throws -> CVPixelBuffer {
     if next == nil, current == nil { next = output.copyNextSampleBuffer() }
     while let sample = next, current == nil || sample.presentationTimeStamp <= time {
+      currentTime = sample.presentationTimeStamp
       current = sample.imageBuffer
       next = output.copyNextSampleBuffer()
     }
     if let error = reader.error { throw error }
     guard let current else { throw CreatorPictureError.timing }
-    return current
+    guard let pool, let next, let following = next.imageBuffer, time > currentTime,
+      next.presentationTimeStamp > currentTime
+    else { return current }
+    let fraction = (time - currentTime).seconds / (next.presentationTimeStamp - currentTime).seconds
+    var destination: CVPixelBuffer?
+    guard CVPixelBufferPoolCreatePixelBuffer(nil, pool, &destination) == kCVReturnSuccess,
+      let destination
+    else { throw CreatorPictureError.incompatible }
+    let blend = CIImage(cvPixelBuffer: current).applyingFilter(
+      "CIDissolveTransition",
+      parameters: [
+        kCIInputTargetImageKey: CIImage(cvPixelBuffer: following), kCIInputTimeKey: fraction,
+      ])
+    let context =
+      StillRenderer().forceCPU ? StillRenderer.cpu : StillRenderer.metal ?? StillRenderer.cpu
+    let render = try context.startTask(
+      toRender: blend, to: CIRenderDestination(pixelBuffer: destination))
+    _ = try render.waitUntilCompleted()
+    return destination
   }
 }
 
@@ -434,6 +500,7 @@ private final class RetimedAudio {
     duration: CMTime
   ) throws {
     reader = try AVAssetReader(asset: asset)
+    reader.timeRange = CMTimeRange(start: .zero, duration: duration)
     output = AVAssetReaderAudioMixOutput(
       audioTracks: [track],
       audioSettings: [

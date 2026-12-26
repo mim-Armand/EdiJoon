@@ -69,7 +69,7 @@ struct ProjectFiles: Sendable {
         case nil: break
         }
         let data = try ProjectFile.manifestData(ProjectFile.manifestURL(root))
-        try ProjectFile.validateManifest(data, portable: root.isPortableProject)
+        try ProjectFile.validateManifest(data, portable: root.isPortableProject, editingAt: root)
         return Self(url: url, manifest: data, identity: identity, stamp: stamp, access: access)
       }
     }

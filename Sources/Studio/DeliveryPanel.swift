@@ -135,6 +135,7 @@ struct DeliveryPanel: View {
       HStack {
         VStack(alignment: .leading) {
           Text(job.filename).font(.headline).lineLimit(2)
+          if let master = job.master { Text(master.rawValue).font(.caption) }
           Text(job.created, format: .dateTime.month().day().hour().minute()).font(.caption)
             .foregroundStyle(.secondary)
         }
