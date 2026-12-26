@@ -166,6 +166,11 @@ enum ProjectFile {
     let look: Int32
     let gain: Double
     let unmuteGain: Double
+    let fadeIn: Int?
+    let fadeOut: Int?
+    let crossfade: Int?
+
+    var hasFades: Bool { fadeIn != nil || fadeOut != nil || crossfade != nil }
   }
 
   private struct Archive: Codable {
@@ -195,7 +200,10 @@ enum ProjectFile {
     /// Validate the entire edit before opening referenced files or handing
     /// values to the C++ timeline. Subtract before comparing to avoid overflow.
     func validate(portable: Bool) throws {
-      guard version == (portable ? 2 : 1) else { throw Failure.unsupportedVersion }
+      let baseVersion = portable ? 2 : 1
+      guard version == baseVersion || version == baseVersion + 2 else {
+        throw Failure.unsupportedVersion
+      }
       guard (1...4096).contains(clips.count), media.count <= clips.count,
         selected == -1 || clips.indices.contains(selected),
         format?.isValid != false, !media.isEmpty || format == nil
@@ -222,6 +230,8 @@ enum ProjectFile {
       var ids = Set<Int>()
       var used = Set<Int>()
       var ends = [0, 0]
+      var incoming = [0, 0]
+      var tails = [0, 0]
       for edit in clips.sorted(by: { $0.position < $1.position }) {
         guard (1...Int(UInt32.max)).contains(edit.id), ids.insert(edit.id).inserted,
           VideoLook(rawValue: edit.look) != nil, (0...2).contains(edit.gain),
@@ -232,9 +242,26 @@ enum ProjectFile {
         let sourceFrames = try length(of: edit.source)
         used.insert(edit.source)
         guard edit.start <= sourceFrames - edit.frames else { throw Failure.invalid }
+        let layer = edit.layer
+        let fadeIn = edit.fadeIn ?? 0
+        let fadeOut = edit.fadeOut ?? 0
+        let crossfade = edit.crossfade ?? 0
+        if edit.hasFades || incoming[layer] > 0 {
+          let valid = 0...edit.frames
+          guard version > baseVersion, media.isEmpty || media[edit.source - firstSource].audio,
+            valid.contains(fadeIn), valid.contains(fadeOut), valid.contains(crossfade),
+            fadeIn + fadeOut + crossfade + incoming[layer] <= edit.frames,
+            crossfade == 0 || fadeOut == 0,
+            incoming[layer] == 0
+              || (fadeIn == 0 && ends[layer] == edit.position
+                && incoming[layer] <= tails[layer] + edit.start)
+          else { throw Failure.invalid }
+        }
+        incoming[layer] = crossfade
+        tails[layer] = sourceFrames - edit.start - edit.frames
         ends[edit.layer] = edit.position + edit.frames
       }
-      guard media.isEmpty || used.count == media.count, playhead >= 0,
+      guard incoming.allSatisfy({ $0 == 0 }), media.isEmpty || used.count == media.count, playhead >= 0,
         playhead < max(ends[0], ends[1])
       else { throw Failure.invalid }
       if let thumbnailFrame, !(0..<max(ends[0], ends[1])).contains(thumbnailFrame) {
@@ -293,14 +320,20 @@ enum ProjectFile {
         Edit(
           id: clip.id, source: ids[clip.art] ?? clip.art, start: clip.sourceOffset,
           frames: clip.frames, position: clip.position, layer: clip.layer, look: clip.look.rawValue,
-          gain: clip.gain, unmuteGain: snapshot.unmuteGains[i]))
+          gain: clip.gain, unmuteGain: snapshot.unmuteGains[i],
+          fadeIn: clip.fadeIn == 0 ? nil : clip.fadeIn,
+          fadeOut: clip.fadeOut == 0 ? nil : clip.fadeOut,
+          crossfade: clip.crossfade == 0 ? nil : clip.crossfade))
     }
     var marks = [Int: [Int]]()
     for (source, positions) in snapshot.marks where !positions.isEmpty {
       if let id = ids[source] { marks[id] = positions.sorted() }
     }
+    // Keep plain edits compatible. Older apps must reject documents with
+    // ramps instead of silently discarding them on the next autosave.
+    let version = (assets == nil ? 1 : 2) + (edits.contains(where: \.hasFades) ? 2 : 0)
     var archive = Archive(
-      version: assets == nil ? 1 : 2, format: snapshot.format, playhead: snapshot.playhead,
+      version: version, format: snapshot.format, playhead: snapshot.playhead,
       selected: snapshot.selected,
       media: references, clips: edits, marks: marks)
     try archive.validate(portable: assets != nil)
@@ -708,7 +741,8 @@ enum ProjectFile {
         duration: Double(edit.frames) / rate.fps, gain: edit.gain,
         sourceStart: Double(edit.start) / rate.fps, position: edit.position, layer: edit.layer,
         look: VideoLook(rawValue: edit.look) ?? .original,
-        sourceFrames: source?.frameCount(at: rate) ?? 150, media: source, rate: rate)
+        sourceFrames: source?.frameCount(at: rate) ?? 150, media: source, rate: rate,
+        fadeIn: edit.fadeIn ?? 0, fadeOut: edit.fadeOut ?? 0, crossfade: edit.crossfade ?? 0)
     }
     let snapshot = ProjectSnapshot(
       clips: clips, format: archive.format, playhead: archive.playhead, selected: archive.selected,

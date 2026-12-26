@@ -108,6 +108,7 @@ struct PairedMonitor: View {
   let showCuts: Bool
   @Binding var focus: MonitorFocus
   let placing: Bool
+  var precision: (out: ReelFrame?, incoming: ReelFrame?)?
   let seek: (ReelFrame) -> Void
   @Environment(\.accessibilityReduceMotion) private var reduced
   private var accent: Color { d.focus }
@@ -118,7 +119,28 @@ struct PairedMonitor: View {
       let h = g.size.height
       let narrow = w < 650 && h > 175
       Group {
-        if let pane = focus.pane {
+        if let precision {
+          let portrait = (canvas?.height ?? 9) > (canvas?.width ?? 16)
+          let ratio = portrait ? CGFloat(9.0 / 16) : CGFloat(16.0 / 9)
+          if let left = precision.out, let right = precision.incoming {
+            if h > w * 0.72 && !portrait {
+              let height = max(1, (h - 8) / 2)
+              VStack(spacing: 8) {
+                edgeTile(left, "OUT", w, height)
+                edgeTile(right, "IN", w, height)
+              }
+            } else {
+              let width = max(1, (w - 8) / 2)
+              HStack(spacing: 8) {
+                edgeTile(left, "OUT", width, min(h, width / ratio))
+                edgeTile(right, "IN", width, min(h, width / ratio))
+              }
+            }
+          } else if let frame = precision.out ?? precision.incoming {
+            edgeTile(
+              frame, precision.out == nil ? "IN" : "OUT", min(w, h * ratio), min(h, w / ratio))
+          }
+        } else if let pane = focus.pane {
           maximized(pane, w, h)
         } else if showCuts {
           neighbors(w, h, narrow)
@@ -129,6 +151,12 @@ struct PairedMonitor: View {
         .animation(reduced ? nil : .smooth(duration: 0.20), value: showCuts)
         .animation(reduced ? nil : .smooth(duration: 0.22), value: focus)
     }
+  }
+
+  private func edgeTile(_ frame: ReelFrame, _ title: String, _ width: CGFloat, _ height: CGFloat)
+    -> some View
+  {
+    tile(frame, title, w: width, h: height, color: accent, stroke: true)
   }
 
   func tag(_ name: String, frame: ReelFrame, color: Color, compact: Bool) -> some View {
@@ -156,7 +184,9 @@ struct PairedMonitor: View {
         MediaPicture(frame: f, quality: .viewer)
           .aspectRatio(canvas, contentMode: .fit)
       } else {
-        MediaPicture(frame: f, quality: program || focus.pane != nil ? .viewer : .preview)
+        MediaPicture(
+          frame: f, quality: program || focus.pane != nil ? .viewer : .preview,
+          trackingEdge: precision != nil)
       }
     }
     .frame(width: max(1, w), height: max(1, h))

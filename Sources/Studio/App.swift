@@ -11,6 +11,8 @@ struct MonitorActions {
   let toggleSound: () -> Void
   let togglePin: () -> Void
   let edit: ((RangeEdit) -> Void)?
+  let ripple: (() -> Void)?
+  let adjust: ((Int) -> Void)?
   let paste: (() -> Void)?
 }
 
@@ -74,6 +76,15 @@ extension FocusedValues {
             monitor.paste == nil)
           Button("Delete selection") { monitor.edit?(.delete) }
             .keyboardShortcut(.delete, modifiers: []).disabled(monitor.edit == nil)
+          Button("Ripple delete on this lane") { monitor.ripple?() }
+            .keyboardShortcut(.delete, modifiers: [.shift]).disabled(monitor.ripple == nil)
+          if let adjust = monitor.adjust {
+            Divider()
+            Button("Decrease by one frame") { adjust(-1) }.keyboardShortcut(
+              .leftArrow, modifiers: [])
+            Button("Increase by one frame") { adjust(1) }.keyboardShortcut(
+              .rightArrow, modifiers: [])
+          }
         }
       }
     #endif

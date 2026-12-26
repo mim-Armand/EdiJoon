@@ -22,7 +22,10 @@ final class MediaSource: Hashable, @unchecked Sendable {
   let asset: AVURLAsset
   let format: VideoFormat?
   var hasVideo: Bool { format != nil }
-  let hasAudio: Bool
+  let audioTimeRange: CMTimeRange?
+  /// Cached for timeline drawing. Avoid Core Media conversions on each drag.
+  let audioSeconds: Range<Double>
+  var hasAudio: Bool { audioTimeRange != nil }
   let duration: Double
   let waveform = Waveform()
   private let access: FileAccess
@@ -36,7 +39,8 @@ final class MediaSource: Hashable, @unchecked Sendable {
   func hash(into hasher: inout Hasher) { hasher.combine(id) }
 
   private init(
-    _ asset: AVURLAsset, access: FileAccess, duration: Double, format: VideoFormat?, audio: Bool,
+    _ asset: AVURLAsset, access: FileAccess, duration: Double, format: VideoFormat?,
+    audio: CMTimeRange?,
     package: FileAccess? = nil
   ) {
     self.package = package
@@ -45,7 +49,12 @@ final class MediaSource: Hashable, @unchecked Sendable {
     self.name = access.url.lastPathComponent
     self.duration = duration
     self.format = format
-    self.hasAudio = audio
+    self.audioTimeRange = audio
+    if let audio, audio.isValid, !audio.isEmpty, audio.start.isNumeric, audio.end.isNumeric {
+      self.audioSeconds = audio.start.seconds..<audio.end.seconds
+    } else {
+      self.audioSeconds = 0..<0
+    }
   }
 
   /// A byte-for-byte copy has the same tracks, clock and orientation.
@@ -53,7 +62,22 @@ final class MediaSource: Hashable, @unchecked Sendable {
     let access = FileAccess(url)
     let asset = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
     return MediaSource(
-      asset, access: access, duration: duration, format: format, audio: hasAudio, package: package)
+      asset, access: access, duration: duration, format: format, audio: audioTimeRange,
+      package: package)
+  }
+
+  private static func audioExtent(of track: AVAssetTrack) async throws -> CMTimeRange {
+    let time = try await track.load(.timeRange)
+    // QuickTime edit lists can put an empty segment inside the advertised
+    // track extent. Use the first and last samples on the asset clock.
+    guard let segments = try? await track.load(.segments), !segments.isEmpty else { return time }
+    guard let first = segments.first(where: { !$0.isEmpty }),
+      let last = segments.last(where: { !$0.isEmpty })
+    else { return .zero }
+    let samples = CMTimeRange(
+      start: first.timeMapping.target.start, end: last.timeMapping.target.end)
+    guard samples.isValid, !samples.isEmpty else { return time }
+    return time.intersection(samples)
   }
 
   static func open(_ url: URL, package: FileAccess? = nil) async throws -> MediaSource {
@@ -71,10 +95,14 @@ final class MediaSource: Hashable, @unchecked Sendable {
     let video = try await asset.loadTracks(withMediaType: .video)
     let audio = try await asset.loadTracks(withMediaType: .audio)
     guard !video.isEmpty || !audio.isEmpty else { throw ImportError.unsupported }
+    // A movie's sound may start late or stop before the last video frame.
+    // Keep the true bounds available to the editor without synchronous I/O.
+    var audioTimeRange: CMTimeRange?
+    if let track = audio.first { audioTimeRange = try await audioExtent(of: track) }
     var format: VideoFormat?
     if let track = video.first { format = try await VideoFormat.load(track) }
     return MediaSource(
-      asset, access: access, duration: time.seconds, format: format, audio: !audio.isEmpty,
+      asset, access: access, duration: time.seconds, format: format, audio: audioTimeRange,
       package: package)
   }
 }

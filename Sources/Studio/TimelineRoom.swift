@@ -1,5 +1,6 @@
 import SwiftUI
 import UniformTypeIdentifiers
+
 #if os(iOS)
   import PhotosUI
 #endif
@@ -34,6 +35,11 @@ struct TimelineRoom: View {
   }
   @State private var help = false
   @State private var placement: RangePlacement?
+  @State private var precision: PrecisionEdit?
+  @State private var pending: Int?
+  @State private var loopSeconds = 1.0
+  @State private var resumeLoop = false
+  @State private var previousViewport: TimeViewport?
   @State private var layered = true
   @State private var audioExpanded = true
   @State private var showCuts = false
@@ -84,6 +90,11 @@ struct TimelineRoom: View {
             d: d, shots: shots, livePlayer: playback.active ? playback.player : nil,
             canvas: playback.canvas,
             showCuts: showCuts, focus: $focus, placing: placement != nil,
+            precision: studio.playing
+              ? nil
+              : precision.map {
+                $0.frames(at: pending ?? $0.value, in: studio)
+              },
             seek: { frame in
               idle()
               skim.clearRange()
@@ -97,16 +108,24 @@ struct TimelineRoom: View {
               TrackHeaders(layout: layout, width: gutter, video: toggleLayers, audio: toggleSound)
               FrameRail(studio: studio, skim: skim, d: d, layout: layout, map: map, preview: view)
                 .frame(width: railW, height: trackH)
+                .allowsHitTesting(precision == nil)
+                .accessibilityHidden(precision != nil)
                 .overlay(alignment: .topLeading) {
-                  if let placement {
+                  if let precision, precision.valid(in: studio) {
+                    PrecisionSurface(
+                      studio: studio, skim: skim, edit: precision,
+                      proposed: pending ?? precision.value,
+                      layout: layout, map: map, change: previewPrecision, commit: commitPrecision)
+                  } else if let placement {
                     PlacementSurface(
-                      studio: studio, placement: placement, layout: layout, map: map,
+                      studio: studio, skim: skim, placement: placement, layout: layout, map: map,
                       cancel: { self.placement = nil },
                       commit: { layer, start in place(placement, layer: layer, at: start) })
                   } else if skim.hasRange {
                     SelectionPalette(
                       selection: skim.selection, layout: layout, map: map,
-                      studio: studio, apply: apply, move: beginMove, clear: deselect)
+                      studio: studio, apply: apply, move: beginMove, clear: deselect, ripple: ripple
+                    )
                   } else if let view, let x = skim.pointer {
                     ReviewBubble(
                       d: d, f: view, x: x, width: railW, clips: studio.clips,
@@ -125,7 +144,18 @@ struct TimelineRoom: View {
             .zIndex(5)
             PictureNavigator(studio: studio, skim: skim, d: d, preview: view, height: nav)
               .frame(width: w, height: nav)
-            toolRow(compact: compact, short: short, width: w).frame(width: w, height: controls)
+              .disabled(pending != nil)
+            Group {
+              if let precision {
+                PrecisionControls(
+                  studio: studio, skim: skim, edit: precision, proposed: pending ?? precision.value,
+                  compact: compact, short: short, radius: $loopSeconds, choose: choosePrecision,
+                  commit: commitPrecision, loop: toggleLoop, closeGap: closeGap,
+                  done: finishPrecision)
+              } else {
+                toolRow(compact: compact, short: short, width: w)
+              }
+            }.frame(width: w, height: controls)
             Spacer(minLength: 0)
           }
         }.foregroundStyle(d.ink)
@@ -145,6 +175,10 @@ struct TimelineRoom: View {
           skim.stop()
         }
       }
+      .onChange(of: focus.pane) { _, pane in
+        if pane != nil && precision != nil { idle() }
+      }
+      .onChange(of: loopSeconds) { if studio.playing && precision != nil { playLoop() } }
       .onChange(of: LensSettings.scale(enabled: lensEnabled, strength: lensStrength), initial: true)
       { _, value in
         skim.lensScale = value
@@ -214,8 +248,10 @@ struct TimelineRoom: View {
       .disabled(importer.busy)
     case .empty:
       #if os(iOS)
-        EmptyProjectScreen(action: projectAction, importFiles: chooseFiles, importPhotos: choosePhotos)
-          .disabled(importer.busy)
+        EmptyProjectScreen(
+          action: projectAction, importFiles: chooseFiles, importPhotos: choosePhotos
+        )
+        .disabled(importer.busy)
       #else
         EmptyProjectScreen(action: projectAction, importFiles: chooseFiles)
           .disabled(importer.busy)
@@ -236,7 +272,9 @@ struct TimelineRoom: View {
   var body: some View {
     currentScreen.environment(\.colorScheme, .dark)
       .disabled(projects.busy)
-      .overlay(alignment: .bottom) { progress }
+      .overlay(alignment: .bottom) {
+        progress.padding(.bottom, precision == nil ? 0 : 86)
+      }
       .focusedSceneValue(\.pairedMonitor, monitorCommands)
       .onAppear(perform: handleLaunch)
       .transaction {
@@ -254,6 +292,7 @@ struct TimelineRoom: View {
         }
       }
       .onChange(of: studio.projectID) {
+        idle()
         #if os(iOS)
           // Opening a document through Files can replace the project under a picker.
           choosingPhotos = false
@@ -343,20 +382,28 @@ struct TimelineRoom: View {
       }
       .onChange(of: skim.keys) { projects.edited(studio, skim: skim) }
       .onChange(of: studio.revision) {
+        if let precision, !precision.valid(in: studio) { idle() }
         projects.edited(studio, skim: skim)
         pin = nil
         placement = nil
         skim.clearRange()
         skim.stop()
-        skim.follow(studio)
+        if let precision {
+          skim.revealEdge(precision, in: studio)
+        } else {
+          skim.follow(studio)
+        }
       }
-      .onChange(of: studio.playheadFrame) { skim.follow(studio) }
+      .onChange(of: studio.playheadFrame) {
+        if precision == nil { skim.follow(studio) }
+      }
       .onChange(of: projects.busy) {
         if !projects.busy { projects.edited(studio, skim: skim) }
       }
       .onChange(of: phase) {
         if phase == .active { projects.edited(studio, skim: skim) }
         if phase == .background {
+          resumeLoop = false
           studio.playing = false
           playback.pause()
           projects.background(studio, skim: skim)
@@ -365,6 +412,7 @@ struct TimelineRoom: View {
       .onDisappear {
         importer.cancel()
         projects.cancel()
+        resumeLoop = false
         studio.playing = false
         playback.reset()
       }
@@ -392,7 +440,11 @@ struct TimelineRoom: View {
           let now = clock.now
           let dt = (now - last).components
           let next = studio.time + Double(dt.seconds) + Double(dt.attoseconds) / 1e18
-          skim.advancePlayback(studio, to: next)
+          if let loop = playback.loop, next * studio.rate.fps >= Double(loop.upperBound) {
+            studio.seek(Double(loop.lowerBound) / studio.rate.fps)
+          } else {
+            skim.advancePlayback(studio, to: next)
+          }
           last = now
         }
       }
@@ -462,16 +514,133 @@ struct TimelineRoom: View {
         ? { action in
           if let range = skim.selection.value { apply(action, range) }
         } : nil,
-      paste: studio.clipboard != nil && placement == nil && !focus.fullWindow
+      ripple: studio.independent && skim.hasRange && placement == nil && !focus.fullWindow
+        ? { if let range = skim.selection.value { ripple(range, allLayers: false) } } : nil,
+      adjust: precision != nil && pending == nil
+        ? { delta in
+          guard let precision, precision.limits.contains(precision.value + delta) else { return }
+          commitPrecision(precision.value + delta)
+        } : nil,
+      paste: studio.clipboard != nil && precision == nil && placement == nil && !focus.fullWindow
         ? pasteAtPlayhead : nil)
   }
   func toggleProgram() {
     focus.toggle(focus.pane ?? .program)
   }
   func idle() {
+    if precision != nil {
+      if let previousViewport { skim.viewport = previousViewport }
+      previousViewport = nil
+      precision = nil
+      pending = nil
+      resumeLoop = false
+      playback.loop = nil
+      playback.pause()
+    }
     placement = nil
     studio.playing = false
     skim.stop()
+  }
+
+  private func ripple(_ range: ClipRange, allLayers: Bool) {
+    guard range == skim.selection.value, !skim.selection.active else { return }
+    idle()
+    if studio.ripple(range, allLayers: allLayers) {
+      studio.announce("Ripple deleted \(range.frames.count) frames")
+    } else {
+      studio.announce("Ripple needs at least one remaining clip and room for any splits.")
+    }
+  }
+
+  private func closeGap(_ layer: Int, _ frame: Int) {
+    idle()
+    if !studio.closeGap(on: layer, at: frame) { studio.announce("No gap to close on this lane") }
+  }
+
+  private func beginPrecision() {
+    let clip = studio.clip
+    let first = studio.playheadFrame - clip.position < clip.end - studio.playheadFrame
+    choosePrecision(first ? .start : .end)
+  }
+
+  private func choosePrecision(_ tool: PrecisionTool) {
+    let index = precision?.index ?? studio.selected
+    guard let edit = PrecisionEdit(tool, index: index, in: studio) else { return }
+    idle()
+    skim.clearRange()
+    skim.moveTool = false
+    focus = MonitorFocus()
+    precision = edit
+    previousViewport = skim.viewport
+    let zoom = 0.40 * Double(studio.lookup.end) / Double(studio.clips[index].frames)
+    if zoom > skim.viewport.zoom { skim.zoom(zoom / skim.viewport.zoom) }
+    let point = edit.boundary - (tool.leading ? 0 : 1)
+    studio.seek(Double(point) / studio.rate.fps, preferring: index)
+    skim.center(Double(edit.boundary) / Double(max(1, studio.lookup.end)))
+    if edit.limits.lowerBound == edit.limits.upperBound && (tool.roll || tool.cross) {
+      studio.announce("Trim the adjoining shots to leave spare source frames, then close the gap.")
+    }
+  }
+
+  private func previewPrecision(_ edit: PrecisionEdit, _ frame: Int) {
+    guard edit.valid(in: studio), precision != nil else { return }
+    if pending == nil {
+      resumeLoop = studio.playing
+      studio.playing = false
+      playback.pause()
+      precision = edit
+    }
+    if pending != frame { pending = frame }
+  }
+
+  private func commitPrecision(_ frame: Int?) {
+    guard let edit = precision, edit.valid(in: studio) else { return }
+    let resume = resumeLoop || studio.playing
+    pending = nil
+    resumeLoop = false
+    if let frame, frame != edit.value {
+      playback.pause()
+      studio.playing = false
+      if studio.applyPrecision(edit, value: frame) {
+        guard let next = PrecisionEdit(edit.tool, index: edit.index, in: studio) else {
+          idle()
+          return
+        }
+        precision = next
+      } else {
+        studio.announce("That adjustment is outside the available footage.")
+      }
+    }
+    if resume { playLoop() }
+  }
+
+  private func finishPrecision() {
+    let target = precision
+    idle()
+    if let target, target.valid(in: studio) {
+      let frame = target.boundary - (target.tool.leading ? 0 : 1)
+      studio.seek(Double(frame) / studio.rate.fps, preferring: target.index)
+      skim.follow(studio)
+    }
+  }
+
+  private func toggleLoop() {
+    guard pending == nil else { return }
+    if studio.playing {
+      studio.playing = false
+      playback.pause()
+    } else {
+      playLoop()
+    }
+  }
+
+  private func playLoop() {
+    guard let range = precision?.loop(in: studio, seconds: loopSeconds) else { return }
+    playback.pause()
+    playback.loop = range
+    studio.seek(Double(range.lowerBound) / studio.rate.fps)
+    studio.playing = true
+    if studio.imported { playback.play(studio, selection: nil) }
   }
   func toggle() {
     placement = nil
@@ -614,7 +783,9 @@ struct TimelineRoom: View {
       }.menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
         .accessibilityLabel("Project, viewer and timeline options")
       #if os(iOS)
-        Menu { importChoices } label: {
+        Menu {
+          importChoices
+        } label: {
           if compact || w < 800 {
             Image(systemName: "plus.square.fill").font(.system(size: 18, weight: .medium))
               .frame(width: 35, height: 44).foregroundStyle(d.focus).contentShape(.rect)
@@ -627,8 +798,10 @@ struct TimelineRoom: View {
           .accessibilityLabel("Import video or audio").disabled(importer.busy)
       #else
         if compact || w < 800 {
-          IconKey("plus.square.fill", "Import video or audio", size: 18, hit: 35, action: chooseFiles)
-            .foregroundStyle(d.focus).keyboardShortcut("i").disabled(importer.busy)
+          IconKey(
+            "plus.square.fill", "Import video or audio", size: 18, hit: 35, action: chooseFiles
+          )
+          .foregroundStyle(d.focus).keyboardShortcut("i").disabled(importer.busy)
         } else {
           Pill("Import", "plus", bg: d.focus, ink: d.surface, action: chooseFiles)
             .keyboardShortcut("i").disabled(importer.busy)
@@ -676,13 +849,18 @@ struct TimelineRoom: View {
       HStack(spacing: 2) {
         if !compact { editControls }
         if compact {
-          if short && width <= 470 { transport(compact: true) } else { timer }
+          if short && width <= 540 { transport(compact: true) } else { timer }
         }
         Spacer()
-        if !compact || !short { zoomTools(compact: compact) }
+        if !compact || !short {
+          if width > 350 { SnapKey(skim: skim) }
+          zoomTools(compact: compact || width < 780)
+        }
         if compact && short { editControls }
       }.frame(height: 46)
-        .overlay { if !compact || (short && width > 470) { transport(compact: compact) } }
+        .overlay {
+          if !compact || (short && width > 540) { transport(compact: compact || width < 920) }
+        }
       if compact && !short {
         HStack(spacing: 0) {
           editControls
@@ -731,6 +909,11 @@ struct TimelineRoom: View {
       case .cut, .delete:
         if studio.clips.count == 1 && studio.clips[0].frames == range.frames.count {
           studio.announce("Keep at least one frame in the project")
+          return
+        }
+      case .look, .gain:
+        if studio.dividesFade(range) {
+          studio.announce("Move the selection edge past the audio fade or shorten the fade first.")
           return
         }
       default: break
@@ -838,6 +1021,8 @@ struct TimelineRoom: View {
         idle()
         studio.split()
       }.disabled(!overSelection).keyboardShortcut("b", modifiers: [])
+      IconKey("timeline.selection", "Trim, roll and fade", hit: 36, action: beginPrecision)
+        .disabled(!studio.independent || !studio.hasSelection).keyboardShortcut("t", modifiers: [])
       IconKey(marked ? "diamond.fill" : "diamond", "Toggle priority frame", hit: 36) {
         idle()
         skim.mark(studio.clip, at: f.frame)
@@ -846,6 +1031,14 @@ struct TimelineRoom: View {
         .keyboardShortcut(
           "k", modifiers: [])
       Menu {
+        Toggle("Snapping", isOn: $skim.snapping)
+        ForEach(0..<2, id: \.self) { layer in
+          if let gap = studio.gap(on: layer, at: studio.playheadFrame) {
+            Button("Close V\(layer + 1)/A\(layer + 1) gap · \(gap.count)f") {
+              closeGap(layer, gap.lowerBound)
+            }
+          }
+        }
         if let clip = studio.selectedClip {
           let other = 1 - clip.layer
           Text("\(clip.title) · \(clip.track)")
@@ -862,6 +1055,12 @@ struct TimelineRoom: View {
             studio.move(1)
           }.disabled(studio.nudgeTarget(index: studio.selected, direction: 1) == nil)
           Divider()
+          Button("Trim, roll and fade", action: beginPrecision)
+            .disabled(!studio.independent)
+          if studio.independent && clip.hasAudio && !clip.audioFrames.isEmpty {
+            Button("Fade in") { choosePrecision(.fadeIn) }
+            Button("Fade out") { choosePrecision(.fadeOut) }
+          }
           Button("Trim last 15 frames") {
             idle()
             studio.trim(15 / studio.rate.fps)
@@ -880,7 +1079,7 @@ struct TimelineRoom: View {
       }
       .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize().accessibilityLabel(
         "More clip tools"
-      ).disabled(!studio.hasSelection)
+      )
     }
   }
   func zoom(_ scale: Double) {
@@ -966,6 +1165,22 @@ struct TimelineRoom: View {
         helpRow(
           "scissors", "Edit the selection",
           "Cut and Delete leave a gap. Copy keeps the original. Paste at the playhead, choose a destination, or append. Move lets you tap or drag to free space. Picture and sound move together."
+        )
+        helpRow(
+          "arrow.left.to.line", "Ripple delete",
+          "Select a range and choose Ripple. Remove time on one lane or across both, including overlapping clips. To close an existing gap, seek into it and open More clip tools."
+        )
+        helpRow(
+          "timeline.selection", "Trim, roll and fade",
+          "Tap a clip and choose Trim (T). Drag the highlighted handle or slide anywhere on the tracks. Use − and + for single frames. Open the tool menu to roll a shared cut or shape an audio fade. Roll and Crossfade need spare footage on adjoining clips."
+        )
+        helpRow(
+          "repeat", "Check a cut",
+          "While trimming, tap Loop or press Space. Set the time on either side in the trim menu. Drag to adjust the edit and the loop resumes when you release. Done returns to the timeline."
+        )
+        helpRow(
+          "arrow.right.and.line.vertical.and.arrow.left", "Snap while editing",
+          "A gold line marks alignment with another edge, the playhead or a priority frame. Toggle snapping with the arrow button or S. Hold Shift on Mac for a temporary override."
         )
         helpRow(
           "wand.and.stars", "Apply effects",

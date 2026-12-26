@@ -24,6 +24,14 @@ Both audio lanes remain audible under overlaps. Each clip contributes its source
 
 The player seeks to the selected start and uses an exclusive end time. The UI parks on the final included frame. A generation token rejects obsolete callbacks, including asynchronous seeks and playback failures. Pause, an edit, or leaving the workspace detaches observers. The sample reel alone uses a simulated clock.
 
+## Precision editing
+
+Trim and roll previews read the two source offsets directly. Only release or a single-frame step sends a transaction to CutCore. A snap index caches project edges and legal start intervals per revision and lifted fragment. Pointer updates search that index and sorted source marks. Moving within a lane updates only the placement preview.
+
+Loop playback uses exclusive end times on the existing player item. The transport retires the previous pass’s callbacks before seeking again. A committed change rebuilds the composition and starts a fresh pass around the new cut.
+
+Fade durations use project frames. An outgoing clip owns the crossfade with its immediate neighbor. The mixer extends only audio, using spare source samples before and after the join, and schedules complementary linear gain ramps. Overlaps can require a second playback track on a lane. Splits keep fades at original edges. Shortening or separating clips can shorten or remove transitions.
+
 ## Project files and export
 
 The first video sets the timeline rate from its nominal frame rate and minimum frame duration. The audio-only and illustrative grids start at 30 fps. Adding the first video to existing audio converts edit boundaries and source offsets in a single undoable transaction. The C++ history stores the format with each sequence. New material at a different cadence is sampled in real time on this grid. Variable frame rates are normalized to the nominal rate. Fractions such as 24000/1001 survive seeks, splits, saves and export.
@@ -33,6 +41,8 @@ A versioned JSON project stores integer edit decisions and one file bookmark per
 An `.edijoonbundle` document package uses a version 2 Project.json and Media/<UUID>/<filename> directories. Linked v1 projects stay readable. Package entries contain no security bookmarks or original paths. Media transfers use bounded chunks, cancellation checks, a staged destination and a coordinated manifest commit. Updates reuse existing assets and add files for new sources. Older media can still be referenced by undo, so a fresh portable copy collects the current timeline when pruning is needed.
 
 The offline export worker composes the visible timeline at original project dimensions, reuses the audio mix and color instructions and streams decoded samples into AVAssetWriter. The writer applies backpressure. It produces H.264 or HEVC video in MOV with stereo 48 kHz AAC when present, or an audio-only M4A. Validation checks dimensions, frame rate, duration and expected streams before the finished file is offered to Files or moved to its destination on Mac. Unsupported encoding combinations report an error. Export rereads the sources and does not depend on the displayed preview.
+
+Linked projects with fades use version 3 and portable projects with fades use version 4. Both store per-clip frame counts. Older builds reject these versions to protect the mix from accidental removal by autosave. Projects without fades retain the original v1 and v2 formats.
 
 ## GPU and CPU behavior
 

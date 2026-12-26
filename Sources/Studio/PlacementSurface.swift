@@ -11,11 +11,12 @@ struct RangePlacement {
     let layer: Int
     let position: Int
     let valid: Bool
+    var guide: Int?
   }
 
-  func target(
+  @MainActor func target(
     _ point: CGPoint, from press: CGPoint?, map: TimelineMap, layout: RailLayout,
-    in studio: Studio
+    in studio: Studio, skim: Skimmer? = nil
   ) -> Target? {
     guard revision == studio.revision, (0..<layout.width).contains(point.x),
       let row = layout.row(at: point.y), row.kind == fragment.kind
@@ -25,15 +26,22 @@ struct RangePlacement {
     if let press, let origin, layout.selectionBox(origin, map: map).contains(press) {
       offset = max(0, map.frame(at: press.x) - origin.frames.lowerBound)
     }
-    let position = max(0, map.frame(at: point.x) - offset)
-    let unchanged = origin?.layer == layer && origin?.frames.lowerBound == position
-    let valid = !unchanged && studio.fits(fragment, lifting: origin, layer: layer, at: position)
-    return Target(layer: layer, position: position, valid: valid)
+    let desired = max(0, map.frame(at: point.x) - offset)
+    if origin?.layer == layer && origin?.frames.lowerBound == desired {
+      return Target(layer: layer, position: desired, valid: false)
+    }
+    let target = (skim ?? Skimmer()).snappedPlacement(
+      at: desired, length: fragment.frames, layer: layer, map: map, studio: studio, lifting: origin)
+    let unchanged = origin?.layer == layer && origin?.frames.lowerBound == target.position
+    return Target(
+      layer: layer, position: target.position, valid: !unchanged && target.allowed,
+      guide: unchanged ? nil : target.guide)
   }
 }
 
 struct PlacementSurface: View {
   let studio: Studio
+  @ObservedObject var skim: Skimmer
   let placement: RangePlacement
   let layout: RailLayout
   let map: TimelineMap
@@ -65,6 +73,9 @@ struct PlacementSurface: View {
           }
           .frame(width: max(3, end - x), height: row.height)
           .offset(x: x, y: row.minY)
+        if let guide = proposal.guide {
+          SnapGuide(frame: guide, map: map, height: layout.height)
+        }
       }
     }
     .frame(width: layout.width, height: layout.height, alignment: .topLeading)
@@ -73,7 +84,7 @@ struct PlacementSurface: View {
       guard !dragging else { return }
       switch phase {
       case .active(let point):
-        proposal = placement.target(point, from: nil, map: map, layout: layout, in: studio)
+        proposal = placement.target(point, from: nil, map: map, layout: layout, in: studio, skim: skim)
       case .ended: proposal = nil
       }
     }
@@ -83,14 +94,14 @@ struct PlacementSurface: View {
           dragging = true
           let target = placement.target(
             value.location, from: value.startLocation, map: map,
-            layout: layout, in: studio)
+            layout: layout, in: studio, skim: skim)
           if proposal != target { proposal = target }
         }
         .onEnded { value in
           dragging = false
           let target = placement.target(
             value.location, from: value.startLocation, map: map,
-            layout: layout, in: studio)
+            layout: layout, in: studio, skim: skim)
           proposal = nil
           if let target, target.valid {
             commit(target.layer, target.position)
@@ -120,6 +131,12 @@ struct PlacementSurface: View {
           Text(fragment.kind == .audio ? "Choose an audio row" : "Choose a video row")
             .foregroundStyle(.secondary)
         }
+        IconKey("arrow.right.and.line.vertical.and.arrow.left", "Toggle snapping", size: 15, hit: 34) {
+          proposal = nil
+          skim.snapping.toggle()
+        }
+        .foregroundStyle(skim.snapping ? accent : .secondary)
+        .accessibilityValue(skim.snapping ? "On" : "Off")
         IconKey("xmark", "Cancel placement", size: 13, hit: 34, action: cancel)
           .keyboardShortcut(.cancelAction)
       }

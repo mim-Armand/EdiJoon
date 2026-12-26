@@ -12,7 +12,7 @@ struct PaletteFrame {
     let left = max(0, box.minX)
     let right = min(railWidth, box.maxX)
     guard left < right else { return nil }
-    width = min(railWidth < 600 ? 282 : 330, railWidth - 4)
+    width = min(railWidth < 600 ? 326 : 385, railWidth - 4)
     let midpoint = (left + right) / 2
     let x = min(railWidth - 2 - width / 2, max(2 + width / 2, midpoint))
     center = CGPoint(x: x, y: box.minY - 11 - height / 2)
@@ -29,6 +29,7 @@ struct SelectionPalette: View {
   let apply: (RangeEdit, ClipRange) -> Void
   let move: (ClipRange) -> Void
   let clear: () -> Void
+  let ripple: (ClipRange, Bool) -> Void
   @Environment(\.accessibilityReduceMotion) private var reduced
   @State private var hover: String?
   private let gold = Color(hex: 0xffd765)
@@ -43,6 +44,19 @@ struct SelectionPalette: View {
           item("Cut", "scissors") { apply(.cut, range) }
           item("Copy", "doc.on.doc") { apply(.copy, range) }
           item("Delete", "trash", color: Color(hex: 0xff958d)) { apply(.delete, range) }
+          Menu {
+            let lane = range.layer + 1
+            Section("Remove \(range.frames.count) frames and close the gap") {
+              Button("V\(lane) and A\(lane) only") { ripple(range, false) }
+              Button("Both lanes, including overlaps", role: .destructive) { ripple(range, true) }
+            }
+          } label: {
+            label("Ripple", "arrow.left.to.line", color: gold)
+          }
+          .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
+          .accessibilityLabel("Ripple delete")
+          .disabled(!studio.independent)
+          .help("Delete and close the gap")
           divider
           item("Move", "arrow.up.and.down.and.arrow.left.and.right") { move(range) }
           Menu {
@@ -84,7 +98,7 @@ struct SelectionPalette: View {
   func label(_ title: String, _ symbol: String, color: Color) -> some View {
     VStack(spacing: 4) {
       Image(systemName: symbol).font(.system(size: 15, weight: .medium)).frame(height: 18)
-      Text(title).font(.system(size: 10, weight: .medium)).lineLimit(1).minimumScaleFactor(0.78)
+      Text(title).font(.system(size: 10, weight: .medium)).lineLimit(1).minimumScaleFactor(0.75)
     }
     .foregroundStyle(color)
     .frame(maxWidth: .infinity).frame(height: 44)

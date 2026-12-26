@@ -3,12 +3,14 @@ import SwiftUI
 struct MediaPicture: View {
   let frame: ReelFrame
   var quality: StillQuality = .preview
+  var trackingEdge = false
 
   var body: some View {
     if let media = frame.media {
       if media.hasVideo {
         MediaStill(
-          source: media, frame: frame.frame, quality: quality, look: frame.look, rate: frame.rate)
+          source: media, frame: frame.frame, quality: quality, look: frame.look, rate: frame.rate,
+          trackingEdge: trackingEdge)
       } else {
         AudioPicture(source: media, frame: frame.frame, rate: frame.rate)
       }
