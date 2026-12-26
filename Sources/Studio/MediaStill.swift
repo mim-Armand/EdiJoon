@@ -2,6 +2,7 @@ import AVFoundation
 import CoreImage
 import Metal
 import SwiftUI
+import Synchronization
 
 enum StillQuality: Int, Sendable {
   case thumbnail, preview, viewer
@@ -74,7 +75,30 @@ private struct StillKey: Hashable, Sendable {
 actor StillFrames {
   static let shared = StillFrames()
   private let renderer: StillRenderer
-  private let cache = NSCache<NSString, CGImage>()
+  // NSCache may evict entries on any thread. Count the cached pixels for as
+  // long as the cache holds them, independent of views displaying the image.
+  private final class Footprint: Sendable {
+    let bytes = Mutex(0)
+  }
+
+  private final class Entry {
+    let image: CGImage
+    let size: Int
+    let footprint: Footprint
+
+    init(_ image: CGImage, _ footprint: Footprint) {
+      self.image = image
+      self.footprint = footprint
+      size = image.bytesPerRow * image.height
+      footprint.bytes.withLock { $0 += size }
+    }
+
+    deinit { footprint.bytes.withLock { $0 -= size } }
+  }
+
+  private var footprint = Footprint()
+  private let cache = NSCache<NSString, Entry>()
+  var cachedBytes: Int { footprint.bytes.withLock { $0 } }
   private struct Request {
     let source: MediaSource
     var listeners: [UUID: CheckedContinuation<CGImage?, Never>]
@@ -91,6 +115,13 @@ actor StillFrames {
     cache.totalCostLimit = 80 * 1024 * 1024
   }
 
+  func clearCachedImages() {
+    cache.removeAllObjects()
+    // Entries returned by NSCache may outlive eviction in an autorelease pool.
+    // Account for subsequent insertions independently of those late releases.
+    footprint = Footprint()
+  }
+
   func image(
     source: MediaSource, frame: Int, quality: StillQuality, look: VideoLook = .original,
     rate: FrameRate? = nil
@@ -98,16 +129,19 @@ actor StillFrames {
     async -> CGImage?
   {
     let rate = rate ?? source.format?.rate ?? .standard
-    guard !Task.isCancelled, source.hasVideo, frame >= 0, frame < source.frameCount(at: rate)
+    guard !Task.isCancelled, !source.isOffline, source.hasVideo, frame >= 0,
+      frame < source.frameCount(at: rate)
     else { return nil }
-    let key = StillKey(source: source.id, frame: frame, quality: quality, look: look, rate: rate)
-    if let cached = cache.object(forKey: key.cacheKey) { return cached }
+    let key = StillKey(
+      source: source.id, frame: source.isStill ? 0 : frame, quality: quality, look: look, rate: rate
+    )
+    if let cached = cache.object(forKey: key.cacheKey) { return cached.image }
     // Leave room for interactive work. Back off in the calling view's existing,
     // cancellable task instead of dropping visible frames or queuing more work.
     let limit = 192 + quality.rawValue * 8
     while requests[key] == nil && pending.count >= limit {
       do { try await Task.sleep(for: .milliseconds(150)) } catch { return nil }
-      if let cached = cache.object(forKey: key.cacheKey) { return cached }
+      if let cached = cache.object(forKey: key.cacheKey) { return cached.image }
     }
     let token = UUID()
     return await withTaskCancellationHandler {
@@ -147,7 +181,8 @@ actor StillFrames {
   private func resolve(_ key: StillKey, image: CGImage?) {
     guard let request = requests.removeValue(forKey: key) else { return }
     if let image {
-      cache.setObject(image, forKey: key.cacheKey, cost: image.bytesPerRow * image.height)
+      let entry = Entry(image, footprint)
+      cache.setObject(entry, forKey: key.cacheKey, cost: entry.size)
     }
     for listener in request.listeners.values { listener.resume(returning: image) }
   }
@@ -169,6 +204,14 @@ actor StillFrames {
       running[batch] = Task.detached(priority: first.quality.priority) { [renderer] in
         // Keep the security scope alive even if the last view cancels mid-read.
         defer { withExtendedLifetime(source) {} }
+        if source.isStill {
+          if !Task.isCancelled, let image = source.stillImage(maximum: first.quality.longestSide) {
+            let result = renderer.render(image, quality: first.quality, look: first.look)
+            await self.deliver(first, batch: batch, image: result)
+          }
+          await self.finish(batch, keys: keys)
+          return
+        }
         let generator = AVAssetImageGenerator(asset: source.asset)
         generator.appliesPreferredTrackTransform = true
         generator.requestedTimeToleranceBefore = .zero
@@ -214,11 +257,14 @@ struct MediaStill: View {
   var look: VideoLook = .original
   var rate: FrameRate = .standard
   var trackingEdge = false
+  var transparent = false
   @State private var loaded: (key: StillKey, image: CGImage)?
   @State private var requests: AsyncStream<StillKey>.Continuation?
 
   var body: some View {
-    let key = StillKey(source: source.id, frame: frame, quality: quality, look: look, rate: rate)
+    let key = StillKey(
+      source: source.id, frame: source.isStill ? 0 : frame, quality: quality, look: look, rate: rate
+    )
     // A drag owns one decoder request and one pending frame per monitor. Drop
     // intermediate positions, never cancel a slow decode on every pointer move.
     let session =
@@ -226,7 +272,11 @@ struct MediaStill: View {
       ? StillKey(source: source.id, frame: -1, quality: quality, look: look, rate: rate) : key
     GeometryReader { geo in
       ZStack {
-        Color.black
+        if !transparent { Color.black }
+        if source.isOffline {
+          Label("Offline", systemImage: "externaldrive.badge.exclamationmark")
+            .font(.caption).foregroundStyle(.orange).lineLimit(1)
+        }
         if let loaded,
           loaded.key == key
             || (trackingEdge && loaded.key.source == key.source
@@ -248,7 +298,7 @@ struct MediaStill: View {
     }
     .onChange(of: key) { if trackingEdge { requests?.yield(key) } }
     .task(id: session, priority: quality.priority) {
-      guard source.hasVideo else { return }
+      guard source.hasVideo, !source.isOffline else { return }
       if !trackingEdge {
         await decode(key)
         return

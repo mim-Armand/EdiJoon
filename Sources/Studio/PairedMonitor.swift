@@ -9,12 +9,12 @@ struct ShotComparison {
   let incoming: ReelFrame?
   let reference: ReelFrame
   let isPinned: Bool
-  private var comparesLowerLayer = false
+  private var lowerLayer: Int?
   var candidate: ReelFrame { preview ?? reference }
   var label: String {
     if preview != nil { return "SKIM" }
     if isPinned { return "PINNED" }
-    return comparesLowerLayer ? "V1 BELOW" : "REFERENCE"
+    return lowerLayer.map { "V\($0 + 1) BELOW" } ?? "REFERENCE"
   }
 
   init(
@@ -39,12 +39,21 @@ struct ShotComparison {
     }
     outgoing = previous.map { still($0.end - 1, $0.index) }
     incoming = next.map { still($0.start, $0.index) }
+    func lowerPicture(_ picture: ReelFrame) -> Int? {
+      guard clips.indices.contains(picture.index), picture.hasVideo else { return nil }
+      for lane in (0..<clips[picture.index].layer).reversed() {
+        if let i = index.hit(point, in: clips, layer: lane), clips[i].hasVideo,
+          !clips[i].trackHidden
+        {
+          return i
+        }
+      }
+      return nil
+    }
     if let pin {
       reference = still(pin, pinIndex)
-    } else if let base = index.hit(point, in: clips, layer: 0), clips[base].hasVideo,
-      base != picture.index
-    {
-      comparesLowerLayer = true
+    } else if let base = lowerPicture(picture) {
+      lowerLayer = clips[base].layer
       // Limit secondary decode work to about five previews per second at any frame rate.
       let step = playing && picture.media != nil ? max(1, Int((picture.rate.fps / 5).rounded())) : 1
       reference = still(max(clips[base].position, point / step * step), base)
@@ -103,6 +112,7 @@ struct MonitorFocus: Equatable {
 struct PairedMonitor: View {
   let d: TimelineDesign
   let shots: ShotComparison
+  var studio: Studio?
   var livePlayer: AVPlayer?
   var canvas: CGSize?
   let showCuts: Bool
@@ -177,9 +187,13 @@ struct PairedMonitor: View {
     program: Bool = false
   ) -> some View {
     ZStack {
-      if program, let livePlayer, f.media?.hasVideo != false {
+      if program, let livePlayer, f.hasVideo || studio?.needsCompositing == true {
         PlaybackSurface(player: livePlayer).background(.black).allowsHitTesting(false)
-      } else if program, let canvas, f.media?.hasVideo == true {
+      } else if program, let studio, studio.needsCompositing {
+        Color.black
+        CompositePreview(studio: studio, frame: f.time).aspectRatio(
+          studio.pictureCanvas, contentMode: .fit)
+      } else if program, let canvas, f.hasVideo && f.media != nil {
         Color.black
         MediaPicture(frame: f, quality: .viewer)
           .aspectRatio(canvas, contentMode: .fit)

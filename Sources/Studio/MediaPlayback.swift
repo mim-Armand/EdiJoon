@@ -14,6 +14,7 @@ import SwiftUI
   /// an active audition, but every playback pass captures immutable bounds.
   var loop: Range<Int>?
   private let composer = MediaComposer()
+  private var offlineAudio = false
   private var revision: UInt64?
   private var epoch = 0
   private var generation = 0
@@ -43,13 +44,19 @@ import SwiftUI
     pause()
     player.replaceCurrentItem(with: nil)
     revision = nil
+    offlineAudio = false
     if canvas != nil { canvas = nil }
     preparing = false
   }
 
   func prepare(_ studio: Studio, selection: () -> ClipRange?) async {
     reset()
-    guard studio.imported else { return }
+    guard studio.imported, !studio.clips.isEmpty else { return }
+    if studio.clips.allSatisfy({ !$0.hasVideo && $0.media?.isOffline == true }) {
+      offlineAudio = true
+      if studio.playing { play(studio, selection: nil) }
+      return
+    }
     let version = studio.revision
     let request = generation
     preparing = true
@@ -78,6 +85,11 @@ import SwiftUI
   }
 
   func play(_ studio: Studio, selection: ClipRange?, repeating: Bool = false) {
+    if offlineAudio, studio.playing {
+      studio.playing = false
+      problem = "Relink missing audio in Project care before playback."
+      return
+    }
     guard studio.playing, studio.imported, !active, !preparing,
       studio.revision == revision, let item = player.currentItem
     else { return }

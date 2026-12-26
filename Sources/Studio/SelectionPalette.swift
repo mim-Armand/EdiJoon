@@ -48,7 +48,9 @@ struct SelectionPalette: View {
             let lane = range.layer + 1
             Section("Remove \(range.frames.count) frames and close the gap") {
               Button("V\(lane) and A\(lane) only") { ripple(range, false) }
-              Button("Both lanes, including overlaps", role: .destructive) { ripple(range, true) }
+              Button("All tracks, including hidden tracks", role: .destructive) {
+                ripple(range, true)
+              }
             }
           } label: {
             label("Ripple", "arrow.left.to.line", color: gold)

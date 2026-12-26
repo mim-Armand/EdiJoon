@@ -11,7 +11,7 @@ import Observation
 
   @discardableResult
   @MainActor func start(_ source: MediaSource) -> Task<Void, Never>? {
-    guard source.hasAudio, work == nil else { return work }
+    guard source.hasAudio, !source.isOffline, work == nil else { return work }
     let url = source.url
     let duration = source.duration
     work = Task(priority: .utility) { [weak self] in
@@ -36,6 +36,7 @@ struct AudioEnvelope: Sendable {
   static let maxBins = 1 << 18
   let binsPerSecond: Double
   private let levels: [[Float]]
+  var cachedBytes: Int { levels.reduce(0) { $0 + $1.count * MemoryLayout<Float>.stride } }
 
   init(peaks: [Float], binsPerSecond: Double) {
     self.binsPerSecond = binsPerSecond

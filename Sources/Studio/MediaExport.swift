@@ -1,10 +1,12 @@
 import AVFoundation
 
 private enum ExportFailure: LocalizedError {
+  case preflight(String)
   case destination, format, encoding, verification
 
   var errorDescription: String? {
     switch self {
+    case .preflight(let reason): reason
     case .destination: "Choose a new file in a writable folder."
     case .format: "This device can’t encode the project’s original video or audio format."
     case .encoding: "The media encoder stopped before the edit finished."
@@ -18,6 +20,7 @@ private enum ExportFailure: LocalizedError {
 enum MediaExport {
   static func write(
     _ clips: [Clip], format: VideoFormat?, to url: URL,
+    options requested: ExportOptions? = nil, range: Range<Int>? = nil,
     progress: @escaping @Sendable (Double) async -> Void
   ) async throws {
     try Task.checkCancellation()
@@ -27,33 +30,65 @@ enum MediaExport {
     // A composition references file URLs. Retain security grants through the
     // last read, even when the editor changes projects during this export.
     defer { withExtendedLifetime(clips) {} }
-    let movie = clips.contains(where: \.hasVideo)
+    let options = requested ?? .defaults(clips)
+    let preflight = await ExportCheck.inspect(
+      clips, format: format, options: options, range: range, folder: url.deletingLastPathComponent()
+    )
+    try Task.checkCancellation()
+    if let reason = preflight.issues.first { throw ExportFailure.preflight(reason) }
+    let movie = options.container.movie
     let temporary = url.deletingLastPathComponent()
       .appendingPathComponent(UUID().uuidString)
-      .appendingPathExtension(movie ? "mov" : "m4a")
+      .appendingPathExtension(options.container.rawValue)
     defer { try? FileManager.default.removeItem(at: temporary) }
     await progress(0)
-    let cut = try await MediaComposer().build(clips, format: format, exporting: true)
+    let project = ExportOptions.projectFormat(clips, format: format)
+    var cut = try await MediaComposer().build(
+      clips, format: options.canvas(project), exporting: true, audioOnly: !movie)
     guard movie == (cut.videoComposition != nil) else { throw ExportFailure.format }
-    try await ExportWorker().encode(cut, to: temporary, progress: progress)
+    let rate = format?.rate ?? clips.first?.rate ?? .standard
+    if movie, let range, !clips.contains(where: { $0.hasAudio && $0.audioFrames.overlaps(range) }) {
+      cut = MediaComposition(
+        asset: cut.asset, videoComposition: cut.videoComposition, audioMix: nil)
+    }
+    if movie, options.cadence != .original {
+      guard let video = cut.videoComposition?.mutableCopy() as? AVMutableVideoComposition else {
+        throw ExportFailure.format
+      }
+      video.frameDuration = options.cadence.rate(rate).frameDuration
+      cut = MediaComposition(asset: cut.asset, videoComposition: video, audioMix: cut.audioMix)
+    }
+    let times = range.map {
+      CMTimeRange(start: rate.time($0.lowerBound), end: rate.time($0.upperBound))
+    }
+    try await ExportWorker().encode(
+      cut, to: temporary, options: options, times: times, progress: progress)
     try Task.checkCancellation()
-    try await verify(temporary, against: cut)
+    try await verify(temporary, against: cut, times: times, options: options)
     try Task.checkCancellation()
     try FileManager.default.moveItem(at: temporary, to: url)
     await progress(1)
   }
 
-  private static func verify(_ url: URL, against cut: MediaComposition) async throws {
+  private static func verify(
+    _ url: URL, against cut: MediaComposition, times: CMTimeRange?,
+    options: ExportOptions
+  ) async throws {
     let asset = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
     let (playable, duration) = try await asset.load(.isPlayable, .duration)
-    let expected = try await cut.asset.load(.duration)
+    let full = try await cut.asset.load(.duration)
+    let expected = times?.duration ?? full
     let tolerance = cut.videoComposition?.frameDuration.seconds ?? 0.025
     guard playable, duration.seconds > 0,
       abs(duration.seconds - expected.seconds) <= tolerance + 0.001
     else { throw ExportFailure.verification }
     if cut.audioMix != nil {
       let audio = try await asset.loadTracks(withMediaType: .audio)
-      guard !audio.isEmpty else { throw ExportFailure.verification }
+      guard let first = audio.first,
+        let description = try await first.load(.formatDescriptions).first,
+        let stream = CMAudioFormatDescriptionGetStreamBasicDescription(description)?.pointee,
+        stream.mSampleRate == Double(options.sampleRate), stream.mChannelsPerFrame == 2
+      else { throw ExportFailure.verification }
     }
     if let video = cut.videoComposition {
       guard let track = try await asset.loadTracks(withMediaType: .video).first else {
@@ -61,7 +96,10 @@ enum MediaExport {
       }
       let (size, fps) = try await track.load(.naturalSize, .nominalFrameRate)
       let rate = 1 / video.frameDuration.seconds
-      guard size == video.renderSize, abs(rate - Double(fps)) <= max(0.002, rate * 0.0001) else {
+      // An interval may end between output frames after cadence conversion.
+      let fpsTolerance =
+        options.cadence == .original ? max(0.002, rate * 0.0001) : 1 / expected.seconds + 0.002
+      guard size == video.renderSize, abs(rate - Double(fps)) <= fpsTolerance else {
         throw ExportFailure.verification
       }
     }
@@ -82,12 +120,14 @@ private actor ExportWorker {
   }
 
   func encode(
-    _ cut: MediaComposition, to url: URL, progress: @escaping @Sendable (Double) async -> Void
+    _ cut: MediaComposition, to url: URL, options: ExportOptions, times: CMTimeRange?,
+    progress: @escaping @Sendable (Double) async -> Void
   ) async throws {
-    let duration = try await cut.asset.load(.duration)
+    let full = try await cut.asset.load(.duration)
+    let interval = times ?? CMTimeRange(start: .zero, duration: full)
     let reader = try AVAssetReader(asset: cut.asset)
-    let writer = try AVAssetWriter(
-      outputURL: url, fileType: cut.videoComposition == nil ? .m4a : .mov)
+    reader.timeRange = interval
+    let writer = try AVAssetWriter(outputURL: url, fileType: options.container.fileType)
     writer.directoryForTemporaryFiles = url.deletingLastPathComponent()
     var streams: [Stream] = []
     if let video = cut.videoComposition {
@@ -98,26 +138,25 @@ private actor ExportWorker {
           kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA
         ])
       output.videoComposition = video
-      let input = try videoInput(for: video, writer: writer)
+      let input = try videoInput(for: video, writer: writer, options: options)
       writer.movieTimeScale = input.mediaTimeScale
       streams.append(Stream(output: output, input: input))
     }
     if let mix = cut.audioMix {
       let tracks = try await cut.asset.loadTracks(withMediaType: .audio)
+      // Leave the mix at its native rate. The writer performs the final
+      // conversion, including the converter tail at the range boundary.
       let output = AVAssetReaderAudioMixOutput(
         audioTracks: tracks,
         audioSettings: [
-          AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: 48_000,
+          AVFormatIDKey: kAudioFormatLinearPCM,
           AVNumberOfChannelsKey: 2, AVLinearPCMBitDepthKey: 32, AVLinearPCMIsFloatKey: true,
           AVLinearPCMIsBigEndianKey: false, AVLinearPCMIsNonInterleaved: false,
         ])
       output.audioMix = mix
-      let input = AVAssetWriterInput(
-        mediaType: .audio,
-        outputSettings: [
-          AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 48_000,
-          AVNumberOfChannelsKey: 2, AVEncoderBitRateKey: 192_000,
-        ])
+      guard writer.canApply(outputSettings: options.audioSettings, forMediaType: .audio)
+      else { throw ExportFailure.format }
+      let input = AVAssetWriterInput(mediaType: .audio, outputSettings: options.audioSettings)
       streams.append(Stream(output: output, input: input))
     }
     for stream in streams {
@@ -135,7 +174,7 @@ private actor ExportWorker {
       if writer.status == .writing { writer.cancelWriting() }
     }
     guard writer.startWriting() else { throw writer.error ?? ExportFailure.encoding }
-    writer.startSession(atSourceTime: .zero)
+    writer.startSession(atSourceTime: interval.start)
     guard reader.startReading() else { throw reader.error ?? ExportFailure.encoding }
 
     var lastReport = ContinuousClock.now
@@ -157,34 +196,44 @@ private actor ExportWorker {
             return
           }
           guard stream.input.append(sample) else { throw writer.error ?? ExportFailure.encoding }
-          lastSample = max(lastSample, sample.presentationTimeStamp.seconds)
+          lastSample = max(lastSample, (sample.presentationTimeStamp - interval.start).seconds)
         }
       }
       if lastReport.duration(to: .now) >= .milliseconds(120) {
-        await progress(min(0.99, lastSample / duration.seconds))
+        await progress(min(0.99, lastSample / interval.duration.seconds))
         lastReport = .now
       }
       if !advanced { try await Task.sleep(for: .milliseconds(2)) }
     }
     try Task.checkCancellation()
     guard reader.status == .completed else { throw reader.error ?? ExportFailure.encoding }
-    writer.endSession(atSourceTime: duration)
+    writer.endSession(atSourceTime: interval.end)
     await writer.finishWriting()
     guard writer.status == .completed else { throw writer.error ?? ExportFailure.encoding }
   }
 
-  private func videoInput(for video: AVVideoComposition, writer: AVAssetWriter) throws
+  private func videoInput(
+    for video: AVVideoComposition, writer: AVAssetWriter, options: ExportOptions
+  ) throws
     -> AVAssetWriterInput
   {
     let size = video.renderSize
     let fps = 1 / video.frameDuration.seconds
     let highResolution = max(size.width, size.height) > 4096 || min(size.width, size.height) > 2304
-    let codecs: [AVVideoCodecType] = highResolution ? [.hevc, .h264] : [.h264, .hevc]
+    let codecs: [AVVideoCodecType] =
+      switch options.codec {
+      case .automatic: highResolution ? [.hevc, .h264] : [.h264, .hevc]
+      case .h264: [.h264]
+      case .hevc: [.hevc]
+      }
     for codec in codecs {
       let settings: [String: Any] = [
         AVVideoCodecKey: codec, AVVideoWidthKey: Int(size.width),
         AVVideoHeightKey: Int(size.height),
-        AVVideoCompressionPropertiesKey: [AVVideoExpectedSourceFrameRateKey: fps],
+        AVVideoCompressionPropertiesKey: [
+          AVVideoExpectedSourceFrameRateKey: fps,
+          AVVideoAverageBitRateKey: options.videoRate(size, fps: fps),
+        ],
       ]
       guard writer.canApply(outputSettings: settings, forMediaType: .video) else { continue }
       let input = AVAssetWriterInput(mediaType: .video, outputSettings: settings)

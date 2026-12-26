@@ -12,9 +12,10 @@ struct MediaComposition: @unchecked Sendable {
 /// compositor. A nil track fills the canvas with black.
 struct MediaVideoInstruction: Sendable {
   let timeRange: CMTimeRange
-  let trackID: CMPersistentTrackID?
+  var trackID: CMPersistentTrackID?
   let transform: CGAffineTransform
   let look: VideoLook
+  var scene: PictureScene?
 }
 
 private enum CompositionError: LocalizedError {
@@ -73,6 +74,7 @@ actor MediaComposer {
     let id: CMPersistentTrackID
     let available: CMTimeRange
     let geometry: VideoGeometry?
+    var mono = false
   }
 
   private struct Tracks {
@@ -81,7 +83,7 @@ actor MediaComposer {
 
     init(_ source: MediaSource) async throws {
       let asset = source.asset
-      if source.hasVideo {
+      if source.hasVideo && !source.isStill && !source.isOffline {
         guard let track = try await asset.loadTracks(withMediaType: .video).first else {
           throw CompositionError.missingTrack(source.name)
         }
@@ -94,11 +96,17 @@ actor MediaComposer {
       } else {
         video = nil
       }
-      if let time = source.audioTimeRange {
+      if !source.isOffline, let time = source.audioTimeRange {
         guard let track = try await asset.loadTracks(withMediaType: .audio).first else {
           throw CompositionError.missingTrack(source.name)
         }
-        audio = Track(id: track.trackID, available: time, geometry: nil)
+        let descriptions = try await track.load(.formatDescriptions)
+        let mono =
+          !descriptions.isEmpty
+          && descriptions.allSatisfy {
+            CMAudioFormatDescriptionGetStreamBasicDescription($0)?.pointee.mChannelsPerFrame == 1
+          }
+        audio = Track(id: track.trackID, available: time, geometry: nil, mono: mono)
       } else {
         audio = nil
       }
@@ -114,6 +122,8 @@ actor MediaComposer {
     let geometry: VideoGeometry?
     let look: VideoLook
     let gain: Float
+    let pan: Float
+    let mono: Bool
     let fadeIn: CMTime
     let fadeOut: CMTime
     var target: CMTimeRange { segment.timeMapping.target }
@@ -135,7 +145,9 @@ actor MediaComposer {
         targetTimeRange: CMTimeRange(start: destination, duration: available.duration))
       geometry = track.geometry
       look = clip.look
-      gain = Float(min(2, max(0, clip.gain)))
+      gain = clip.trackMuted ? 0 : Float(min(2, max(0, clip.mixGain)))
+      pan = Float(min(1, max(-1, clip.pan)))
+      mono = track.mono
       // Match the displayed frame boundaries, clipping just the outermost
       // samples of partial frames. Never rescale a crossfade because a ramp
       // on the opposite end starts late or finishes early.
@@ -151,8 +163,8 @@ actor MediaComposer {
       }
     }
 
-    func mix(into input: AVMutableAudioMixInputParameters, bus: Int) {
-      let volume = min(1, gain - Float(bus))
+    func mix(into input: AVMutableAudioMixInputParameters, bus: Int, balance: Float) {
+      let volume = min(1, gain - Float(bus)) * balance
       if fadeIn > .zero {
         input.setVolumeRamp(
           fromStartVolume: 0, toEndVolume: volume,
@@ -175,7 +187,10 @@ actor MediaComposer {
     }
   }
 
-  func build(_ clips: [Clip], format: VideoFormat? = nil, exporting: Bool = false) async throws
+  func build(
+    _ clips: [Clip], format: VideoFormat? = nil, exporting: Bool = false,
+    audioOnly: Bool = false
+  ) async throws
     -> MediaComposition
   {
     try Task.checkCancellation()
@@ -183,7 +198,7 @@ actor MediaComposer {
       clips.allSatisfy({ $0.rate == rate })
     else { throw CompositionError.invalidTimeline }
     var sources: [UUID: Tracks] = [:]
-    for clip in clips {
+    for clip in clips where !audioOnly || clip.hasAudio {
       guard let media = clip.media else { throw CompositionError.invalidTimeline }
       if sources[media.id] != nil { continue }
       if let previous = cache[media.id] {
@@ -195,19 +210,43 @@ actor MediaComposer {
     }
     try Task.checkCancellation()
     cache = sources
-    let runs = clips.programSpans
+    if audioOnly {
+      guard let last = clips.map(\.end).max(), last > 0 else {
+        throw CompositionError.invalidTimeline
+      }
+      let asset = AVMutableComposition()
+      let sound = try audioEdits(clips, sources: sources)
+      guard let audio = try makeAudio(sound, in: asset, until: rate.time(last)),
+        let frozen = asset.copy() as? AVComposition
+      else { throw CompositionError.invalidTimeline }
+      return MediaComposition(asset: frozen, videoComposition: nil, audioMix: audio)
+    }
     guard let last = clips.map(\.end).max(), last > 0 else {
       throw CompositionError.invalidTimeline
     }
     let end = rate.time(last)
     let asset = AVMutableComposition()
+    if clips.needsPictureLayers {
+      let video = try await makeStack(
+        clips, sources: sources, in: asset, until: end,
+        size: format?.size, rate: rate, exporting: exporting)
+      let sound = try audioEdits(clips, sources: sources)
+      let audio = try makeAudio(sound, in: asset, until: end)
+      try Task.checkCancellation()
+      guard let frozen = asset.copy() as? AVComposition else {
+        throw CompositionError.invalidTimeline
+      }
+      return MediaComposition(asset: frozen, videoComposition: video, audioMix: audio)
+    }
+    let runs = clips.programSpans
 
     // Resolve occlusion before decoding, so an overlap needs one video
     // decoder. Preserve both audio layers, even under a covered picture.
     var pictures: [Edit] = []
     for run in runs {
       try Task.checkCancellation()
-      if let index = run.index, let media = clips[index].media,
+      if let index = run.index, clips[index].hasVideo, !clips[index].trackHidden,
+        let media = clips[index].media,
         let track = sources[media.id]?.video,
         let edit = Edit(clips[index], track: track, frames: run.start..<run.end, source: media)
       {
@@ -260,9 +299,9 @@ actor MediaComposer {
               && ((previous.fadeOut > .zero) != (edit.fadeIn > .zero))
             if previous.target.end > edit.target.start
               || (discontinuous
-                && (sound[layer + 2]?.last?.target.end ?? .zero) <= edit.target.start)
+                && (sound[layer + 32]?.last?.target.end ?? .zero) <= edit.target.start)
             {
-              bus += 2
+              bus += 32
             }
           }
           sound[bus, default: []].append(edit)
@@ -363,29 +402,178 @@ actor MediaComposer {
     guard !sound.isEmpty else { return nil }
     var parameters: [AVAudioMixInputParameters] = []
     for key in sound.keys.sorted() {
-      guard let edits = sound[key] else { continue }
-      // AVAudioMix uses a 0...1 fader. Only boosted intervals require a
-      // second synchronized contribution, with the excess above unity.
-      for bus in 0...1 {
-        let portion = bus == 0 ? edits : edits.filter { $0.gain > 1 }
-        guard !portion.isEmpty else { continue }
-        let track = try addTrack(.audio, portion, in: asset, until: end)
-        let input = AVMutableAudioMixInputParameters(track: track)
-        var cursor = CMTime.zero
-        for edit in portion {
-          // The mixer may start a buffer before the first ramp. Prime the
-          // preceding silence at zero to avoid a full-volume onset spike.
-          if edit.fadeIn > .zero && cursor < edit.target.start {
-            input.setVolume(0, at: cursor)
-          }
-          edit.mix(into: input, bus: bus)
-          cursor = edit.target.end
+      guard let edits = sound[key], let first = edits.first else { continue }
+      // Pan belongs to a track. Preserve the normal one-track path at center.
+      // Mono needs two channel-labelled contributions for intermediate pan.
+      if first.pan == 0 {
+        try addAudio(edits, in: asset, until: end, parameters: &parameters)
+      } else {
+        let mono = edits.filter(\.mono)
+        let stereo = edits.filter { !$0.mono }
+        for side in [StereoSide.left, .right] where side.level(first.pan) > 0 {
+          try addAudio(mono, in: asset, until: end, parameters: &parameters, side: side)
         }
-        parameters.append(input)
+        try addAudio(stereo, in: asset, until: end, parameters: &parameters)
       }
     }
     let mix = AVMutableAudioMix()
     mix.inputParameters = parameters
     return mix.copy() as? AVAudioMix
+  }
+
+  private func addAudio(
+    _ edits: [Edit], in asset: AVMutableComposition, until end: CMTime,
+    parameters: inout [AVAudioMixInputParameters], side: StereoSide? = nil
+  ) throws {
+    guard let first = edits.first else { return }
+    let balance = side?.level(first.pan) ?? 1
+    // AVAudioMix uses a 0...1 fader. Only boosted intervals require a
+    // second synchronized contribution, with the excess above unity.
+    for bus in 0...1 {
+      let portion = bus == 0 ? edits : edits.filter { $0.gain > 1 }
+      guard !portion.isEmpty else { continue }
+      let track = try addTrack(.audio, portion, in: asset, until: end)
+      let input = AVMutableAudioMixInputParameters(track: track)
+      if let side {
+        try side.route(track)
+      } else if first.pan != 0 {
+        input.audioTapProcessor = try StereoSide.tap(first.pan)
+      }
+      var cursor = CMTime.zero
+      for edit in portion {
+        // The mixer may start a buffer before the first ramp. Prime the
+        // preceding silence at zero to avoid a full-volume onset spike.
+        if edit.fadeIn > .zero && cursor < edit.target.start {
+          input.setVolume(0, at: cursor)
+        }
+        edit.mix(into: input, bus: bus, balance: balance)
+        cursor = edit.target.end
+      }
+      parameters.append(input)
+    }
+  }
+}
+
+extension Array where Element == Clip {
+  var needsPictureLayers: Bool {
+    if first?.overlays.contains(where: \.burn) == true { return true }
+    return contains {
+      $0.hasVideo
+        && ($0.picture != PictureSettings() || $0.media?.isStill == true
+          || $0.media?.isOffline == true || $0.trackHidden)
+    }
+  }
+}
+
+extension MediaComposer {
+  fileprivate struct Visual {
+    var layer: PictureLayer
+    let range: CMTimeRange
+  }
+
+  /// Sweep in/out events once at edit time. Each frame visits only active
+  /// layers and each lane uses a second decoder only for overlapping shots.
+  private func makeStack(
+    _ clips: [Clip], sources: [UUID: Tracks], in asset: AVMutableComposition,
+    until end: CMTime, size: CGSize?, rate: FrameRate, exporting: Bool
+  ) async throws -> AVVideoComposition? {
+    let original =
+      size ?? clips.lazy.compactMap { $0.media?.format?.size }.first
+      ?? CGSize(width: 1920, height: 1080)
+    let canvas = exporting ? original : VideoGeometry.previewSize(for: original)
+    let overlays = CaptionTrack(clips.first?.overlays ?? [])
+    let visible = clips.indices.filter { clips[$0].hasVideo && !clips[$0].trackHidden }
+    guard !visible.isEmpty || !overlays.isEmpty || clips.contains(where: { $0.hasVideo }) else {
+      return nil
+    }
+    var visuals: [Visual] = []
+    for (_, indices) in Dictionary(grouping: visible, by: { clips[$0].layer }) {
+      let sorted = indices.sorted { clips[$0].position < clips[$1].position }
+      var incoming: PictureTransition?
+      var edits: [[(Int, Edit)]] = [[], []]
+      for i in sorted.indices {
+        try Task.checkCancellation()
+        let clip = clips[sorted[i]]
+        let next =
+          i + 1 < sorted.count && clips[sorted[i + 1]].position == clip.end
+          ? clips[sorted[i + 1]] : nil
+        let outgoing = PictureTransition(clip, next)
+        let first = incoming?.style == .dissolve ? incoming!.frames.lowerBound : clip.position
+        let last = outgoing?.style == .dissolve ? outgoing!.frames.upperBound : clip.end
+        defer { incoming = next == nil ? nil : outgoing }
+        guard let media = clip.media else { throw CompositionError.invalidTimeline }
+        if media.isOffline { continue }
+        let geometry = sources[media.id]?.video?.geometry
+        let layer = PictureLayer(
+          lane: clip.layer, start: clip.position, end: clip.end, settings: clip.picture,
+          look: clip.look, incoming: incoming, outgoing: outgoing,
+          still: media.isStill ? media : nil,
+          transform: geometry?.transform ?? .identity)
+        if media.isStill {
+          visuals.append(
+            Visual(layer: layer, range: CMTimeRange(start: rate.time(first), end: rate.time(last))))
+        } else if let track = sources[media.id]?.video,
+          let edit = Edit(clip, track: track, frames: first..<last, source: media)
+        {
+          let bus = (edits[0].last?.1.target.end ?? .zero) > edit.target.start ? 1 : 0
+          edits[bus].append((visuals.count, edit))
+          visuals.append(Visual(layer: layer, range: edit.target))
+        }
+      }
+      for bus in edits where !bus.isEmpty {
+        let track = try addTrack(.video, bus.map(\.1), in: asset, until: end)
+        let scale = rate.frameDuration.timescale
+        track.naturalTimeScale = max(1, 48_000 / scale) * scale
+        for (index, _) in bus { visuals[index].layer.track = track.trackID }
+      }
+    }
+    struct Event {
+      let time: CMTime
+      let index: Int
+      let add: Bool
+    }
+    var events: [Event] = []
+    for (i, visual) in visuals.enumerated() {
+      events.append(Event(time: visual.range.start, index: i, add: true))
+      events.append(Event(time: visual.range.end, index: i, add: false))
+    }
+    events.sort { $0.time < $1.time }
+    var instructions: [MediaVideoInstruction] = []
+    var layers = Set<Int>()
+    var cursor = CMTime.zero
+    var needsClock: [Int] = []
+    func emit(until point: CMTime) throws {
+      guard cursor < point else { return }
+      try Task.checkCancellation()
+      var slice: [PictureLayer] = layers.map { visuals[$0].layer }
+      slice.sort { a, b in
+        if a.lane != b.lane { return a.lane < b.lane }
+        return a.start < b.start
+      }
+      if !slice.contains(where: { $0.track != nil }) { needsClock.append(instructions.count) }
+      instructions.append(
+        MediaVideoInstruction(
+          timeRange: CMTimeRange(start: cursor, end: point),
+          trackID: nil, transform: .identity,
+          look: .original,
+          scene: PictureScene(layers: slice, text: overlays, rate: rate)))
+      cursor = point
+    }
+    for event in events {
+      try emit(until: event.time)
+      if event.add { layers.insert(event.index) } else { layers.remove(event.index) }
+    }
+    try emit(until: end)
+    // Reuse the source clock wherever video covers the frame. A synthetic
+    // sample is only necessary for intervals with no visible movie track.
+    if !needsClock.isEmpty {
+      let clock = try await PictureClock.add(to: asset, end: end)
+      for i in needsClock { instructions[i].trackID = clock }
+    }
+    let video = AVMutableVideoComposition()
+    video.renderSize = canvas
+    video.frameDuration = rate.frameDuration
+    MediaEffects.configure(video, instructions: instructions)
+    return video.copy() as? AVVideoComposition
   }
 }

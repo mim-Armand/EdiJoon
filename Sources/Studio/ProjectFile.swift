@@ -11,6 +11,14 @@ struct ProjectSnapshot: Sendable {
   let unmuteGains: [Double]
   var marks: [Int: Set<Int>] = [:]
   var thumbnailFrame: Int?
+  var editing = EditingState()
+  var library: [Int: MediaSource] = [:]
+
+  var allMedia: [Int: MediaSource] {
+    clips.reduce(into: library) { result, clip in
+      if let media = clip.media { result[clip.art] = media }
+    }
+  }
 }
 
 struct ProjectMetadata: Sendable, Equatable {
@@ -34,11 +42,17 @@ struct MissingMedia: LocalizedError {
 
 enum ProjectFile {
   private enum Failure: LocalizedError {
-    case invalid, unsupportedVersion, tooLarge
+    case invalid, unsupportedVersion, tooLarge, incompletePackage, emptyTimeline, durationMismatch
     var errorDescription: String? {
       switch self {
       case .invalid: "This file doesn’t contain a valid EdiJoon edit."
-      case .unsupportedVersion: "This version of EdiJoon can’t read that project version."
+      case .unsupportedVersion:
+        "This project uses features this version of EdiJoon can’t read. Open it in a newer version. Your original is unchanged."
+      case .incompletePackage:
+        "Relink missing files before collecting media into a new portable project."
+      case .emptyTimeline: "Add a clip before choosing a project thumbnail."
+      case .durationMismatch:
+        "Choose a file with the same duration as the offline original so trims and sync stay in place."
       case .tooLarge: "This project file exceeds the 64 MB limit."
       }
     }
@@ -55,9 +69,13 @@ enum ProjectFile {
     let photoImportID: UUID?
     let assetID: UUID?
     let bytes: Int?
-    let frames: Int64
+    var frames: Int64
+    // Preserve the fractional last frame so changing an offline project's
+    // frame rate still yields the same source bounds as the original file.
+    let seconds: Double?
     let video: VideoFormat?
     let audio: Bool
+    let still: Bool?
 
     init(_ media: MediaSource, rate: FrameRate, asset: PortableProject.Asset?) {
       name = media.name
@@ -65,8 +83,10 @@ enum ProjectFile {
       photoImportID = asset == nil ? PhotoImport.identifier(for: media.url) : nil
       bytes = asset?.bytes ?? (try? media.url.resourceValues(forKeys: [.fileSizeKey]).fileSize)
       frames = media.frameCount(at: rate)
+      seconds = media.duration
       video = media.format
       audio = media.hasAudio
+      still = media.isStill ? true : nil
       if asset != nil {
         // A portable document must not disclose local URLs or access grants.
         bookmark = nil
@@ -84,7 +104,7 @@ enum ProjectFile {
       #endif
     }
 
-    private func resolveBookmark() -> URL? {
+    func resolveBookmark() -> URL? {
       guard let bookmark else { return nil }
       var stale = false
       let options: URL.BookmarkResolutionOptions = [
@@ -142,6 +162,7 @@ enum ProjectFile {
         if replacement == nil, let bytes, info.fileSize != bytes { continue }
         guard let media = try? await MediaSource.open(url, package: package),
           media.hasAudio == audio, media.hasVideo == (video != nil),
+          media.isStill == (still == true),
           media.frameCount(at: rate) >= frames
         else { continue }
         if replacement == nil && (video != media.format || media.frameCount(at: rate) != frames) {
@@ -182,6 +203,7 @@ enum ProjectFile {
     let clips: [Edit]
     let marks: [Int: [Int]]
     var thumbnailFrame: Int?
+    var editing: EditingState?
 
     /// Use the last edit boundary across all tracks, including gaps and audio tails.
     var frameCount: Int { clips.reduce(0) { max($0, $1.position + $1.frames) } }
@@ -189,7 +211,7 @@ enum ProjectFile {
     private func length(of source: Int) throws -> Int {
       if media.isEmpty {
         guard Studio.reel.indices.contains(source) else { throw Failure.invalid }
-        return 150
+        return Int(ceil(5 * (format?.rate ?? .standard).fps - 1e-7))
       }
       guard (firstSource..<(firstSource + media.count)).contains(source) else {
         throw Failure.invalid
@@ -201,12 +223,14 @@ enum ProjectFile {
     /// values to the C++ timeline. Subtract before comparing to avoid overflow.
     func validate(portable: Bool) throws {
       let baseVersion = portable ? 2 : 1
-      guard version == baseVersion || version == baseVersion + 2 else {
+      let extended = version == baseVersion + 4
+      guard version == baseVersion || version == baseVersion + 2 || extended else {
         throw Failure.unsupportedVersion
       }
-      guard (1...4096).contains(clips.count), media.count <= clips.count,
+      guard (editing != nil) == extended, clips.count <= 4096,
+        extended || (!clips.isEmpty && media.count <= clips.count), media.count <= 4096,
         selected == -1 || clips.indices.contains(selected),
-        format?.isValid != false, !media.isEmpty || format == nil
+        format?.isValid != false, extended || !media.isEmpty || format == nil
       else { throw Failure.invalid }
       let rate = format?.rate ?? .standard
       let limit = rate.frameLimit
@@ -217,9 +241,15 @@ enum ProjectFile {
           !file.name.isEmpty, file.name.utf8.count <= 1024,
           ![".", ".."].contains(file.name), !file.name.contains("/"), !file.name.contains("\0"),
           file.frames > 0, file.frames <= Int64(limit),
-          file.video?.isValid != false, file.video == nil || format != nil,
+          file.video?.isValid != false, file.video == nil || format != nil || extended,
+          file.still == nil || (extended && file.video != nil && !file.audio),
           file.video != nil || file.audio
         else { throw Failure.invalid }
+        if let seconds = file.seconds {
+          guard seconds > 0, seconds <= 86_400,
+            file.still == true || max(1, Int64(ceil(seconds * rate.fps - 1e-7))) == file.frames
+          else { throw Failure.invalid }
+        }
         if let id = file.assetID {
           // Several timeline sources may share one asset, but never claim
           // different filenames or track metadata for the same identity.
@@ -229,9 +259,16 @@ enum ProjectFile {
       }
       var ids = Set<Int>()
       var used = Set<Int>()
-      var ends = [0, 0]
-      var incoming = [0, 0]
-      var tails = [0, 0]
+      var ends = Array(repeating: 0, count: extended ? 32 : 2)
+      var incoming = ends
+      var tails = ends
+      if let library = editing?.library {
+        guard library.count <= media.count else { throw Failure.invalid }
+        for source in library {
+          guard !media.isEmpty, used.insert(source).inserted else { throw Failure.invalid }
+          _ = try length(of: source)
+        }
+      }
       for edit in clips.sorted(by: { $0.position < $1.position }) {
         guard (1...Int(UInt32.max)).contains(edit.id), ids.insert(edit.id).inserted,
           VideoLook(rawValue: edit.look) != nil, (0...2).contains(edit.gain),
@@ -246,6 +283,15 @@ enum ProjectFile {
         let fadeIn = edit.fadeIn ?? 0
         let fadeOut = edit.fadeOut ?? 0
         let crossfade = edit.crossfade ?? 0
+        if let editing {
+          guard
+            editing.accepts(
+              id: edit.id, layer: layer,
+              video: media.isEmpty || media[edit.source - firstSource].video != nil,
+              audio: media.isEmpty || media[edit.source - firstSource].audio,
+              requiresAudio: fadeIn != 0 || fadeOut != 0 || crossfade != 0 || incoming[layer] > 0)
+          else { throw Failure.invalid }
+        }
         if edit.hasFades || incoming[layer] > 0 {
           let valid = 0...edit.frames
           guard version > baseVersion, media.isEmpty || media[edit.source - firstSource].audio,
@@ -261,10 +307,13 @@ enum ProjectFile {
         tails[layer] = sourceFrames - edit.start - edit.frames
         ends[edit.layer] = edit.position + edit.frames
       }
-      guard incoming.allSatisfy({ $0 == 0 }), media.isEmpty || used.count == media.count, playhead >= 0,
-        playhead < max(ends[0], ends[1])
+      try editing?.validateMetadata(ids: ids, rate: rate)
+      let end = ends.max() ?? 0
+      guard incoming.allSatisfy({ $0 == 0 }), media.isEmpty || used.count == media.count,
+        playhead >= 0,
+        playhead < max(1, end)
       else { throw Failure.invalid }
-      if let thumbnailFrame, !(0..<max(ends[0], ends[1])).contains(thumbnailFrame) {
+      if let thumbnailFrame, !(0..<end).contains(thumbnailFrame) {
         throw Failure.invalid
       }
       var markCount = 0
@@ -287,13 +336,35 @@ enum ProjectFile {
     throws -> Data
   {
     guard snapshot.clips.count == snapshot.unmuteGains.count,
-      (1...4096).contains(snapshot.clips.count), snapshot.format?.isValid != false
+      snapshot.clips.count <= 4096, snapshot.format?.isValid != false
     else { throw Failure.invalid }
     let rate = snapshot.format?.rate ?? .standard
     var ids: [Int: Int] = [:]
     var originals: [Int: MediaSource] = [:]
     var references: [Reference] = []
     var edits: [Edit] = []
+    func register(_ source: MediaSource, as art: Int) throws {
+      guard originals[art] == nil || originals[art] === source, art >= firstSource else {
+        throw Failure.invalid
+      }
+      guard ids[art] == nil else { return }
+      originals[art] = source
+      ids[art] = firstSource + references.count
+      if let serialized = source.offlineReference {
+        // An offline edit must retain the original grant, media identity and
+        // duration. Never replace the original bookmark with a placeholder URL.
+        var reference = try JSONDecoder().decode(Reference.self, from: serialized)
+        guard (assets == nil) == (reference.assetID == nil) else {
+          throw Failure.incompletePackage
+        }
+        reference.frames = source.frameCount(at: rate)
+        references.append(reference)
+      } else {
+        let asset = assets?[source.id]
+        guard assets == nil || asset != nil else { throw Failure.invalid }
+        references.append(Reference(source, rate: rate, asset: asset))
+      }
+    }
     for (i, clip) in snapshot.clips.enumerated() {
       try Task.checkCancellation()
       guard clip.rate == rate, (clip.media == nil) == (snapshot.clips.first?.media == nil),
@@ -301,18 +372,7 @@ enum ProjectFile {
         clip.sourceStart.isFinite, (0...86400).contains(clip.sourceStart)
       else { throw Failure.invalid }
       if let source = clip.media {
-        guard originals[clip.art] == nil || originals[clip.art] === source else {
-          throw Failure.invalid
-        }
-        // Compact historical IDs so a file cannot force sparse allocations
-        // in the registry used by undo and clipboard retention.
-        if ids[clip.art] == nil {
-          originals[clip.art] = source
-          ids[clip.art] = firstSource + references.count
-          let asset = assets?[source.id]
-          guard assets == nil || asset != nil else { throw Failure.invalid }
-          references.append(Reference(source, rate: rate, asset: asset))
-        }
+        try register(source, as: clip.art)
       } else {
         ids[clip.art] = clip.art
       }
@@ -325,19 +385,38 @@ enum ProjectFile {
           fadeOut: clip.fadeOut == 0 ? nil : clip.fadeOut,
           crossfade: clip.crossfade == 0 ? nil : clip.crossfade))
     }
+    var editing = snapshot.editing
+    let timelineSources = Set(ids.keys)
+    var retained = Set(editing.library)
+    for (art, source) in snapshot.library.sorted(by: { $0.key < $1.key }) {
+      try register(source, as: art)
+      if !timelineSources.contains(art) && retained.insert(art).inserted {
+        editing.library.append(art)
+      }
+    }
+    try editing.validate(clips: snapshot.clips, rate: rate)
+    editing.library = try editing.library.map {
+      guard let index = ids[$0] else { throw Failure.invalid }
+      return index
+    }
     var marks = [Int: [Int]]()
     for (source, positions) in snapshot.marks where !positions.isEmpty {
       if let id = ids[source] { marks[id] = positions.sorted() }
     }
     // Keep plain edits compatible. Older apps must reject documents with
     // ramps instead of silently discarding them on the next autosave.
-    let version = (assets == nil ? 1 : 2) + (edits.contains(where: \.hasFades) ? 2 : 0)
+    let extended =
+      editing.hasChanges || !editing.library.isEmpty || edits.isEmpty
+      || edits.contains { $0.layer > 1 } || references.contains { $0.still == true }
+      || (snapshot.format != nil && references.isEmpty)
+    let version =
+      (assets == nil ? 1 : 2) + (extended ? 4 : edits.contains(where: \.hasFades) ? 2 : 0)
     var archive = Archive(
       version: version, format: snapshot.format, playhead: snapshot.playhead,
       selected: snapshot.selected,
-      media: references, clips: edits, marks: marks)
+      media: references, clips: edits, marks: marks, editing: extended ? editing : nil)
     try archive.validate(portable: assets != nil)
-    if let frame = snapshot.thumbnailFrame {
+    if let frame = snapshot.thumbnailFrame, !edits.isEmpty {
       // Edits can shorten the project or leave a gap at a previously chosen time.
       archive.thumbnailFrame = ThumbnailIndex(archive).pick(frame).frame
     }
@@ -370,9 +449,15 @@ enum ProjectFile {
     return data
   }
 
+  private struct Header: Decodable { let version: Int }
+  static func version(_ data: Data) throws -> Int {
+    guard data.count <= byteLimit else { throw Failure.tooLarge }
+    return try JSONDecoder().decode(Header.self, from: data).version
+  }
   private static func decode(_ data: Data, portable: Bool) throws -> Archive {
     guard data.count <= byteLimit else { throw Failure.tooLarge }
     guard let archive = try? JSONDecoder().decode(Archive.self, from: data) else {
+      if let number = try? version(data), number > 6 { throw Failure.unsupportedVersion }
       throw Failure.invalid
     }
     try archive.validate(portable: portable)
@@ -391,6 +476,7 @@ enum ProjectFile {
   @discardableResult
   static func savePortable(
     _ snapshot: ProjectSnapshot, to url: URL, updating: Bool, expectedManifest: Data? = nil,
+    history: ProjectHistory? = nil, restoring: Bool = false,
     progress: @escaping @Sendable (Double) async -> Void = { _ in }
   ) async throws -> Data {
     try Task.checkCancellation()
@@ -412,8 +498,12 @@ enum ProjectFile {
       try PortableProject.validateNewDestination(url)
       previous = nil
     }
+    if !updating && !restoring && snapshot.allMedia.values.contains(where: \.isOffline) {
+      throw Failure.incompletePackage
+    }
     let plan = try PortableProject(snapshot, updating: updating ? url : nil)
     let data = try encode(snapshot, assets: plan.assets)
+    if let previous { try history?.beforeWrite(previous, replacingWith: data, at: url) }
     try await plan.write(data, to: url, replacing: previous, progress: progress)
     return data
   }
@@ -426,9 +516,10 @@ enum ProjectFile {
     guard root.isPortableProject else { return [:] }
     let mediaPath = root.appendingPathComponent("Media").standardizedFileURL.path
     let external = Set(
-      snapshot.clips.compactMap(\.media).filter {
-        $0.url.deletingLastPathComponent().deletingLastPathComponent().standardizedFileURL.path
-          != mediaPath
+      snapshot.allMedia.values.filter {
+        !$0.isOffline
+          && $0.url.deletingLastPathComponent().deletingLastPathComponent().standardizedFileURL.path
+            != mediaPath
       })
     guard !external.isEmpty else { return [:] }
     let access = FileAccess(root)
@@ -436,12 +527,19 @@ enum ProjectFile {
     let archive = try decode(manifest, portable: true)
     var result = [UUID: MediaSource]()
     var files = [UUID: MediaSource]()
-    for (old, edit) in zip(snapshot.clips, archive.clips) {
-      guard let source = old.media, external.contains(source), result[source.id] == nil else {
+    // Register clip sources first, then library-only entries in stable art order,
+    // exactly as the encoder does. A library item may share a timeline source.
+    let sources = snapshot.allMedia
+    var seen = Set<Int>()
+    let order = (snapshot.clips.map(\.art) + snapshot.library.keys.sorted()).filter {
+      sources[$0] != nil && seen.insert($0).inserted
+    }
+    guard order.count == archive.media.count else { throw Failure.invalid }
+    for (art, reference) in zip(order, archive.media) {
+      guard let source = sources[art], external.contains(source), result[source.id] == nil else {
         continue
       }
-      let reference = archive.media[edit.source - firstSource]
-      guard edit.id == old.id, let id = reference.assetID else { throw Failure.invalid }
+      guard let id = reference.assetID, source.name == reference.name else { throw Failure.invalid }
       if let shared = files[id] {
         result[source.id] = shared
         continue
@@ -481,17 +579,22 @@ enum ProjectFile {
     init(_ archive: Archive) {
       frameCount = archive.frameCount
       let sample = archive.media.isEmpty
-      let video = archive.clips.filter {
-        sample || archive.media[$0.source - firstSource].video != nil
+      let video = archive.clips.filter { edit in
+        if let settings = archive.editing {
+          guard settings.tracks.indices.contains(edit.layer), !settings.tracks[edit.layer].hidden,
+            settings.items[edit.id]?.content != .sound
+          else { return false }
+        }
+        return sample || archive.media[edit.source - firstSource].video != nil
       }
       kind = sample ? .sample : video.isEmpty ? .audio : .video
       let candidates = video.isEmpty ? archive.clips : video
-      lanes = (0...1).map { layer in
-        candidates.filter { $0.layer == layer }.sorted { $0.position < $1.position }
+      lanes = Dictionary(grouping: candidates, by: \.layer).values.map { lane in
+        lane.sorted { $0.position < $1.position }
       }
     }
 
-    /// Prefer V2 at overlaps. A frame step favors the next cut in the
+    /// Prefer the highest visible layer at overlaps. A frame step favors the next cut in the
     /// requested direction, so either side of a gap can be reached in one tap.
     func pick(_ requested: Int, direction: Int = 0) -> (edit: Edit, frame: Int) {
       let target = max(0, min(requested, frameCount - 1))
@@ -545,6 +648,7 @@ enum ProjectFile {
       let portable = PortableProject.isPackage(access.url)
       if portable { try PortableProject.validateLayout(access.url) }
       let archive = try decode(manifest, portable: portable)
+      guard !archive.clips.isEmpty else { throw Failure.emptyTimeline }
       let index = ThumbnailIndex(archive)
       self.access = access
       self.portable = portable
@@ -698,7 +802,10 @@ enum ProjectFile {
       at: session.initialFrame, markPosition: session.customFrame != nil)
   }
 
-  static func readVersioned(_ url: URL, replacements: [Int: URL] = [:]) async throws
+  static func readVersioned(
+    _ url: URL, replacements: [Int: URL] = [:], allowOffline: Bool = false,
+    recovery: Data? = nil
+  ) async throws
     -> (snapshot: ProjectSnapshot, manifest: Data)
   {
     try Task.checkCancellation()
@@ -708,7 +815,7 @@ enum ProjectFile {
     let portable = PortableProject.isPackage(url)
     let package = portable ? FileAccess(url) : nil
     if portable { try PortableProject.validateLayout(url) }
-    let manifest = try manifestData(manifestURL(url))
+    let manifest = try recovery ?? manifestData(manifestURL(url))
     let archive = try decode(manifest, portable: portable)
     let rate = archive.format?.rate ?? .standard
     // Equal-duration recordings can have identical metadata and file sizes.
@@ -728,8 +835,17 @@ enum ProjectFile {
       }
       let uniqueName = nameCounts[reference.name.lowercased()] == 1
       let directory = portable ? url : (uniqueName ? folder : nil)
-      let opened = try await reference.open(
-        in: directory, id: id, replacement: replacements[id], rate: rate, package: package)
+      let opened: MediaSource
+      do {
+        opened = try await reference.open(
+          in: directory, id: id, replacement: replacements[id], rate: rate, package: package)
+      } catch is MissingMedia where allowOffline {
+        opened = MediaSource.offline(
+          name: reference.name, format: reference.video,
+          duration: reference.seconds ?? min(86400, Double(reference.frames) / rate.fps),
+          audio: reference.audio,
+          reference: try JSONEncoder().encode(reference), still: reference.still == true)
+      }
       media[id] = opened
       if let assetID = reference.assetID { embedded[assetID] = opened }
     }
@@ -741,13 +857,54 @@ enum ProjectFile {
         duration: Double(edit.frames) / rate.fps, gain: edit.gain,
         sourceStart: Double(edit.start) / rate.fps, position: edit.position, layer: edit.layer,
         look: VideoLook(rawValue: edit.look) ?? .original,
-        sourceFrames: source?.frameCount(at: rate) ?? 150, media: source, rate: rate,
-        fadeIn: edit.fadeIn ?? 0, fadeOut: edit.fadeOut ?? 0, crossfade: edit.crossfade ?? 0)
+        sourceFrames: source?.frameCount(at: rate) ?? Int64(ceil(5 * rate.fps - 1e-7)),
+        media: source, rate: rate,
+        fadeIn: edit.fadeIn ?? 0, fadeOut: edit.fadeOut ?? 0, crossfade: edit.crossfade ?? 0,
+        mutedGain: edit.gain == 0 ? edit.unmuteGain : nil)
     }
+    let editing = archive.editing ?? EditingState()
+    try editing.validate(clips: clips, rate: rate)
+    let retained = Set(editing.library)
     let snapshot = ProjectSnapshot(
       clips: clips, format: archive.format, playhead: archive.playhead, selected: archive.selected,
       unmuteGains: archive.clips.map(\.unmuteGain), marks: archive.marks.mapValues { Set($0) },
-      thumbnailFrame: archive.thumbnailFrame)
+      thumbnailFrame: archive.thumbnailFrame, editing: editing,
+      library: media.filter { retained.contains($0.key) })
     return (snapshot, manifest)
+  }
+}
+
+extension ProjectFile {
+  static func photoIDs(in manifest: Data, portable: Bool) throws -> Set<UUID> {
+    let archive = try decode(manifest, portable: portable)
+    return Set(
+      archive.media.compactMap { file in
+        if let id = file.photoImportID { return id }
+        // Older linked documents can contain only a bookmark.
+        return file.resolveBookmark().flatMap { PhotoImport.identifier(for: $0) }
+      })
+  }
+
+  static func needsOriginalDuration(_ source: MediaSource) -> Bool {
+    guard let data = source.offlineReference else { return false }
+    return (try? JSONDecoder().decode(Reference.self, from: data))?.seconds == nil
+  }
+
+  static func replacement(
+    for source: MediaSource, at url: URL, rate: FrameRate, folder: FileAccess? = nil,
+    exact: Bool = false
+  ) async throws -> MediaSource {
+    guard let data = source.offlineReference else { throw WorkspaceError.changed }
+    var reference = try JSONDecoder().decode(Reference.self, from: data)
+    reference.frames = source.frameCount(at: rate)
+    let candidate = try await reference.open(
+      in: nil, id: 0, replacement: url, rate: rate, package: folder)
+    guard candidate.frameCount(at: rate) == reference.frames else { throw Failure.durationMismatch }
+    if exact {
+      let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize
+      guard reference.bytes == nil || size == reference.bytes, candidate.format == reference.video
+      else { throw MissingMedia(id: 0, name: source.name, rejected: url.lastPathComponent) }
+    }
+    return candidate
   }
 }

@@ -1,9 +1,11 @@
 import CoreTransferable
 import Foundation
+import PhotosUI
+import SwiftUI
 import Synchronization
 import UniformTypeIdentifiers
 
-/// The picker owns its URL only for the duration of the transfer. Each movie
+/// The picker owns its URL only for the duration of the transfer. Each item
 /// gets its own folder so repeated names can survive in different projects.
 final class PhotoImport: Transferable {
   let url: URL
@@ -19,8 +21,9 @@ final class PhotoImport: Transferable {
     let directory = url.deletingLastPathComponent()
     guard let id = UUID(uuidString: directory.lastPathComponent) else { return nil }
     let parent = directory.deletingLastPathComponent()
-    guard parent.standardizedFileURL.path == root.standardizedFileURL.path
-      || parent.resolvingSymlinksInPath().path == root.resolvingSymlinksInPath().path
+    guard
+      parent.standardizedFileURL.path == root.standardizedFileURL.path
+        || parent.resolvingSymlinksInPath().path == root.resolvingSymlinksInPath().path
     else { return nil }
     return id
   }
@@ -39,9 +42,12 @@ final class PhotoImport: Transferable {
     FileRepresentation(importedContentType: .movie) { received in
       try PhotoImport(copying: received.file, into: library)
     }
+    FileRepresentation(importedContentType: .image) { received in
+      try PhotoImport(copying: received.file, into: library, photo: true)
+    }
   }
 
-  init(copying source: URL, into library: URL) throws {
+  init(copying source: URL, into library: URL, photo: Bool = false) throws {
     try Task.checkCancellation()
     guard source.isFileURL else { throw ImportError.notLocal }
     let info = try source.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
@@ -49,10 +55,15 @@ final class PhotoImport: Transferable {
       throw ImportError.unsupported
     }
     let name = source.lastPathComponent
-    let safe = !name.isEmpty && !name.hasPrefix(".") && !name.contains("/")
+    let safe =
+      !name.isEmpty && !name.hasPrefix(".") && !name.contains("/")
       && !name.contains(":") && !name.contains("\0") && !source.pathExtension.isEmpty
     let folder = library.appendingPathComponent(UUID().uuidString, isDirectory: true)
-    let target = folder.appendingPathComponent(safe ? name : "Video.mov", isDirectory: false)
+    let fallback = photo ? "Picture.png" : "Video.mov"
+    let named =
+      safe
+      && (!photo || UTType(filenameExtension: source.pathExtension)?.conforms(to: .image) == true)
+    let target = folder.appendingPathComponent(named ? name : fallback, isDirectory: false)
     let files = FileManager.default
     try files.createDirectory(at: library, withIntermediateDirectories: true)
     try files.createDirectory(at: folder, withIntermediateDirectories: false)
@@ -77,23 +88,19 @@ final class PhotoImport: Transferable {
   }
 }
 
-#if os(iOS)
-  import PhotosUI
-  import SwiftUI
-
-  extension MediaImport {
-    func loadPhotos(
-      _ items: [PhotosPickerItem], into studio: Studio, imported: @escaping () -> Void
-    ) {
-      let inputs = items.map { item in
-        ImportBatch.Input.photo {
-          guard let movie = try await item.loadTransferable(type: PhotoImport.self) else {
-            throw ImportError.photoUnavailable
-          }
-          return movie
+extension MediaImport {
+  func loadPhotos(
+    _ items: [PhotosPickerItem], into studio: Studio, libraryOnly: Bool = false,
+    imported: @escaping () -> Void
+  ) {
+    let inputs = items.map { item in
+      ImportBatch.Input.photo {
+        guard let copy = try await item.loadTransferable(type: PhotoImport.self) else {
+          throw ImportError.photoUnavailable
         }
+        return copy
       }
-      load(inputs: inputs, into: studio, imported: imported)
     }
+    load(inputs: inputs, into: studio, libraryOnly: libraryOnly, imported: imported)
   }
-#endif
+}

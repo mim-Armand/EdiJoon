@@ -1,5 +1,9 @@
 import SwiftUI
 
+extension EnvironmentValues {
+  @Entry var largerEditorControls = false
+}
+
 extension Color {
   init(hex n: Int) {
     self.init(
@@ -12,6 +16,7 @@ extension Color {
 }
 
 struct IconKey: View {
+  @Environment(\.largerEditorControls) private var large
   let icon: String
   let title: String
   var size: CGFloat
@@ -30,8 +35,10 @@ struct IconKey: View {
   }
   var body: some View {
     Button(action: action) {
-      Image(systemName: icon).font(.system(size: size, weight: .medium))
-        .frame(width: hit, height: hit).background(.primary.opacity(hover ? 0.1 : 0), in: .circle)
+      Image(systemName: icon).font(.system(size: large ? max(18, size) : size, weight: .medium))
+        .frame(width: large ? max(40, hit) : hit, height: large ? max(42, hit) : hit).background(
+          .primary.opacity(hover ? 0.1 : 0), in: .circle
+        )
         .contentShape(.rect)
     }.buttonStyle(.plain).accessibilityLabel(title).help(title).onHover { hover = $0 }
   }

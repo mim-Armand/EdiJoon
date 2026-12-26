@@ -32,11 +32,11 @@ struct SnapIndex {
   }
   let key: Key
   private var edges = [0]
-  private var slots = [[ClosedRange<Int>]](repeating: [], count: 2)
+  private var slots = [[ClosedRange<Int>]](repeating: [], count: 32)
 
   init(key: Key, studio: Studio) {
     self.key = key
-    var occupied = [[Range<Int>]](repeating: [], count: 2)
+    var occupied = [[Range<Int>]](repeating: [], count: 32)
     for clip in studio.clips where !key.excluded.contains(clip.id) {
       if let lift = key.lift, clip.id == lift.id {
         // The source still occupies both pieces outside a lifted range.
@@ -51,7 +51,7 @@ struct SnapIndex {
       }
     }
     // Each slot is the inclusive range of legal START frames for this length.
-    for layer in occupied.indices {
+    for layer in studio.editing.tracks.indices {
       var next = 0
       for span in occupied[layer].sorted(by: { $0.lowerBound < $1.lowerBound }) {
         edges.append(span.lowerBound)
@@ -94,7 +94,7 @@ struct SnapIndex {
     if i > 0 { consider(edges[i - 1]) }
     if i < edges.count { consider(edges[i]) }
     if !marks.isEmpty {
-      for layer in 0...1 {
+      for layer in studio.editing.tracks.indices {
         guard let i = studio.lookup.hit(probe, in: studio.clips, layer: layer) else { continue }
         let clip = studio.clips[i]
         // Trimming leaves source marks anchored in time. Moving a shot
@@ -119,6 +119,9 @@ struct SnapIndex {
     at desired: Int, layer: Int, map: TimelineMap, studio: Studio, marks: [Int: [Int]],
     enabled: Bool, cursor: Int?
   ) -> SnapPlacement {
+    guard studio.unlocked(layer) else {
+      return SnapPlacement(position: desired, allowed: false, guide: nil)
+    }
     let lane = slots[layer]
     let i = lane.firstIndexAtOrAbove(desired) { $0.upperBound }
     let allowed = i < lane.count && lane[i].contains(desired)
@@ -161,7 +164,7 @@ struct SnapIndex {
 extension Skimmer {
   var snapEnabled: Bool {
     #if os(macOS)
-      snapping && !NSEvent.modifierFlags.contains(.shift)
+      snapping && NSApp?.currentEvent?.modifierFlags.contains(.shift) != true
     #else
       snapping
     #endif

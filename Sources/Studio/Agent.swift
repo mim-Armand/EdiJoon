@@ -13,7 +13,7 @@ struct Proposal: Codable, Equatable {
   func valid(for studio: Studio) -> Bool {
     guard projectID == studio.projectID, revision == studio.revision,
       let index = studio.clips.firstIndex(where: { $0.id == clipID }),
-      value.isFinite, layer == nil || action == .move
+      studio.unlocked(studio.clips[index].layer), value.isFinite, layer == nil || action == .move
     else { return false }
     let clip = studio.clips[index]
     switch action {
@@ -31,7 +31,7 @@ struct Proposal: Codable, Equatable {
         return studio.nudgeTarget(index: index, direction: Int(value)) != nil
       }
       return studio.clips.indices.contains(index + Int(value))
-    case .remove: return studio.clips.count > 1 && value == 0
+    case .remove: return (studio.independent || studio.clips.count > 1) && value == 0
     }
   }
   var change: String { description(independent: false) }

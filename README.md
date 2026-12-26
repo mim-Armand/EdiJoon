@@ -40,11 +40,11 @@ If Files grants access to just one document, EdiJoon may ask you to select its c
 
 ## Try your own media
 
-1. Choose **New Project**. On iPhone or iPad, tap **Photos** and select videos in timeline order, or tap **Files** for video and audio files. On Mac, choose **Import Media** or drop files into the window.
-2. The first import sets the starting timeline. Use **Import** on Mac or **+** on iPhone and iPad to add more clips. Later imports append video with linked sound on V1/A1 and standalone audio on A2. The two layers mix together. Undo removes the latest addition.
+1. Choose **New Project**. On iPhone or iPad, tap **Photos** and select images and videos in timeline order, or tap **Files** for stills, video and audio files. On Mac, choose **Import Media** or drop files into the window.
+2. The first import sets the starting timeline. Use **Import** on Mac or **+** on iPhone and iPad to add more clips. Later imports append video with linked sound on V1/A1 and standalone audio on A2. You can also add tracks and place material on them from the library. Undo removes the latest addition.
 3. Press **Play** or **Space**. Drag a selection to audition part of the edit. Check the waveform and try **Effects** to change the volume of a range.
 
-The Photos picker shares only the videos you select. EdiJoon stores a local copy of each imported video so a draft or linked project can reopen after you change or delete the original in Photos. These copies use device storage and remain after undo or project deletion because other projects can reference them. Use **Save a Copy with Media…** to transfer the edit to another device.
+The Photos picker shares only the images and videos you select. EdiJoon stores a local copy of each item so a draft or linked project can reopen after you change or delete the original in Photos. These copies use device storage and remain after undo or project deletion because other projects can reference them. Use **Save a Copy with Media…** to transfer the edit to another device.
 
 Files and Finder imports stay in place. Keep those source files available for linked projects and local drafts. Compatibility depends on the tracks and codecs AVFoundation can play and compose. Try H.264/AAC in MP4, MOV, or a PCM WAV file.
 
@@ -53,6 +53,19 @@ Mac automation can start a fresh process with absolute paths.
 ```sh
 ./EdiJoon.app/Contents/MacOS/EdiJoon --import "$HOME/Movies/take.mov" "$HOME/Music/voice.wav"
 ```
+
+## Editing tools
+
+Open the mint grid next to Import or press **⇧⌘T**. On a hardware keyboard, **⌥⌘1** through **⌥⌘8** open the panels in order. Turn on **Larger editing controls** in the grid for more space around controls.
+
+1. **Media library** keeps sources available after their last clip is removed. Add media without placing it, search by filename, then compare an excerpt with the playhead. Set **In** and **Out** with I and O. Both endpoints are included. For stills, choose a duration. Append, insert, overwrite or replace the selected clip while keeping its length.
+2. **Scene & range** selects whole clips across tracks or the portions between marked frames. Group, copy, move or delete the selection, or save the interval for export. Undo restores deleted clips even after the timeline is cleared.
+3. **Tracks & sync** adds, renames, reorders and locks tracks. Choose **Show on timeline** to reveal a track. Hide picture, mute audio or solo one or more tracks. Detach audio and trim it separately for a J-cut or L-cut. If the sound slips, check the offset here and resync or relink.
+4. **Canvas** offers automatic source matching or a project aspect ratio, long edge and frame rate. Rate changes round edit points to the new clock.
+5. **Picture** crops and transforms each layer. Use **Inset** for picture-in-picture. Try a fade to color or dissolve when adjacent shots have spare frames.
+6. **Titles & captions** places text, lower thirds and credits. Import and edit SRT or WebVTT cues, export a separate subtitle file or burn captions into the picture.
+7. **Mixer** adjusts gain and stereo pan. Watch the track and master peaks while playing imported sound.
+8. **Project care** shows local versions, offline sources and storage. Restore a version as a copy. For missing files, choose a folder and confirm ambiguous matches. Recovery points store editing decisions and still need the original media. Moving a Photos copy into recovery leaves it on disk.
 
 ## Save and reopen a project
 
@@ -80,9 +93,9 @@ A portable copy includes the full audio and video files used in the timeline, in
 
 Choose **Export** after importing media. Review the file name, resolution, frame rate and audio. On iPhone and iPad, choose **Photos → Save to Photos** to add a new movie to your library. Allow EdiJoon to add videos when prompted. You can always choose **Files** instead.
 
-EdiJoon renders the entire timeline, including gaps, video effects and the edited audio mix. The export is a QuickTime movie with AAC sound when an audio track is present. Audio-only edits produce an M4A file. Cancelling during rendering leaves the destination untouched. On Mac, export protects source files, including clips retained for Undo. On iPhone and iPad, Files handles replacement confirmation. Choose a new name to preserve the original.
+Choose the full edit or the interval marked in **Scene & range**. Use MOV or MP4 for movies, M4A or WAV for audio, including the mix from a video project. Check the estimated size, available space and warnings before rendering. Save frequently used settings as a preset. Cancelling during rendering leaves the destination untouched. On Mac, export protects source files, including clips retained for Undo. On iPhone and iPad, Files handles replacement confirmation. Choose a new name to preserve the original.
 
-The first imported video sets the canvas and timeline clock. A 3840 × 2160 clip at 29.97 fps uses that resolution and the exact 30000/1001 rate. Portrait orientation is respected. Mixed formats fit inside the same canvas at their original speed. Variable-rate footage uses a constant project rate based on its nominal frame rate. The editor caps the live preview at 1080p. Export uses the project dimensions and reports unsupported formats if encoding fails.
+By default, the first imported picture sets the canvas and timeline clock. A 3840 × 2160 clip at 29.97 fps uses that resolution and the exact 30000/1001 rate. Portrait orientation is respected. Mixed formats fit inside the same canvas at their original speed. Variable-rate footage uses a constant project rate based on its nominal frame rate. The editor caps the live preview at 1080p. Export defaults to the project dimensions and reports unsupported formats if encoding fails.
 
 ## Customize the timeline
 
@@ -99,7 +112,7 @@ The toolbar opens just above the selection. Use the frame count below the overvi
 | Cut | Copies the selected frames into EdiJoon’s clipboard and leaves a gap. |
 | Copy | Keeps the clip in place and saves just the selection, including its gain and color. |
 | Delete | Removes the selected frames without replacing the clipboard. |
-| Ripple | Deletes the interval and pulls later clips forward. Choosing both lanes also cuts through overlapping material. |
+| Ripple | Deletes the interval and pulls later clips forward. Choosing all tracks includes hidden and overlapping clips. |
 | Move | Tap a free destination or drag the selection to another time or layer. Green indicates a valid destination. Red indicates an occupied one. |
 | Effects | Select video for Monochrome, Warm, Cool, Vivid or Original. Select audio for mute and volume changes. |
 | Clear | Dismisses the selection without editing the clip. |
@@ -123,7 +136,7 @@ Projects that use audio fades need a version of EdiJoon that supports them. Keep
 
 ## Navigate the edit
 
-- **Fold tracks** with the V and A chevrons. A folded picture shows the visible cut. Folded audio combines the two waveforms. Hover over audio for a taller waveform.
+- **Fold tracks** with the V and A chevrons. A folded picture shows the visible cut. Folded audio combines waveforms. Hover over audio for a taller waveform.
 - **Inspect** a frame by hovering or holding a finger still. The lens magnifies nearby frames and the bubble shows the previous, current and next frames. Click or release inside the timeline to seek. Move away or lift outside to cancel.
 - **Pan** using the ruler, a gap, the picture overview or Option-drag. Pinch to zoom. Drag either end of the overview window to change its span. Double-tap the overview to fit the project.
 - **Move a whole shot** using its striped grip, a double-tap and drag, or the Move tool. V2 plays above V1. When both overlap, the reference viewer shows the lower clip unless a different frame is pinned or being previewed.
@@ -152,7 +165,7 @@ Projects that use audio fades need a version of EdiJoon that supports them. Keep
 
 ## Prototype scope
 
-*Passages* is the silent 23-second example with illustrated waveforms. Imported media uses decoded pictures and sound. The editor uses the first picture and audio tracks of each source. The sample and audio-only projects start at 30 fps. V1/A1 share one lane for placement, as do V2/A2. The example can be saved and reopened. Export requires imported media. There is no hosted AI.
+*Passages* is the silent 23-second example with illustrated waveforms. Imported media uses decoded pictures and sound. The editor uses the first picture and audio tracks of each source. The sample and audio-only projects start at 30 fps. The first two tracks accept linked clips. Projects support up to 32 tracks and 4,096 clips. The example can be saved and reopened. Export requires imported media. There is no hosted AI.
 
 See the [media architecture and performance plan](Docs/MediaArchitecture.md) for playback, background work, Metal and CPU fallback, and measurement details.
 
@@ -172,7 +185,7 @@ For example, on a fresh cut, this shortens the second shot by 24 frames. Copy th
 | --- | --- |
 | trim | Positive whole frames to remove from the tail, leaving at least one |
 | split | Whole frames from the clip start to the cut, strictly inside the shot |
-| move | Include `layer` (0 for V1, 1 for V2) and set `value` to the absolute start frame. Omit `layer` and pass −1 or 1 for a single-frame nudge. |
+| move | Include `layer` (zero-based track number) and set `value` to the absolute start frame. Omit `layer` and pass −1 or 1 for a single-frame nudge. |
 | volume | Linear gain from 0 through 2 |
 | remove | 0, keeping at least one shot in the project |
 

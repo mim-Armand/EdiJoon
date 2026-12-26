@@ -44,12 +44,15 @@ struct ProjectOperation: Identifiable {
   /// permissions alive until the new file's bookmark has been captured.
   @MainActor func apply(
     to file: ProjectFiles, in recents: RecentProjects, name: String = "",
-    session: ProjectFile.ThumbnailSession? = nil, frame: Int? = nil
+    session: ProjectFile.ThumbnailSession? = nil, frame: Int? = nil, history: ProjectHistory? = nil
   ) async throws {
     defer { withExtendedLifetime(file) {} }
     let result: URL?
     switch command {
-    case .rename: result = try await file.rename(to: name)
+    case .rename:
+      let renamed = try await file.rename(to: name)
+      await history?.renamed(from: file.url, to: renamed)
+      result = renamed
     case .duplicate: result = try await file.duplicate(named: name)
     case .delete:
       try await file.trash()
@@ -68,6 +71,7 @@ struct ProjectOperation: Identifiable {
 struct ProjectActionPanel: View {
   let request: ProjectOperation
   let recents: RecentProjects
+  let history: ProjectHistory
 
   @Environment(\.dismiss) private var dismiss
   @State private var file: ProjectFiles?
@@ -248,7 +252,9 @@ struct ProjectActionPanel: View {
     Task {
       defer { working = false }
       do {
-        try await request.apply(to: file, in: recents, name: name, session: session, frame: frame)
+        try await request.apply(
+          to: file, in: recents, name: name, session: session, frame: frame,
+          history: history)
         dismiss()
       } catch { report(error) }
     }

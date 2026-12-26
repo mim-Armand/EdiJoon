@@ -154,16 +154,18 @@ struct LocalDraft: Identifiable, Sendable, Equatable {
     }
     guard root.isDirectory == true, root.isSymbolicLink == false else { return [] }
     let keys: Set<URLResourceKey> = [
-      .isRegularFileKey, .isHiddenKey, .isSymbolicLinkKey, .contentModificationDateKey,
+      .isRegularFileKey, .isDirectoryKey, .isHiddenKey, .isSymbolicLinkKey,
+      .contentModificationDateKey,
     ]
     let files = try FileManager.default.contentsOfDirectory(
       at: folder,
       includingPropertiesForKeys: Array(keys), options: .skipsHiddenFiles)
     var results = [Self]()
-    for url in files where url.pathExtension.lowercased() == "edijoon" {
+    for url in files where url.isEdiJoonProject {
       try Task.checkCancellation()
       guard let info = try? url.resourceValues(forKeys: keys),
-        info.isRegularFile == true, info.isSymbolicLink == false, info.isHidden != true,
+        (url.isPortableProject ? info.isDirectory : info.isRegularFile) == true,
+        info.isSymbolicLink == false, info.isHidden != true,
         let date = info.contentModificationDate
       else { continue }
       results.append(Self(url: url, modified: date))

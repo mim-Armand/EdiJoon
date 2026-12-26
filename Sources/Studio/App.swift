@@ -1,9 +1,11 @@
 import SwiftUI
 
 struct MonitorActions {
+  let openTool: (StudioTool) -> Void
   let project: (ProjectAction) -> Void
   let screen: ProjectWorkspace.Screen
   let canExport: Bool
+  let canCopyMedia: Bool
   let focus: MonitorFocus
   let toggleProgram: () -> Void
   let togglePane: (MonitorPane) -> Void
@@ -50,12 +52,12 @@ extension FocusedValues {
         Button("Open Sample Project") { monitor?.project(.sample) }.disabled(monitor == nil)
         Divider()
         Button("Save Project") { monitor?.project(.save) }.keyboardShortcut("s")
-          .disabled(monitor?.screen != .timeline)
+          .disabled(monitor == nil || monitor?.screen == .welcome)
         Button("Save Project As…") { monitor?.project(.saveAs) }
           .keyboardShortcut("s", modifiers: [.command, .shift]).disabled(
-            monitor?.screen != .timeline)
+            monitor == nil || monitor?.screen == .welcome)
         Button("Save a Copy with Media…") { monitor?.project(.portable) }
-          .disabled(monitor?.canExport != true)
+          .disabled(monitor?.canCopyMedia != true)
         Divider()
         Button("Export…") { monitor?.project(.export) }.keyboardShortcut("e")
           .disabled(monitor?.canExport != true)
@@ -88,6 +90,19 @@ extension FocusedValues {
         }
       }
     #endif
+    CommandMenu("Tools") {
+      ForEach(Array(StudioTool.allCases.dropFirst().enumerated()), id: \.offset) { index, tool in
+        Button(tool.rawValue) { monitor?.openTool(tool) }
+          .keyboardShortcut(
+            KeyEquivalent(Character(String(index + 1))), modifiers: [.command, .option]
+          )
+          .disabled(
+            monitor == nil || monitor?.screen == .welcome
+              || (monitor?.screen != .timeline
+                && [.scene, .mixer, .titles, .picture].contains(tool))
+          )
+      }
+    }
     CommandMenu("Monitor") {
       Button(monitor?.focus.pane == nil ? "Enlarge program" : "Restore comparison") {
         monitor?.toggleProgram()

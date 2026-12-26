@@ -1,19 +1,15 @@
+import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
-
-#if os(iOS)
-  import PhotosUI
-#endif
 
 struct TimelineRoom: View {
   @StateObject private var studio: Studio
   @StateObject var skim = Skimmer()
   @StateObject private var importer = MediaImport()
-  #if os(iOS)
-    @State private var choosingPhotos = false
-    @State private var photos: [PhotosPickerItem] = []
-    @State private var photoProjectID: UUID?
-  #endif
+  @State private var pickerAddsToLibrary = false
+  @State private var choosingPhotos = false
+  @State private var photos: [PhotosPickerItem] = []
+  @State private var photoProjectID: UUID?
   @StateObject private var projects = ProjectWorkspace()
   @AppStorage(ProjectWorkspace.autosaveKey) private var autosave = true
   @AppStorage(LensSettings.enabledKey) private var lensEnabled = true
@@ -34,6 +30,10 @@ struct TimelineRoom: View {
     _studio = StateObject(wrappedValue: Studio(motion: true, independent: true, empty: !capture))
   }
   @State private var help = false
+  @State private var tools: StudioTool?
+  @State private var pendingLibraryImport: Bool?
+  @State private var focusLayer = 0
+  @AppStorage("editor.largeControls") private var largeControls = false
   @State private var placement: RangePlacement?
   @State private var precision: PrecisionEdit?
   @State private var pending: Int?
@@ -60,11 +60,18 @@ struct TimelineRoom: View {
       let head: CGFloat = short ? 40 : compact ? 54 : enlarged ? 50 : 60
       let bar: CGFloat = compact ? 96 : 58
       let nav: CGFloat = short ? 29 : enlarged ? 38 : compact ? 49 : 56
-      let trackH = trackHeight(height: geo.size.height, short: short, compact: compact)
+      let rows = short ? 2 : (compact ? 3 : 4)
+      let pictures = studio.railRows(.picture, anchor: focusLayer, count: rows)
+      let sounds = studio.railRows(.sound, anchor: focusLayer, count: rows)
+      let extra = CGFloat(max(0, pictures.count - 2) * 38 + max(0, sounds.count - 2) * 24)
+      let trackH = min(
+        geo.size.height * (short ? 0.36 : 0.40),
+        trackHeight(height: geo.size.height, short: short, compact: compact) + extra)
       let layout = RailLayout(
         design: d, width: railW, height: trackH,
         layerOverride: layered, independent: studio.independent,
-        audioExpanded: audioExpanded, audioFocus: skim.audioFocus)
+        audioExpanded: audioExpanded, audioFocus: skim.audioFocus, pictureRows: pictures,
+        soundRows: sounds, lockedRows: Set(studio.editing.tracks.filter(\.locked).map(\.layer)))
       let map = skim.map(studio, d, width: railW)
       let view = skim.pointer.map { x in
         let frame = map.frame(at: x)
@@ -87,7 +94,7 @@ struct TimelineRoom: View {
         VStack(spacing: 0) {
           if !focus.fullWindow { header(compact, w).frame(height: head) }
           PairedMonitor(
-            d: d, shots: shots, livePlayer: playback.active ? playback.player : nil,
+            d: d, shots: shots, studio: studio, livePlayer: playback.active ? playback.player : nil,
             canvas: playback.canvas,
             showCuts: showCuts, focus: $focus, placing: placement != nil,
             precision: studio.playing
@@ -249,12 +256,16 @@ struct TimelineRoom: View {
     case .empty:
       #if os(iOS)
         EmptyProjectScreen(
-          action: projectAction, importFiles: chooseFiles, importPhotos: choosePhotos
+          action: projectAction, studio: studio, tools: { openTools(.home) },
+          importFiles: chooseFiles, importPhotos: choosePhotos
         )
         .disabled(importer.busy)
       #else
-        EmptyProjectScreen(action: projectAction, importFiles: chooseFiles)
-          .disabled(importer.busy)
+        EmptyProjectScreen(
+          action: projectAction, studio: studio, tools: { openTools(.home) },
+          importFiles: chooseFiles
+        )
+        .disabled(importer.busy)
       #endif
     case .timeline: workspace
     }
@@ -272,6 +283,7 @@ struct TimelineRoom: View {
   var body: some View {
     currentScreen.environment(\.colorScheme, .dark)
       .disabled(projects.busy)
+      .environment(\.largerEditorControls, largeControls)
       .overlay(alignment: .bottom) {
         progress.padding(.bottom, precision == nil ? 0 : 86)
       }
@@ -293,16 +305,15 @@ struct TimelineRoom: View {
       }
       .onChange(of: studio.projectID) {
         idle()
-        #if os(iOS)
-          // Opening a document through Files can replace the project under a picker.
-          choosingPhotos = false
-          photoProjectID = nil
-        #endif
+        // Opening a document through Files can replace the project under a picker.
+        choosingPhotos = false
+        photoProjectID = nil
         skim.stop()
         skim.clearRange()
         skim.viewport = TimeViewport()
         skim.moveTool = false
         focus = MonitorFocus()
+        focusLayer = 0
       }
       #if os(macOS)
         .background {
@@ -328,28 +339,33 @@ struct TimelineRoom: View {
         } isTargeted: {
           droppingFiles = $0
         }
-      #elseif os(iOS)
-        .photosPicker(
-          isPresented: $choosingPhotos, selection: $photos, maxSelectionCount: 4096,
-          selectionBehavior: .ordered, matching: .videos, preferredItemEncoding: .current
-        )
-        .onChange(of: photos) { _, selection in
-          guard !selection.isEmpty else { return }
-          photos = []
-          guard !projects.busy, photoProjectID == studio.projectID else { return }
-          importer.loadPhotos(selection, into: studio, imported: didImport)
-        }
       #endif
+      .photosPicker(
+        isPresented: $choosingPhotos, selection: $photos, maxSelectionCount: 4096,
+        selectionBehavior: .ordered, matching: .any(of: [.videos, .images]),
+        preferredItemEncoding: .current
+      )
+      .onChange(of: photos) { _, selection in
+        guard !selection.isEmpty else { return }
+        photos = []
+        guard !projects.busy, photoProjectID == studio.projectID else { return }
+        importer.loadPhotos(
+          selection, into: studio, libraryOnly: pickerAddsToLibrary, imported: didImport)
+        pickerAddsToLibrary = false
+      }
       .fileImporter(
         isPresented: $importer.choosing, allowedContentTypes: projects.picker.types,
         allowsMultipleSelection: projects.picker == .media
       ) { result in
-        defer { projects.picker = .media }
+        defer {
+          projects.picker = .media
+          pickerAddsToLibrary = false
+        }
         switch result {
         case .success(let files):
           guard let file = files.first else { return }
           switch projects.picker {
-          case .media: loadFiles(files)
+          case .media: loadFiles(files, libraryOnly: pickerAddsToLibrary)
           case .project: projects.request(.open(file), studio: studio, skim: skim)
           case .replacement(let id): projects.replace(file, id: id, studio: studio, skim: skim)
           }
@@ -377,6 +393,14 @@ struct TimelineRoom: View {
       }
       .sheet(isPresented: $studio.sheet) { AgentReview(studio: studio) }
       .sheet(isPresented: $help) { guide }
+      .sheet(item: $tools, onDismiss: afterTools) { panel in
+        EditingTools(
+          studio: studio, projects: projects, skim: skim, start: panel, close: { tools = nil },
+          add: { photos in
+            pendingLibraryImport = photos
+            tools = nil
+          }, play: toggle, focusLayer: $focusLayer)
+      }
       .onChange(of: autosave, initial: true) {
         projects.configureAutosave(autosave && !capture, studio: studio, skim: skim)
       }
@@ -393,6 +417,9 @@ struct TimelineRoom: View {
         } else {
           skim.follow(studio)
         }
+      }
+      .onChange(of: studio.selectedClip?.layer) { _, layer in
+        if !studio.playing, let layer { focusLayer = layer }
       }
       .onChange(of: studio.playheadFrame) {
         if precision == nil { skim.follow(studio) }
@@ -449,6 +476,19 @@ struct TimelineRoom: View {
         }
       }
   }
+  private func openTools(_ panel: StudioTool) {
+    guard !projects.busy, !importer.busy else { return }
+    idle()
+    tools = panel
+  }
+  private func afterTools() {
+    studio.playing = false
+    guard let photos = pendingLibraryImport else { return }
+    pendingLibraryImport = nil
+    guard !projects.busy, !importer.busy else { return }
+    if photos { choosePhotos() } else { chooseFiles() }
+    pickerAddsToLibrary = true
+  }
   func projectAction(_ action: ProjectAction) {
     guard !projects.busy, !importer.busy else { return }
     idle()
@@ -463,7 +503,7 @@ struct TimelineRoom: View {
     case .recent(let entry): projects.request(.recent(entry), studio: studio, skim: skim)
     case .portable: if studio.imported { projects.page = .portable }
     case .save, .saveAs: projects.save(studio, skim: skim, asCopy: action == .saveAs)
-    case .export: if studio.imported { projects.page = .export }
+    case .export: if studio.imported && !studio.clips.isEmpty { projects.page = .export }
     case .settings: projects.page = .settings
     }
   }
@@ -471,11 +511,12 @@ struct TimelineRoom: View {
     guard !projects.busy, !importer.busy else { return }
     idle()
     projects.picker = .media
+    pickerAddsToLibrary = false
     importer.choosing = true
   }
-  func loadFiles(_ files: [URL]) {
+  func loadFiles(_ files: [URL], libraryOnly: Bool = false) {
     idle()
-    importer.load(files, into: studio, imported: didImport)
+    importer.load(files, into: studio, libraryOnly: libraryOnly, imported: didImport)
   }
   func didImport() {
     skim.clearRange()
@@ -485,27 +526,28 @@ struct TimelineRoom: View {
     focus = MonitorFocus()
   }
 
-  #if os(iOS)
-    private func choosePhotos() {
-      guard !projects.busy, !importer.busy else { return }
-      idle()
-      photoProjectID = studio.projectID
-      choosingPhotos = true
-    }
+  private func choosePhotos() {
+    guard !projects.busy, !importer.busy else { return }
+    idle()
+    pickerAddsToLibrary = false
+    photoProjectID = studio.projectID
+    choosingPhotos = true
+  }
 
-    @ViewBuilder private var importChoices: some View {
-      Button("Import from Photos", systemImage: "photo.on.rectangle", action: choosePhotos)
-        .keyboardShortcut("i", modifiers: [.command, .shift])
-      Button("Import from Files", systemImage: "folder", action: chooseFiles)
-        .keyboardShortcut("i")
-    }
-  #endif
+  @ViewBuilder private var importChoices: some View {
+    Button("Import from Photos", systemImage: "photo.on.rectangle", action: choosePhotos)
+      .keyboardShortcut("i", modifiers: [.command, .shift])
+    Button("Import from Files", systemImage: "folder", action: chooseFiles)
+      .keyboardShortcut("i")
+  }
   var monitorCommands: MonitorActions? {
-    guard !help, !studio.sheet, !projects.busy, projects.page == nil, !importer.busy else {
+    guard tools == nil, !help, !studio.sheet, !projects.busy, projects.page == nil, !importer.busy
+    else {
       return nil
     }
     return MonitorActions(
-      project: projectAction, screen: projects.screen(for: studio), canExport: studio.imported,
+      openTool: openTools, project: projectAction, screen: projects.screen(for: studio),
+      canExport: studio.imported && !studio.clips.isEmpty, canCopyMedia: studio.imported,
       focus: focus,
       toggleProgram: toggleProgram,
       togglePane: { focus.toggle($0) }, toggleWindow: { focus.toggleWindow() },
@@ -548,7 +590,7 @@ struct TimelineRoom: View {
     if studio.ripple(range, allLayers: allLayers) {
       studio.announce("Ripple deleted \(range.frames.count) frames")
     } else {
-      studio.announce("Ripple needs at least one remaining clip and room for any splits.")
+      studio.announce("Check the track locks and available space for splits.")
     }
   }
 
@@ -565,6 +607,11 @@ struct TimelineRoom: View {
 
   private func choosePrecision(_ tool: PrecisionTool) {
     let index = precision?.index ?? studio.selected
+    guard studio.clips.indices.contains(index), studio.unlocked(studio.clips[index].layer) else {
+      studio.announce("Unlock the track in Editing tools to make changes.")
+      return
+    }
+    focusLayer = studio.clips[index].layer
     guard let edit = PrecisionEdit(tool, index: index, in: studio) else { return }
     idle()
     skim.clearRange()
@@ -729,13 +776,14 @@ struct TimelineRoom: View {
           Button("Save a Copy with Media…", systemImage: "shippingbox") { projectAction(.portable) }
         }
         Divider()
-        #if os(iOS)
-          importChoices.disabled(importer.busy)
-        #else
-          Button("Import video or audio…", action: chooseFiles).disabled(importer.busy)
-        #endif
+        importChoices.disabled(importer.busy)
         Button("Export…", systemImage: "square.and.arrow.up") { projectAction(.export) }.disabled(
-          !studio.imported)
+          !studio.imported || studio.clips.isEmpty)
+        Menu("Editing tools", systemImage: "square.grid.2x2") {
+          ForEach(StudioTool.allCases.dropFirst()) { item in
+            Button(item.rawValue, systemImage: item.icon) { openTools(item) }
+          }
+        }
         Button("Settings…", systemImage: "gearshape") { projectAction(.settings) }
         if compact {
           Button("Gesture guide") {
@@ -807,8 +855,28 @@ struct TimelineRoom: View {
             .keyboardShortcut("i").disabled(importer.busy)
         }
       #endif
+      let drift = studio.selectedClip.flatMap { studio.syncOffsets[$0.id] }
+      Button {
+        openTools(drift == nil ? .home : .tracks)
+      } label: {
+        HStack(spacing: 6) {
+          if let drift {
+            Image(systemName: "link.badge.plus").foregroundStyle(.orange)
+            if w > 995 {
+              Text("Sound \(drift > 0 ? "+":"")\(drift)f").font(.subheadline.weight(.semibold))
+            }
+          } else {
+            Image(systemName: "square.grid.2x2.fill")
+            if w > 995 { Text("Tools").font(.subheadline.weight(.semibold)) }
+          }
+        }.padding(.horizontal, compact ? 7 : 11).frame(minHeight: 36)
+          .foregroundStyle(d.focus).background(d.focus.opacity(0.12), in: .rect(cornerRadius: 10))
+      }.buttonStyle(.plain).accessibilityLabel("Editing tools").accessibilityValue(
+        drift.map { "Sound is \(abs($0)) frames \($0 < 0 ? "early" : "late")" } ?? ""
+      ).help("Editing tools")
+        .keyboardShortcut("t", modifiers: [.command, .shift])
       Spacer()
-      if compact { pairControls(true) }
+      if compact && w > 358 { pairControls(true) }
       IconKey("arrow.uturn.backward", "Undo", hit: 34) {
         idle()
         studio.undo()
@@ -819,7 +887,7 @@ struct TimelineRoom: View {
           studio.redo()
         }.disabled(!studio.canRedo).keyboardShortcut("z", modifiers: [.command, .shift])
       }
-      if !compact || (!studio.imported && w > 342) {
+      if !compact || (!studio.imported && w > 390) {
         IconKey("questionmark.circle", "Gesture guide", hit: 35) {
           idle()
           help = true
@@ -907,8 +975,8 @@ struct TimelineRoom: View {
     if !studio.editRange(action, range) {
       switch action {
       case .cut, .delete:
-        if studio.clips.count == 1 && studio.clips[0].frames == range.frames.count {
-          studio.announce("Keep at least one frame in the project")
+        if !studio.unlocked(range.layer) {
+          studio.announce("Unlock this track to edit it.")
           return
         }
       case .look, .gain:
@@ -957,13 +1025,14 @@ struct TimelineRoom: View {
     let position =
       studio.time >= studio.duration
       ? studio.lookup.end : studio.playheadFrame
-    if let layer = [f.layer, 1 - f.layer].first(where: { studio.fits(f, layer: $0, at: position) })
-    {
+    if let layer = ([f.layer] + Array(studio.editing.tracks.indices)).first(where: {
+      studio.fits(f, layer: $0, at: position)
+    }) {
       idle()
       if !studio.paste(layer: layer, at: position) { studio.announce("Unable to paste") }
     } else {
       beginPaste()
-      studio.announce("Both layers occupied here. Choose another spot.")
+      studio.announce("No track has room here. Choose another spot.")
     }
   }
 
@@ -973,6 +1042,17 @@ struct TimelineRoom: View {
         Menu {
           Button("Paste at playhead") { pasteAtPlayhead() }
           Button("Choose destination") { beginPaste() }
+          ForEach([PlacementMode.insert, .overwrite, .replace]) { mode in
+            Button(
+              mode == .replace ? "Replace selected clip" : mode.rawValue + " on selected track"
+            ) {
+              let layer = studio.selectedClip?.layer ?? fragment.layer
+              idle()
+              if !studio.pasteSelection(mode: mode, layer: layer) {
+                studio.announce("Check track locks, media type and available frames.")
+              }
+            }.disabled(mode == .replace && !studio.hasSelection)
+          }
           Button("Append to end") {
             idle()
             if !studio.paste(
@@ -1032,7 +1112,7 @@ struct TimelineRoom: View {
           "k", modifiers: [])
       Menu {
         Toggle("Snapping", isOn: $skim.snapping)
-        ForEach(0..<2, id: \.self) { layer in
+        ForEach(studio.editing.tracks.indices, id: \.self) { layer in
           if let gap = studio.gap(on: layer, at: studio.playheadFrame) {
             Button("Close V\(layer + 1)/A\(layer + 1) gap · \(gap.count)f") {
               closeGap(layer, gap.lowerBound)
@@ -1040,8 +1120,10 @@ struct TimelineRoom: View {
           }
         }
         if let clip = studio.selectedClip {
-          let other = 1 - clip.layer
+          let other = clip.layer == 0 ? 1 : 0
           Text("\(clip.title) · \(clip.track)")
+          Button("Tracks and sync") { openTools(.tracks) }
+          Button("Select a scene") { openTools(.scene) }
           Button("Move to \(clip.hasVideo ? "V" : "A")\(other + 1) at same time") {
             idle()
             studio.place(id: clip.id, layer: other, at: clip.position)
@@ -1072,7 +1154,7 @@ struct TimelineRoom: View {
           Button("Remove shot", role: .destructive) {
             idle()
             studio.remove()
-          }.disabled(studio.clips.count <= 1)
+          }.disabled(!studio.unlocked(clip.layer))
         }
       } label: {
         Image(systemName: "ellipsis").frame(width: 34, height: 36).contentShape(.rect)
@@ -1124,7 +1206,7 @@ struct TimelineRoom: View {
         Divider()
         helpRow(
           "plus.square", "Import video or audio",
-          "Use + to choose Photos or Files on iPhone and iPad. On Mac, press ⌘I or drop files into the editor. The first import replaces the sample reel. Video and its sound append to V1 and A1. Audio files append to A2. Undo reverses a batch. Keep originals available for reopening."
+          "Choose Photos or Files, or drop files into the Mac editor. The first import replaces the sample reel. Use Editing tools to browse the library, choose an excerpt, set the canvas or add tracks. Undo reverses a batch. Keep originals available for reopening."
         )
         helpRow(
           "folder", "Projects and export",
@@ -1168,7 +1250,7 @@ struct TimelineRoom: View {
         )
         helpRow(
           "arrow.left.to.line", "Ripple delete",
-          "Select a range and choose Ripple. Remove time on one lane or across both, including overlapping clips. To close an existing gap, seek into it and open More clip tools."
+          "Select a range and choose Ripple. Remove time on one lane or across all tracks, including hidden tracks. To close an existing gap, seek into it and open More clip tools."
         )
         helpRow(
           "timeline.selection", "Trim, roll and fade",
