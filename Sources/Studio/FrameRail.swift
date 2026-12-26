@@ -534,12 +534,17 @@ struct SoundLane: View, Equatable {
 /// Render the full duration on the actual destination row while dragging.
 /// The original stays dimmed until the placement is committed.
 private struct PlacementPreview: View {
-  let drag: ClipDrag
-  let drop: LayerDrop
+  @ObservedObject var motion: ClipMotion
   let clip: Clip
   let layout: RailLayout
   let map: TimelineMap
   var body: some View {
+    if let drag = motion.value, let drop = drag.drop {
+      preview(drag, drop)
+    }
+  }
+
+  private func preview(_ drag: ClipDrag, _ drop: LayerDrop) -> some View {
     let color = drop.allowed ? layout.design.focus : Color(hex: 0xff685f)
     let left = map.x(Double(drop.position))
     let right = map.x(Double(drop.position + clip.frames))
@@ -551,7 +556,7 @@ private struct PlacementPreview: View {
     let text =
       drop.allowed ? stamp(Double(drop.position) / map.rate.fps, rate: map.rate) : "Occupied"
     let position = max(62, min(layout.width - 62, drag.point.x))
-    ZStack(alignment: .topLeading) {
+    return ZStack(alignment: .topLeading) {
       Group {
         if clip.hasVideo {
           Miniature(
@@ -568,7 +573,11 @@ private struct PlacementPreview: View {
       .overlay(shape.fill(color.opacity(drop.allowed ? 0.16 : 0.45)))
       .overlay(shape.strokeBorder(color, lineWidth: 2.5))
       .opacity(drop.allowed ? 0.95 : 0.62).offset(x: left, y: y)
-      Rectangle().fill(color).frame(width: 1.5, height: layout.height - 4).offset(x: left, y: 2)
+      if let guide = drop.guide {
+        SnapGuide(frame: guide, map: map, height: layout.height)
+      } else {
+        Rectangle().fill(color).frame(width: 1.5, height: layout.height - 4).offset(x: left, y: 2)
+      }
       HStack(spacing: 5) {
         Image(systemName: drop.allowed ? "arrow.left.and.right" : "nosign")
         Text("\(clip.hasVideo ? "V" : "A")\(drop.layer + 1)  \(text)")
@@ -696,6 +705,7 @@ private final class RailProjection {
   private(set) var video: [ShotSpan] = []
   private(set) var audio: [ShotSpan] = []
   private(set) var lanes: [[ShotSpan]] = [[], []]
+  private(set) var ramps: [AudioRamp] = []
 
   func update(_ studio: Studio, _ map: TimelineMap, layered: Bool) -> RailProjection {
     let key = (studio.projectID, studio.revision, studio.mediaGeneration, map, layered)
@@ -708,6 +718,7 @@ private final class RailProjection {
     video = pictures.filter { $0.clip.hasVideo }
     audio = all.filter { $0.clip.hasAudio }
     lanes = [audio.filter { $0.clip.layer == 0 }, audio.filter { $0.clip.layer == 1 }]
+    ramps = AudioRamp.visible(in: studio, map: map)
     return self
   }
 }
@@ -772,6 +783,18 @@ struct FrameRail: View {
             .frame(width: w, height: row.height).offset(y: row.minY)
         }
       }
+      if !tracks.ramps.isEmpty && layout.drawsAudio {
+        let ramps = tracks.ramps
+        Canvas { context, _ in
+          for ramp in ramps {
+            let area = layout.audioRect(ramp.layer).insetBy(dx: 0, dy: 2)
+            let rect = CGRect(x: ramp.start, y: area.minY, width: ramp.end - ramp.start, height: area.height)
+            context.fill(Path(rect), with: .color(d.surface.opacity(0.54)))
+            context.stroke(AudioRamp.path(in: rect, rising: ramp.rising, cross: ramp.cross),
+              with: .color(d.focus), lineWidth: 1.7)
+          }
+        }.allowsHitTesting(false).accessibilityHidden(true)
+      }
       if head >= 0 && head <= w {
         Rectangle().fill(d.head).frame(width: 2, height: h).offset(x: head - 1)
         Image(systemName: "bookmark.fill").font(.system(size: 16)).foregroundStyle(d.head).offset(
@@ -786,9 +809,9 @@ struct FrameRail: View {
           .shadow(color: .black.opacity(0.7), radius: 1).offset(x: x - 0.5)
         Circle().fill(d.focus).frame(width: 6, height: 6).offset(x: x - 3, y: h - 6)
       }
-      if let drag = skim.drag, let drop = drag.drop, studio.clips.indices.contains(drag.origin) {
+      if let drag = skim.drag, drag.drop != nil, studio.clips.indices.contains(drag.origin) {
         PlacementPreview(
-          drag: drag, drop: drop, clip: studio.clips[drag.origin], layout: layout, map: map
+          motion: skim.motion, clip: studio.clips[drag.origin], layout: layout, map: map
         )
         .frame(width: w, height: h, alignment: .topLeading)
       } else if !studio.independent, let drag = skim.drag,

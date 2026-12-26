@@ -14,6 +14,10 @@ struct Clip: Identifiable, Hashable {
   var sourceFrames: Int64 = 150
   var media: MediaSource?
   var rate: FrameRate = .standard
+  var fadeIn = 0
+  var fadeOut = 0
+  /// Duration of the overlap with the next shot on this lane, in project frames.
+  var crossfade = 0
   var sourceOffset: Int { Int((sourceStart * rate.fps).rounded()) }
   var hasVideo: Bool { media?.hasVideo ?? true }
   var hasAudio: Bool { media?.hasAudio ?? true }
@@ -92,6 +96,13 @@ struct TimelineIndex {
   }
 
   func hit(_ frame: Int, in clips: [Clip], layer: Int) -> Int? {
+    let hit = neighbors(at: frame, in: clips, layer: layer).before
+    guard let hit, clips[hit].contains(frame) else { return nil }
+    return hit
+  }
+
+  /// Last clip starting at or before frame, and the next one on this lane.
+  func neighbors(at frame: Int, in clips: [Clip], layer: Int) -> (before: Int?, after: Int?) {
     let lane = lanes[layer]
     var lo = 0
     var hi = lane.count
@@ -99,8 +110,7 @@ struct TimelineIndex {
       let mid = (lo + hi) / 2
       if clips[lane[mid]].position <= frame { lo = mid + 1 } else { hi = mid }
     }
-    guard lo > 0, clips[lane[lo - 1]].contains(frame) else { return nil }
-    return lane[lo - 1]
+    return (lo > 0 ? lane[lo - 1] : nil, lo < lane.count ? lane[lo] : nil)
   }
 
   func shot(_ frame: Int, in clips: [Clip]) -> Int? {
@@ -148,7 +158,7 @@ final class Studio: ObservableObject {
     "The crossing", "Headland", "Drift", "Northbound", "Cascades", "Last light",
   ]
 
-  private let timeline: OpaquePointer
+  let timeline: OpaquePointer
   private var explicitTarget: Int?
   private var dismissal: Task<Void, Never>?
   private var sources: [Int: MediaSource] = [:]
@@ -238,12 +248,14 @@ final class Studio: ObservableObject {
       let ok = EJCutRead(cut, i, &item)
       precondition(ok)
       let art = Int(item.source)
+      let fades = EJCutFades(cut, i)
       return Clip(
         id: Int(item.id), art: art, title: sources[art]?.name ?? (motion ? reel : titles)[art],
         duration: Double(item.frames) / rate.fps, gain: item.gain,
         sourceStart: Double(item.start) / rate.fps, position: Int(EJCutPosition(cut, i)),
         layer: Int(EJCutLayer(cut, i)), look: VideoLook(rawValue: EJCutEffect(cut, i)) ?? .original,
-        sourceFrames: item.sourceFrames, media: sources[art], rate: rate)
+        sourceFrames: item.sourceFrames, media: sources[art], rate: rate,
+        fadeIn: Int(fades.fadeIn), fadeOut: Int(fades.fadeOut), crossfade: Int(fades.crossfade))
     }
   }
 
@@ -363,7 +375,7 @@ final class Studio: ObservableObject {
     seek(Double(target) / rate.fps, preferring: keep ? selected : nil)
   }
 
-  private func refresh() {
+  func refresh() {
     clips = Self.read(timeline, motion: motion, sources: sources)
     seek(time)
   }
@@ -522,6 +534,8 @@ struct RangeFragment: Equatable {
   let look: VideoLook
   let gain: Double
   let unmuteGain: Double
+  let fadeIn: Int
+  let fadeOut: Int
   let kind: TrackKind
 
   init?(_ range: ClipRange, in studio: Studio) {
@@ -539,6 +553,9 @@ struct RangeFragment: Equatable {
     look = clip.look
     gain = clip.gain
     unmuteGain = studio.unmuteGain(at: range.index)
+    // Only a copied edge carries its fade. A crossfade belongs to a join.
+    fadeIn = range.frames.lowerBound == clip.position ? min(clip.fadeIn, frames) : 0
+    fadeOut = range.frames.upperBound == clip.end ? min(clip.fadeOut, frames) : 0
     kind = range.kind
   }
 }
@@ -616,8 +633,9 @@ extension Studio {
       id: 0, source: Int32(f.art), sourceFrames: f.sourceFrames,
       start: Int64(f.source), frames: Int64(f.frames), gain: f.gain)
     guard
-      EJCutInsert(
-        timeline, revision, &item, f.look.rawValue, Int32(layer), Int64(position), f.unmuteGain)
+      EJCutInsertWithFades(
+        timeline, revision, &item, f.look.rawValue, Int32(layer), Int64(position), f.unmuteGain,
+        EJAudioFades(fadeIn: Int64(f.fadeIn), fadeOut: Int64(f.fadeOut), crossfade: 0))
     else { return false }
     clips = Self.read(timeline, motion: motion, sources: sources)
     seek(Double(position) / rate.fps, preferring: clips.count - 1)
@@ -646,6 +664,7 @@ extension Studio {
     for (i, clip) in project.clips.enumerated() {
       guard clip.rate == clock, clip.id > 0, clip.id <= Int(UInt32.max),
         (0...1).contains(clip.layer),
+        clip.hasAudio || (clip.fadeIn == 0 && clip.fadeOut == 0 && clip.crossfade == 0),
         clip.duration.isFinite, clip.duration > 0, clip.duration <= 86400 + 1 / clock.fps,
         clip.sourceStart.isFinite, (0...86400).contains(clip.sourceStart),
         (clip.media != nil) == real
@@ -667,11 +686,14 @@ extension Studio {
           segment: segment, position: Int64(clip.position), layer: Int32(clip.layer),
           effect: clip.look.rawValue, unmuteGain: project.unmuteGains[i]))
     }
+    let fades = project.clips.map(\.audioFades)
     guard
-      placements.withUnsafeBufferPointer({
-        EJCutRestore(
-          timeline, revision, $0.baseAddress!, $0.count, project.format?.core ?? EJFormat(),
-          Int64(clock.frameLimit))
+      placements.withUnsafeBufferPointer({ items in
+        fades.withUnsafeBufferPointer { settings in
+          EJCutRestoreWithFades(
+            timeline, revision, items.baseAddress!, items.count, project.format?.core ?? EJFormat(),
+            Int64(clock.frameLimit), settings.baseAddress!)
+        }
       })
     else { throw CocoaError(.fileReadCorruptFile) }
     playing = false

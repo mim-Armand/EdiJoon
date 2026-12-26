@@ -99,13 +99,26 @@ The toolbar opens just above the selection. Use the frame count below the overvi
 | Cut | Copies the selected frames into EdiJoon’s clipboard and leaves a gap. |
 | Copy | Keeps the clip in place and saves just the selection, including its gain and color. |
 | Delete | Removes the selected frames without replacing the clipboard. |
+| Ripple | Deletes the interval and pulls later clips forward. Choosing both lanes also cuts through overlapping material. |
 | Move | Tap a free destination or drag the selection to another time or layer. Green indicates a valid destination. Red indicates an occupied one. |
 | Effects | Select video for Monochrome, Warm, Cool, Vivid or Original. Select audio for mute and volume changes. |
 | Clear | Dismisses the selection without editing the clip. |
 
-Audio and picture stay linked during structural edits. Color and volume changes affect only the selected medium and frames. Other clips keep their timing. Each edit takes one undo.
+Audio and picture stay linked during structural edits. Color and volume changes affect only the selected medium and frames. Other clips keep their timing unless you choose Ripple or close a gap. Each edit takes one undo.
 
 The clipboard button appears after **Cut** or **Copy**. Paste at the playhead, choose a location, or append to the project. Pasting at the playhead tries the source layer first and the other layer next. If neither has room, choose a free destination. The clipboard lasts for the current session.
+
+## Refine a cut
+
+Select a clip, then choose **Trim, roll and fade** beside the scissors or press **T**. The timeline zooms in for small clips. Drag the bright handle or slide horizontally anywhere on the tracks. Tap **−** or **+** to adjust a single frame. Release to commit one edit. Drag well above or below the tracks to cancel. **Done** restores the regular controls.
+
+- **Trim start** and **Trim end** shorten a shot or restore footage up to the source or a neighboring clip. The counts show how many frames you can move each way. To close empty space without trimming, seek into a gap and choose its lane under **More clip tools**.
+- **Roll start** or **Roll end** moves the cut between touching clips on the same lane. Watch the last outgoing and first incoming frames together. Extending one shot shortens the other by the same amount.
+- **Fade in** and **Fade out** adjust a clip’s sound. Drag inward to lengthen the fade. **Crossfade** overlaps the two recordings using spare source audio and leaves picture timing intact. If there is no spare audio, trim a shot, close the gap and try again. A crossfade replaces single fades on the shared edge. The tool menu includes duration presets and **Remove fade**.
+- **Loop** plays around the selected edge. Choose how many seconds to hear on each side from the tool menu. Adjust the cut while looping to hear the change after release. The sample project is silent.
+- **Snapping** aligns either end of a moving clip or selection with nearby edges, priority frames and the playhead. It also helps when trimming and rolling. The gold line shows the winning position. Use the opposing arrows to toggle snapping or hold Shift on Mac to bypass it.
+
+Projects that use audio fades need a version of EdiJoon that supports them. Keep a separate copy if you need to return to an older build.
 
 ## Navigate the edit
 
@@ -124,6 +137,9 @@ The clipboard button appears after **Cut** or **Copy**. Paste at the playhead, c
 | ⌘I | Import media |
 | ⌘X, ⌘C, ⌘V, Delete | Cut, copy, paste at playhead, delete |
 | ⌘Z, ⇧⌘Z | Undo, redo |
+| ⇧Delete | Ripple delete on the selected lane |
+| T, S | Open trim tools, toggle snapping |
+| ←, →, Space while trimming | Adjust by one frame or toggle loop playback |
 | L, W | Fold video, fold audio |
 | 1, 2 | Maximize playhead, maximize reference |
 | F, ⇧F | Toggle viewer size, fill window |

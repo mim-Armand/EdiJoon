@@ -14,6 +14,8 @@ struct PlacedSegment : EJSegment {
     int32_t layer = 0;
     int32_t effect = 0;
     double unmuteGain = 1;
+    EJAudioFades fades{};
+    uint64_t crossfadePartner = 0;
 
     void setGain(double value) {
         if (value == 0 && gain > 0) unmuteGain = gain;
@@ -22,6 +24,10 @@ struct PlacedSegment : EJSegment {
 
     PlacedSegment slice(int64_t offset, int64_t length) const {
         auto part = *this;
+        // Only original edges carry fades. An internal split must never
+        // introduce a second transition in the middle of the recording.
+        if (offset != 0) part.fades.fadeIn = 0;
+        if (offset + length != frames) part.fades.fadeOut = part.fades.crossfade = 0;
         part.start += offset;
         part.position += offset;
         part.frames = length;
@@ -32,6 +38,7 @@ enum class RangeResult { reject, keep, erase };
 struct Sequence : std::vector<PlacedSegment> {
     using std::vector<PlacedSegment>::vector;
     EJFormat format{};
+    int64_t frameLimit = INT64_MAX;
 };
 constexpr size_t historyLimit = 128;
 constexpr size_t segmentLimit = 4096;
@@ -55,9 +62,66 @@ bool validRange(int64_t start, int64_t frames, int64_t length) {
     return start >= 0 && frames >= 1 && frames <= length && start <= length - frames;
 }
 
+bool validFades(EJAudioFades f, int64_t frames) {
+    return f.fadeIn >= 0 && f.fadeIn <= frames && f.fadeOut >= 0 && f.crossfade >= 0 &&
+           !(f.fadeOut && f.crossfade) && std::max(f.fadeOut, f.crossfade) <= frames - f.fadeIn;
+}
+
+// New settings and restored projects must fit exactly. Structural edits may
+// shorten a clip, consume its source handles or separate the two sides of a
+// join. Reconcile those changes within the same undo step as the edit.
+enum class FadePolicy { adjust, assign };
+bool reconcileFades(Sequence &clips, FadePolicy policy) {
+    const bool assign = policy == FadePolicy::assign;
+    bool hasJoin = false;
+    for (auto &clip : clips) {
+        auto &f = clip.fades;
+        if (!f.fadeIn && !f.fadeOut && !f.crossfade) continue;
+        if (assign && !validFades(f, clip.frames)) return false;
+        f.fadeIn = std::min(f.fadeIn, clip.frames);
+        f.fadeOut = std::min(f.fadeOut, clip.frames - f.fadeIn);
+        hasJoin |= f.crossfade > 0;
+    }
+    if (!hasJoin) return true;
+
+    // Clips stay in stable editor order. Walk a temporary index in playback
+    // order so resolving all joins is O(n log n) even on a dense timeline.
+    std::vector<PlacedSegment *> order;
+    order.reserve(clips.size());
+    for (auto &clip : clips) order.push_back(&clip);
+    std::sort(order.begin(), order.end(), [](auto *a, auto *b) {
+        return a->layer == b->layer ? a->position < b->position : a->layer < b->layer;
+    });
+    int64_t incoming = 0;
+    for (size_t i = 0; i < order.size(); ++i) {
+        auto &left = *order[i];
+        auto &duration = left.fades.crossfade;
+        if (!duration) {
+            incoming = 0;
+            continue;
+        }
+        auto *right = i + 1 < order.size() ? order[i + 1] : nullptr;
+        int64_t maximum = 0;
+        if (right && right->layer == left.layer && left.position + left.frames == right->position &&
+            (assign || left.crossfadePartner == right->id) && !right->fades.fadeIn) {
+            left.crossfadePartner = right->id;
+            // A crossfade can borrow audio from either unused source edge.
+            // Saturate the sum for sources near the integer limit.
+            const auto tail = left.sourceFrames - left.start - left.frames;
+            const auto handles = tail + std::min(right->start, INT64_MAX - tail);
+            maximum = std::min({left.frames - left.fades.fadeIn - incoming,
+                                right->frames - right->fades.fadeOut, handles});
+        }
+        if (assign && duration > maximum) return false;
+        duration = std::min(duration, maximum);
+        incoming = duration;
+    }
+    return true;
+}
+
 // Touching ends are valid since the project and source intervals are half-open.
 bool fits(const Sequence &clips, const PlacedSegment &moved) {
-    if (moved.layer < 0 || moved.layer > 1 || !validRange(moved.position, moved.frames, INT64_MAX)) return false;
+    if (moved.layer < 0 || moved.layer > 1 || !validRange(moved.position, moved.frames, clips.frameLimit)) return false;
     return std::none_of(clips.begin(), clips.end(), [&](const auto &clip) {
         return clip.id != moved.id && clip.layer == moved.layer &&
                moved.position < clip.position + clip.frames &&
@@ -91,12 +155,17 @@ struct EJCut {
     bool accepts(uint64_t requested) const { return requested == revision && revision != UINT64_MAX; }
 
     template<class Operation>
-    bool transact(uint64_t requested, Operation apply) {
+    bool transact(uint64_t requested, Operation apply, FadePolicy policy = FadePolicy::adjust) {
         if (!accepts(requested)) return false;
         try {
-            Sequence next = clips();
+            // A split, range edit or two-layer ripple can add at most two
+            // clips. Avoid doubling the allocation retained by each undo.
+            Sequence next;
+            next.reserve(clips().size() + 2);
+            next = clips();
             if (!apply(next) || next.empty() || next.size() > segmentLimit) return false;
             if (!layered && !pack(next, false)) return false;
+            if (!reconcileFades(next, policy)) return false;
             // Capacity was reserved at creation, so commit cannot allocate or
             // discard a redo path on failure.
             // The first import establishes the new project's undo baseline.
@@ -146,6 +215,14 @@ struct EJCut {
             if (count - 1 > UINT64_MAX - serial || next.size() + count - 1 > segmentLimit) return false;
             for (size_t i = 0; i < count; ++i) {
                 if (i != retained) parts[i].id = ++serial;
+            }
+            // The selected part keeps the ID. A crossfade into its original
+            // leading edge now targets the unselected head instead.
+            if (parts[0].id != id) {
+                for (auto &peer : next) {
+                    if (peer.fades.crossfade && peer.crossfadePartner == id)
+                        peer.crossfadePartner = parts[0].id;
+                }
             }
             *clip = parts[0];
             next.insert(clip + 1, parts.begin() + 1, parts.begin() + count);
@@ -249,12 +326,9 @@ bool EJCutSplit(EJCut *cut, uint64_t rev, uint64_t id, int64_t offset) {
     if (cut->lastID == UINT64_MAX || cut->clips().size() >= segmentLimit) return false;
     bool done = cut->change(rev, id, [=](Sequence &next, auto clip) {
         if (offset < 1 || offset >= clip->frames) return false;
-        auto tail = *clip;
+        auto tail = clip->slice(offset, clip->frames - offset);
         tail.id = cut->lastID + 1;
-        tail.start += offset;
-        tail.position += offset;
-        tail.frames -= offset;
-        clip->frames = offset;
+        *clip = clip->slice(0, offset);
         next.insert(clip + 1, tail);
         return true;
     });
@@ -303,6 +377,93 @@ bool EJCutDeleteRange(EJCut *cut, uint64_t rev, uint64_t id, int64_t offset, int
     return cut->changeRange(rev, id, offset, frames, [](auto &) { return RangeResult::erase; });
 }
 
+bool EJCutRipple(EJCut *cut, uint64_t rev, uint64_t id, int64_t offset, int64_t frames, bool allLayers) {
+    if (!cut->layered) return false;
+    uint64_t serial = cut->lastID;
+    const bool done = cut->change(rev, id, [&](Sequence &next, auto target) {
+        if (!validRange(offset, frames, target->frames)) return false;
+        const int32_t layer = target->layer;
+        const int64_t start = target->position + offset, end = start + frames;
+        // Projecting each selected layer through the same time interval
+        // keeps overlapping media aligned, regardless of clip storage order.
+        next.clear();
+        for (const auto &clip : cut->clips()) {
+            const auto stop = clip.position + clip.frames;
+            if ((!allLayers && clip.layer != layer) || stop <= start) {
+                next.push_back(clip);
+            } else if (clip.position >= end) {
+                next.push_back(clip);
+                next.back().position -= frames;
+            } else {
+                const bool keepHead = clip.position < start;
+                if (keepHead) next.push_back(clip.slice(0, start - clip.position));
+                if (stop > end) {
+                    auto tail = clip.slice(end - clip.position, stop - end);
+                    if (keepHead) {
+                        if (serial == UINT64_MAX) return false;
+                        tail.id = ++serial;
+                    }
+                    tail.position = start;
+                    next.push_back(tail);
+                }
+            }
+        }
+        return true;
+    });
+    if (done) cut->lastID = serial;
+    return done;
+}
+
+bool EJCutCloseGap(EJCut *cut, uint64_t rev, int32_t layer, int64_t start, int64_t frames) {
+    if (!cut->layered || layer < 0 || layer > 1 || !validRange(start, frames, INT64_MAX)) return false;
+    return cut->transact(rev, [=](Sequence &next) {
+        bool moved = false;
+        for (auto &clip : next) {
+            if (clip.layer != layer || clip.position + clip.frames <= start) continue;
+            if (clip.position < start + frames) return false;
+            clip.position -= frames;
+            moved = true;
+        }
+        return moved;
+    });
+}
+
+static bool setEdge(PlacedSegment &clip, bool leading, int64_t boundary) {
+    const auto end = clip.position + clip.frames;
+    if (leading) {
+        if (boundary < 0 || boundary == clip.position || boundary >= end) return false;
+        const auto sourceEnd = clip.start + clip.frames;
+        if (end - boundary > sourceEnd) return false;
+        clip.frames = end - boundary;
+        clip.start = sourceEnd - clip.frames;
+        clip.position = boundary;
+    } else {
+        if (boundary <= clip.position || boundary == end) return false;
+        clip.frames = boundary - clip.position;
+        if (clip.frames > clip.sourceFrames - clip.start) return false;
+    }
+    return true;
+}
+
+bool EJCutEdge(EJCut *cut, uint64_t rev, uint64_t id, bool leading, int64_t boundary) {
+    if (!cut->layered) return false;
+    return cut->change(rev, id, [=](Sequence &next, auto clip) {
+        return setEdge(*clip, leading, boundary) && fits(next, *clip);
+    });
+}
+
+bool EJCutRoll(EJCut *cut, uint64_t rev, uint64_t leftID, uint64_t rightID, int64_t boundary) {
+    if (!cut->layered) return false;
+    return cut->change(rev, leftID, [=](Sequence &next, auto left) {
+        auto right = std::find_if(next.begin(), next.end(), [=](const auto &c) { return c.id == rightID; });
+        // The union of the two intervals does not change. Other shots cannot
+        // collide with a valid roll, even on a full layer.
+        return right != next.end() && left->layer == right->layer &&
+               left->position + left->frames == right->position &&
+               setEdge(*left, false, boundary) && setEdge(*right, true, boundary);
+    });
+}
+
 bool EJCutMoveRange(EJCut *cut, uint64_t rev, uint64_t id, int64_t offset, int64_t frames,
                     int32_t layer, int64_t position) {
     return cut->changeRange(rev, id, offset, frames, [=](auto &selected) {
@@ -331,15 +492,55 @@ bool EJCutRangeEffect(EJCut *cut, uint64_t rev, uint64_t id, int64_t offset, int
     });
 }
 
-bool EJCutInsert(EJCut *cut, uint64_t rev, const EJSegment *segment,
-                 int32_t effect, int32_t layer, int64_t position, double unmuteGain) {
+EJAudioFades EJCutFades(const EJCut *cut, ptrdiff_t index) {
+    if (index < 0 || size_t(index) >= cut->clips().size()) return {};
+    return cut->clips()[index].fades;
+}
+
+bool EJCutSetFades(EJCut *cut, uint64_t rev, uint64_t id, EJAudioFades fades) {
+    if (!cut->layered || fades.fadeIn < 0 || fades.fadeOut < 0 || fades.crossfade < 0) return false;
+    return cut->transact(rev, [=](Sequence &next) mutable {
+        auto clip = std::find_if(next.begin(), next.end(), [=](const auto &c) { return c.id == id; });
+        if (clip == next.end()) return false;
+        const auto prior = clip->fades;
+        // Whichever control changed owns this edge. An ordinary fade and a
+        // transition may never compete to draw the same gain ramp.
+        if (fades.fadeOut && fades.crossfade) {
+            if (fades.fadeOut == prior.fadeOut) fades.fadeOut = 0;
+            else if (fades.crossfade == prior.crossfade) fades.crossfade = 0;
+            else return false;
+        }
+        if (!validFades(fades, clip->frames) ||
+            (fades.fadeIn == prior.fadeIn && fades.fadeOut == prior.fadeOut &&
+             fades.crossfade == prior.crossfade)) return false;
+        for (auto &peer : next) {
+            if (peer.layer != clip->layer) continue;
+            if (fades.fadeIn && peer.position + peer.frames == clip->position)
+                peer.fades.crossfade = 0;
+            if (fades.crossfade && peer.position == clip->position + clip->frames)
+                peer.fades.fadeIn = 0;
+        }
+        clip->fades = fades;
+        return true;
+    }, FadePolicy::assign);
+}
+
+bool EJCutInsert(EJCut *cut, uint64_t rev, const EJSegment *segment, int32_t effect,
+                 int32_t layer, int64_t position, double unmuteGain) {
+    return EJCutInsertWithFades(cut, rev, segment, effect, layer, position, unmuteGain, {});
+}
+
+bool EJCutInsertWithFades(EJCut *cut, uint64_t rev, const EJSegment *segment, int32_t effect,
+                          int32_t layer, int64_t position, double unmuteGain, EJAudioFades fades) {
     if (!cut->layered || cut->lastID == UINT64_MAX || cut->clips().size() >= segmentLimit ||
         !validGain(unmuteGain) || unmuteGain == 0 ||
+        fades.crossfade != 0 || !validFades(fades, segment->frames) ||
         !validEffect(effect) || !validGain(segment->gain) || segment->source < 0 ||
         !validRange(segment->start, segment->frames, segment->sourceFrames)) return false;
     auto paste = PlacedSegment(*segment);
     paste.id = cut->lastID + 1;
     paste.effect = effect;
+    paste.fades = fades;
     paste.unmuteGain = unmuteGain;
     paste.layer = layer;
     paste.position = position;
@@ -423,6 +624,8 @@ static bool regridAudio(Sequence &clips, EJFormat format, const int64_t *lengths
                 clip.sourceFrames = length;
                 clip.start = start;
                 clip.frames = boundary - start;
+                clip.fades = {mapped(clip.fades.fadeIn), mapped(clip.fades.fadeOut),
+                              mapped(clip.fades.crossfade)};
                 clip.position = cursor;
                 if (!validRange(cursor, clip.frames, frameLimit)) return false;
                 cursor += clip.frames;
@@ -434,14 +637,15 @@ static bool regridAudio(Sequence &clips, EJFormat format, const int64_t *lengths
     return true;
 }
 
-bool EJCutRestore(EJCut *cut, uint64_t rev, const EJPlacement *clips, ptrdiff_t count,
-                  EJFormat format, int64_t frameLimit) {
+static bool restore(EJCut *cut, uint64_t rev, const EJPlacement *clips, ptrdiff_t count,
+                    EJFormat format, int64_t frameLimit, const EJAudioFades *fades) {
     if (!cut->accepts(rev) || !cut->layered || count < 1 || size_t(count) > segmentLimit ||
         !validFormat(format)) return false;
     try {
         Sequence loaded;
         loaded.reserve(count);
         loaded.format = format;
+        loaded.frameLimit = frameLimit;
         std::unordered_set<uint64_t> seen;
         uint64_t serial = 0;
         for (ptrdiff_t i = 0; i < count; ++i) {
@@ -455,12 +659,23 @@ bool EJCutRestore(EJCut *cut, uint64_t rev, const EJPlacement *clips, ptrdiff_t 
             item.layer = record.layer;
             item.effect = record.effect;
             item.unmuteGain = record.unmuteGain;
+            if (fades) item.fades = fades[i];
             serial = std::max(serial, s.id);
         }
-        if (!validPositions(loaded, frameLimit)) return false;
+        if (!validPositions(loaded, frameLimit) || !reconcileFades(loaded, FadePolicy::assign)) return false;
         cut->beginProject(std::move(loaded), serial);
         return true;
     } catch (...) { return false; }
+}
+
+bool EJCutRestore(EJCut *cut, uint64_t rev, const EJPlacement *clips, ptrdiff_t count,
+                  EJFormat format, int64_t frameLimit) {
+    return restore(cut, rev, clips, count, format, frameLimit, nullptr);
+}
+
+bool EJCutRestoreWithFades(EJCut *cut, uint64_t rev, const EJPlacement *clips, ptrdiff_t count,
+                           EJFormat format, int64_t frameLimit, const EJAudioFades *fades) {
+    return restore(cut, rev, clips, count, format, frameLimit, fades);
 }
 
 bool EJCutImport(EJCut *cut, uint64_t rev, const EJImport *items,
@@ -479,6 +694,7 @@ bool EJCutImport(EJCut *cut, uint64_t rev, const EJImport *items,
             if (!regridAudio(next, format, rescaledLengths, frameLimit)) return false;
         }
         next.format = format;
+        next.frameLimit = frameLimit;
         if (next.size() + size_t(count) > segmentLimit) return false;
         next.reserve(next.size() + size_t(count));
         int64_t end[2] = {};

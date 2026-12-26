@@ -144,6 +144,12 @@ struct ClipDrag: Equatable {
   var drop: LayerDrop?
 }
 
+/// Only the floating placement preview needs every cursor sample. The rail
+/// itself just dims the source and highlights the destination lane.
+@MainActor final class ClipMotion: ObservableObject {
+  @Published fileprivate(set) var value: ClipDrag?
+}
+
 enum TrackKind: Equatable { case video, audio }
 
 struct TrackRow: Equatable {
@@ -302,8 +308,12 @@ struct LayerDrop: Equatable {
   let layer: Int
   let position: Int
   let allowed: Bool
+  let guide: Int?
 
-  init?(drag: ClipDrag, point: CGPoint, layout: RailLayout, scale: TimelineMap, studio: Studio) {
+  @MainActor init?(
+    drag: ClipDrag, point: CGPoint, layout: RailLayout, scale: TimelineMap, studio: Studio,
+    skim: Skimmer
+  ) {
     guard drag.revision == studio.revision, studio.clips.indices.contains(drag.origin),
       (0..<layout.width).contains(point.x)
     else { return nil }
@@ -320,26 +330,17 @@ struct LayerDrop: Equatable {
     layer = lane
     let cursor = scale.frame(at: point.x)
     let desired = max(0, cursor - drag.grabOffset)
-    func fits(_ pos: Int) -> Bool {
-      (pos == clip.position && lane == clip.layer)
-        || studio.canPlace(id: clip.id, layer: lane, at: pos)
-    }
-    if fits(desired) {
+    if desired == clip.position && lane == clip.layer {
       position = desired
       allowed = true
+      guide = nil
     } else {
-      let edges = studio.clips.filter { $0.id != clip.id && $0.layer == lane }
-        .flatMap { [$0.position - clip.frames, $0.end] }
-      // Snap to the nearest legal edge while the pointer is still over
-      // the result, or within a few points of the intended drop.
-      let nearby = edges.filter { start in
-        guard start >= 0 else { return false }
-        let x = scale.x(Double(start + drag.grabOffset) + 0.5)
-        return (start..<(start + clip.frames)).contains(cursor) || abs(x - point.x) <= 10
-      }
-      let snap = nearby.sorted { abs($0 - desired) < abs($1 - desired) }.first(where: fits)
-      position = snap ?? desired
-      allowed = snap != nil
+      let target = skim.snappedPlacement(
+        at: desired, length: clip.frames, layer: lane, map: scale, studio: studio,
+        excluding: [clip.id], cursor: cursor)
+      position = target.position
+      allowed = target.allowed
+      guide = target.guide
     }
   }
 }
@@ -356,9 +357,32 @@ struct LayerDrop: Equatable {
   @Published private(set) var focus: CGFloat?
   @Published var lensScale = 1.0
   @Published private(set) var strength = 0.0
-  @Published var drag: ClipDrag?
+  let motion = ClipMotion()
+  private(set) var drag: ClipDrag? {
+    get { motion.value }
+    set {
+      guard newValue != motion.value else { return }
+      if newValue?.id != motion.value?.id || newValue?.drop?.layer != motion.value?.drop?.layer
+        || newValue?.drop == nil
+      {
+        objectWillChange.send()
+      }
+      motion.value = newValue
+    }
+  }
   @Published var moveTool = false
-  @Published var keys: [Int: Set<Int>] = [:]
+  @Published var snapping = true
+  @Published var keys: [Int: Set<Int>] = [:] {
+    didSet { orderedMarks = nil }
+  }
+  var snapIndex: SnapIndex?
+  private var orderedMarks: [Int: [Int]]?
+  var snapMarks: [Int: [Int]] {
+    if let orderedMarks { return orderedMarks }
+    let sorted = keys.mapValues { $0.sorted() }
+    orderedMarks = sorted
+    return sorted
+  }
   var reduced = false
   private var animation: Task<Void, Never>?
   private var inertia: Task<Void, Never>?
@@ -673,14 +697,16 @@ struct LayerDrop: Equatable {
         id: studio.clips[i].id, revision: studio.revision, origin: i, target: i, point: pt,
         grabOffset: frame - studio.clips[i].position)
       if studio.independent {
-        move.drop = LayerDrop(drag: move, point: pt, layout: layout, scale: scale, studio: studio)
+        move.drop = LayerDrop(
+          drag: move, point: pt, layout: layout, scale: scale, studio: studio, skim: self)
       }
       drag = move
     case .reorderDrag(let pt):
       guard var d = drag else { return }
       d.point = pt
       if studio.independent {
-        d.drop = LayerDrop(drag: d, point: pt, layout: layout, scale: scale, studio: studio)
+        d.drop = LayerDrop(
+          drag: d, point: pt, layout: layout, scale: scale, studio: studio, skim: self)
       } else {
         d.target = ReelFrame(scale.frame(at: pt.x), in: studio.clips).index
       }
@@ -694,7 +720,8 @@ struct LayerDrop: Equatable {
       guard let d = drag, d.revision == studio.revision, let pt = location, bounds.contains(pt)
       else { return }
       if studio.independent {
-        guard let drop = LayerDrop(drag: d, point: pt, layout: layout, scale: scale, studio: studio)
+        guard let drop = LayerDrop(
+          drag: d, point: pt, layout: layout, scale: scale, studio: studio, skim: self)
         else { return }
         if drop.allowed {
           studio.place(id: d.id, layer: drop.layer, at: drop.position)

@@ -10,6 +10,9 @@ import SwiftUI
   @Published private(set) var canvas: CGSize?
   @Published private(set) var preparing = false
   @Published var problem: String?
+  /// Owned by the trim controls. Preparing a new revision must not drop
+  /// an active audition, but every playback pass captures immutable bounds.
+  var loop: Range<Int>?
   private let composer = MediaComposer()
   private var revision: UInt64?
   private var epoch = 0
@@ -74,24 +77,29 @@ import SwiftUI
     problem = message
   }
 
-  func play(_ studio: Studio, selection: ClipRange?) {
+  func play(_ studio: Studio, selection: ClipRange?, repeating: Bool = false) {
     guard studio.playing, studio.imported, !active, !preparing,
       studio.revision == revision, let item = player.currentItem
     else { return }
     #if os(iOS)
-      do {
-        let audio = AVAudioSession.sharedInstance()
-        try audio.setCategory(.playback, mode: .moviePlayback)
-        try audio.setActive(true)
-      } catch {
-        fail(studio, error.localizedDescription)
-        return
+      if !repeating {
+        do {
+          let audio = AVAudioSession.sharedInstance()
+          try audio.setCategory(.playback, mode: .moviePlayback)
+          try audio.setActive(true)
+        } catch {
+          fail(studio, error.localizedDescription)
+          return
+        }
       }
     #endif
     let range = selection.flatMap { $0.valid(in: studio) ? $0 : nil }
-    let end = range?.frames.upperBound ?? studio.lookup.end
+    let repeatFrames = loop.flatMap {
+      !$0.isEmpty && $0.lowerBound >= 0 && $0.upperBound <= studio.lookup.end ? $0 : nil
+    }
+    let end = repeatFrames?.upperBound ?? range?.frames.upperBound ?? studio.lookup.end
     if studio.time >= studio.duration { studio.seek(0) }
-    let first = range?.frames.lowerBound ?? studio.playheadFrame
+    let first = repeatFrames?.lowerBound ?? range?.frames.lowerBound ?? studio.playheadFrame
     let clockRate = studio.rate
     item.forwardPlaybackEndTime = clockRate.time(end)
     project = studio
@@ -104,7 +112,15 @@ import SwiftUI
     }
     let finish: @MainActor () -> Void = { [weak self] in
       guard let self, let studio = self.project, current(self, studio) else { return }
+      // End notifications, time observations and rate changes can all fire
+      // together. Invalidate this pass before the seek, retaining the item
+      // and its composition. A delayed pause from the old pass is now inert.
       self.pause()
+      if let repeatFrames, self.loop == repeatFrames {
+        studio.seek(Double(first) / clockRate.fps)
+        self.play(studio, selection: nil, repeating: true)
+        return
+      }
       studio.playing = false
       studio.seek(Double(range == nil ? end : end - 1) / clockRate.fps, preferring: range?.index)
     }
@@ -161,8 +177,14 @@ import SwiftUI
           [weak self] player, _ in
           guard player.timeControlStatus == .paused else { return }
           Task { @MainActor in
-            guard let self, let studio = self.project, current(self, studio) else { return }
-            if player.currentTime() >= item.forwardPlaybackEndTime {
+            guard let self, let studio = self.project, current(self, studio),
+              player.timeControlStatus == .paused
+            else { return }
+            // The player can report paused just before the end notification,
+            // rounded to a hardware audio tick inside the final frame.
+            if player.currentTime() >= item.forwardPlaybackEndTime
+              || (repeatFrames != nil && player.currentTime() >= clockRate.time(end - 1))
+            {
               finish()
             } else {
               self.pause()

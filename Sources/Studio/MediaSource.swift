@@ -22,7 +22,8 @@ final class MediaSource: Hashable, @unchecked Sendable {
   let asset: AVURLAsset
   let format: VideoFormat?
   var hasVideo: Bool { format != nil }
-  let hasAudio: Bool
+  let audioTimeRange: CMTimeRange?
+  var hasAudio: Bool { audioTimeRange != nil }
   let duration: Double
   let waveform = Waveform()
   private let access: FileAccess
@@ -36,7 +37,8 @@ final class MediaSource: Hashable, @unchecked Sendable {
   func hash(into hasher: inout Hasher) { hasher.combine(id) }
 
   private init(
-    _ asset: AVURLAsset, access: FileAccess, duration: Double, format: VideoFormat?, audio: Bool,
+    _ asset: AVURLAsset, access: FileAccess, duration: Double, format: VideoFormat?,
+    audio: CMTimeRange?,
     package: FileAccess? = nil
   ) {
     self.package = package
@@ -45,7 +47,7 @@ final class MediaSource: Hashable, @unchecked Sendable {
     self.name = access.url.lastPathComponent
     self.duration = duration
     self.format = format
-    self.hasAudio = audio
+    self.audioTimeRange = audio
   }
 
   /// A byte-for-byte copy has the same tracks, clock and orientation.
@@ -53,7 +55,8 @@ final class MediaSource: Hashable, @unchecked Sendable {
     let access = FileAccess(url)
     let asset = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
     return MediaSource(
-      asset, access: access, duration: duration, format: format, audio: hasAudio, package: package)
+      asset, access: access, duration: duration, format: format, audio: audioTimeRange,
+      package: package)
   }
 
   static func open(_ url: URL, package: FileAccess? = nil) async throws -> MediaSource {
@@ -71,10 +74,13 @@ final class MediaSource: Hashable, @unchecked Sendable {
     let video = try await asset.loadTracks(withMediaType: .video)
     let audio = try await asset.loadTracks(withMediaType: .audio)
     guard !video.isEmpty || !audio.isEmpty else { throw ImportError.unsupported }
+    // A movie's sound may start late or stop before the last video frame.
+    // Keep the true bounds available to the editor without synchronous I/O.
+    let audioTimeRange = try await audio.first?.load(.timeRange)
     var format: VideoFormat?
     if let track = video.first { format = try await VideoFormat.load(track) }
     return MediaSource(
-      asset, access: access, duration: time.seconds, format: format, audio: !audio.isEmpty,
+      asset, access: access, duration: time.seconds, format: format, audio: audioTimeRange,
       package: package)
   }
 }

@@ -1,0 +1,179 @@
+import CutCore
+import Foundation
+
+/// Positions are exclusive at the right edge. A drag only changes a proposed
+/// value. The underlying timeline, undo history and player change once at drop.
+enum PrecisionTool: String, CaseIterable {
+  case start = "Trim start"
+  case end = "Trim end"
+  case rollIn = "Roll start"
+  case rollOut = "Roll end"
+  case fadeIn = "Fade in"
+  case fadeOut = "Fade out"
+  case crossIn = "Crossfade at start"
+  case crossOut = "Crossfade at end"
+
+  var leading: Bool { self == .start || self == .rollIn || self == .fadeIn || self == .crossIn }
+  var roll: Bool { self == .rollIn || self == .rollOut }
+  var cross: Bool { self == .crossIn || self == .crossOut }
+  var audio: Bool { self == .fadeIn || self == .fadeOut || cross }
+  var title: String { cross ? "Crossfade" : rawValue }
+}
+
+struct PrecisionEdit: Equatable {
+  let revision: UInt64
+  let index: Int
+  let id: Int
+  let layer: Int
+  let tool: PrecisionTool
+  let left: Int?
+  let right: Int?
+  let boundary: Int
+  let limits: ClosedRange<Int>
+  /// Absolute boundary for a trim or roll, duration in frames for a fade.
+  let value: Int
+
+  init?(_ tool: PrecisionTool, index: Int, in studio: Studio) {
+    guard studio.independent, studio.clips.indices.contains(index) else { return nil }
+    let clips = studio.clips
+    let clip = clips[index]
+    self.tool = tool
+    self.index = index
+    revision = studio.revision
+    id = clip.id
+    layer = clip.layer
+    let neighbors = studio.lookup.neighbors(at: clip.position - 1, in: clips, layer: clip.layer)
+    let previous = neighbors.before
+    let next = studio.lookup.neighbors(at: clip.position, in: clips, layer: clip.layer).after
+    boundary = tool.leading ? clip.position : clip.end
+    left = tool.leading ? previous.flatMap { clips[$0].end == clip.position ? $0 : nil } : index
+    right = tool.leading ? index : next.flatMap { clips[$0].position == clip.end ? $0 : nil }
+    if tool.roll || tool.cross {
+      guard let left, let right else { return nil }
+      let a = clips[left]
+      let b = clips[right]
+      if tool.roll {
+        value = boundary
+        let lower = max(a.position + 1, b.position - b.sourceOffset)
+        let upper = min(b.end - 1, a.position + Int(a.sourceFrames) - a.sourceOffset)
+        limits = lower...upper
+      } else {
+        guard a.hasAudio, b.hasAudio else { return nil }
+        value = a.crossfade
+        limits = 0...studio.fadeLimit(index: left, kind: .crossfade)
+      }
+    } else if tool.audio {
+      guard clip.hasAudio else { return nil }
+      value = tool.leading ? clip.fadeIn : clip.fadeOut
+      limits = 0...studio.fadeLimit(index: index, kind: tool.leading ? .fadeIn : .fadeOut)
+    } else {
+      value = boundary
+      if tool.leading {
+        let lower = max(previous.map { clips[$0].end } ?? 0, clip.position - clip.sourceOffset)
+        limits = lower...(clip.end - 1)
+      } else {
+        let upper = min(
+          next.map { clips[$0].position } ?? studio.rate.frameLimit,
+          clip.position + Int(clip.sourceFrames) - clip.sourceOffset)
+        limits = (clip.position + 1)...upper
+      }
+    }
+  }
+
+  func valid(in studio: Studio) -> Bool {
+    revision == studio.revision && studio.clips.indices.contains(index)
+      && studio.clips[index].id == id
+  }
+
+  func loop(in studio: Studio, seconds: Double) -> Range<Int>? {
+    guard valid(in: studio), seconds.isFinite, (0.25...5).contains(seconds) else { return nil }
+    let radius = max(1, Int((studio.rate.fps * seconds).rounded()))
+    return max(0, boundary - radius)..<min(studio.lookup.end, boundary + radius)
+  }
+
+  /// Sample the two original sources directly. The media offset tracks the
+  /// proposed join even when it falls outside the currently visible excerpt.
+  func frames(at proposed: Int, in studio: Studio) -> (out: ReelFrame?, incoming: ReelFrame?) {
+    guard valid(in: studio), limits.contains(proposed) else { return (nil, nil) }
+    let cut = tool.audio ? boundary : proposed
+    func frame(_ index: Int?, _ position: Int) -> ReelFrame? {
+      guard let index else { return nil }
+      let clip = studio.clips[index]
+      if index != self.index && !tool.roll && !tool.cross { return nil }
+      return ReelFrame(edge: clip, index: index, time: position)
+    }
+    return (frame(left, cut - 1), frame(right, cut))
+  }
+}
+
+extension ReelFrame {
+  init(edge clip: Clip, index: Int, time: Int) {
+    media = clip.media
+    rate = clip.rate
+    art = clip.art
+    frame = clip.sourceOffset + time - clip.position
+    name = clip.title
+    look = clip.look
+    self.index = index
+    self.time = time
+  }
+}
+
+extension Studio {
+  @discardableResult func applyPrecision(_ edit: PrecisionEdit, value: Int) -> Bool {
+    guard edit.valid(in: self), edit.limits.contains(value), value != edit.value else {
+      return false
+    }
+    let success: Bool
+    if edit.tool.audio {
+      let owner = edit.tool.cross ? edit.left! : edit.index
+      let kind: FadeKind = edit.tool.cross ? .crossfade : edit.tool.leading ? .fadeIn : .fadeOut
+      success = setFade(id: clips[owner].id, kind: kind, frames: value)
+    } else {
+      if edit.tool.roll, let a = edit.left, let b = edit.right {
+        success = EJCutRoll(
+          timeline, revision, UInt64(clips[a].id), UInt64(clips[b].id), Int64(value))
+      } else {
+        success = EJCutEdge(timeline, revision, UInt64(edit.id), edit.tool.leading, Int64(value))
+      }
+      if success { refresh() }
+    }
+    guard success else { return false }
+    let edge = edit.tool.audio ? edit.boundary : value
+    seek(Double(edit.tool.leading ? edge : edge - 1) / rate.fps, preferring: edit.index)
+    return true
+  }
+
+  @discardableResult func ripple(_ range: ClipRange, allLayers: Bool) -> Bool {
+    guard range.valid(in: self),
+      EJCutRipple(
+        timeline, revision, UInt64(range.id),
+        Int64(range.frames.lowerBound - clips[range.index].position),
+        Int64(range.frames.count), allLayers)
+    else { return false }
+    refresh()
+    let position = range.frames.lowerBound
+    seek(
+      Double(position) / rate.fps, preferring: lookup.hit(position, in: clips, layer: range.layer))
+    return true
+  }
+
+  /// A gap is a lane property. The other lane can still be playing.
+  func gap(on layer: Int, at frame: Int) -> Range<Int>? {
+    guard (0...1).contains(layer), frame >= 0 else { return nil }
+    let pair = lookup.neighbors(at: frame, in: clips, layer: layer)
+    let start = pair.before.map { clips[$0].end } ?? 0
+    guard start <= frame, let after = pair.after else { return nil }
+    return start..<clips[after].position
+  }
+
+  @discardableResult func closeGap(on layer: Int, at frame: Int) -> Bool {
+    guard let gap = gap(on: layer, at: frame),
+      EJCutCloseGap(timeline, revision, Int32(layer), Int64(gap.lowerBound), Int64(gap.count))
+    else { return false }
+    refresh()
+    let start = gap.lowerBound
+    seek(Double(start) / rate.fps, preferring: lookup.hit(start, in: clips, layer: layer))
+    return true
+  }
+}

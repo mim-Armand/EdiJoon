@@ -94,11 +94,11 @@ actor MediaComposer {
       } else {
         video = nil
       }
-      if source.hasAudio {
+      if let time = source.audioTimeRange {
         guard let track = try await asset.loadTracks(withMediaType: .audio).first else {
           throw CompositionError.missingTrack(source.name)
         }
-        audio = Track(id: track.trackID, available: try await track.load(.timeRange), geometry: nil)
+        audio = Track(id: track.trackID, available: time, geometry: nil)
       } else {
         audio = nil
       }
@@ -114,9 +114,14 @@ actor MediaComposer {
     let geometry: VideoGeometry?
     let look: VideoLook
     let gain: Float
+    let fadeIn: CMTime
+    let fadeOut: CMTime
     var target: CMTimeRange { segment.timeMapping.target }
 
-    init?(_ clip: Clip, track: Track, frames: Range<Int>, source: MediaSource) {
+    init?(
+      _ clip: Clip, track: Track, frames: Range<Int>, source: MediaSource,
+      fadeIn: Int = 0, fadeOut: Int = 0
+    ) {
       // Offsets are measured on the project grid, even for mixed-rate media.
       // Keep source and destination durations equal to preserve playback speed.
       let offset = clip.sourceOffset + frames.lowerBound - clip.position
@@ -131,6 +136,41 @@ actor MediaComposer {
       geometry = track.geometry
       look = clip.look
       gain = Float(min(2, max(0, clip.gain)))
+      // A short or delayed soundtrack can be shorter than the picture. Fit
+      // both ramps to the samples actually present without overlapping them.
+      let lengths = clip.rate.time(fadeIn + fadeOut)
+      if lengths > available.duration {
+        let first = CMTimeMultiplyByFloat64(
+          available.duration, multiplier: Double(fadeIn) / Double(fadeIn + fadeOut))
+        self.fadeIn = first
+        self.fadeOut = available.duration - first
+      } else {
+        self.fadeIn = clip.rate.time(fadeIn)
+        self.fadeOut = clip.rate.time(fadeOut)
+      }
+    }
+
+    func mix(into input: AVMutableAudioMixInputParameters, bus: Int) {
+      let volume = min(1, gain - Float(bus))
+      if fadeIn > .zero {
+        input.setVolumeRamp(
+          fromStartVolume: 0, toEndVolume: volume,
+          timeRange: CMTimeRange(start: target.start, duration: fadeIn))
+      }
+      // Explicitly hold the gain between ramps. A single volume point can
+      // interpolate toward the next clip's fade-in through this whole shot.
+      let holdStart = target.start + fadeIn
+      let holdEnd = target.end - fadeOut
+      if holdStart < holdEnd {
+        input.setVolumeRamp(
+          fromStartVolume: volume, toEndVolume: volume,
+          timeRange: CMTimeRange(start: holdStart, end: holdEnd))
+      }
+      if fadeOut > .zero {
+        input.setVolumeRamp(
+          fromStartVolume: volume, toEndVolume: 0,
+          timeRange: CMTimeRange(start: target.end - fadeOut, duration: fadeOut))
+      }
     }
   }
 
@@ -173,15 +213,7 @@ actor MediaComposer {
         pictures.append(edit)
       }
     }
-    var sound: [Int: [Edit]] = [:]
-    for clip in clips.sorted(by: { $0.position < $1.position }) {
-      try Task.checkCancellation()
-      if let media = clip.media, let track = sources[media.id]?.audio,
-        let edit = Edit(clip, track: track, frames: clip.position..<clip.end, source: media)
-      {
-        sound[clip.layer, default: []].append(edit)
-      }
-    }
+    let sound = try audioEdits(clips, sources: sources)
     guard !pictures.isEmpty || !sound.isEmpty else { throw CompositionError.invalidTimeline }
     let video = try makeVideo(
       pictures, in: asset, until: end, size: format?.size, rate: rate, exporting: exporting)
@@ -191,6 +223,52 @@ actor MediaComposer {
       throw CompositionError.invalidTimeline
     }
     return MediaComposition(asset: frozen, videoComposition: video, audioMix: audio)
+  }
+
+  /// Extend only the audio source ranges into their spare handles. Reuse at
+  /// most two tracks per lane for overlapping audio and abutting fade ramps.
+  private func audioEdits(_ clips: [Clip], sources: [UUID: Tracks]) throws -> [Int: [Edit]] {
+    var sound: [Int: [Edit]] = [:]
+    for (layer, shots) in Dictionary(grouping: clips.filter(\.hasAudio), by: \.layer) {
+      let lane = shots.sorted { $0.position < $1.position }
+      var incoming = 0
+      var lead = 0
+      for i in lane.indices {
+        try Task.checkCancellation()
+        let clip = lane[i]
+        var outgoing = 0
+        var nextLead = 0
+        if clip.crossfade > 0, i + 1 < lane.count, lane[i + 1].position == clip.end {
+          let next = lane[i + 1]
+          outgoing = min(clip.crossfade, clip.crossfadeLimit(into: next))
+          nextLead = clip.crossfadeLead(into: next, frames: outgoing)
+        }
+        let frames = (clip.position - lead)..<(clip.end + outgoing - nextLead)
+        if let media = clip.media, let track = sources[media.id]?.audio,
+          let edit = Edit(
+            clip, track: track, frames: frames, source: media,
+            fadeIn: max(incoming, clip.fadeIn), fadeOut: max(outgoing, clip.fadeOut))
+        {
+          var bus = layer
+          if let previous = sound[layer]?.last {
+            // AVAudioMix can carry the preceding level into the next render
+            // buffer at a discontinuity. Start a fade on a silent track so
+            // its initial samples can't inherit the previous clip's gain.
+            let discontinuous = previous.target.end == edit.target.start
+              && ((previous.fadeOut > .zero) != (edit.fadeIn > .zero))
+            if previous.target.end > edit.target.start
+              || (discontinuous && (sound[layer + 2]?.last?.target.end ?? .zero) <= edit.target.start)
+            {
+              bus += 2
+            }
+          }
+          sound[bus, default: []].append(edit)
+        }
+        lead = nextLead
+        incoming = outgoing
+      }
+    }
+    return sound
   }
 
   /// Assign each track once. Repeated insertions would continually shift and
@@ -290,8 +368,15 @@ actor MediaComposer {
         guard !portion.isEmpty else { continue }
         let track = try addTrack(.audio, portion, in: asset, until: end)
         let input = AVMutableAudioMixInputParameters(track: track)
+        var cursor = CMTime.zero
         for edit in portion {
-          input.setVolume(min(1, edit.gain - Float(bus)), at: edit.target.start)
+          // The mixer may start a buffer before the first ramp. Prime the
+          // preceding silence at zero to avoid a full-volume onset spike.
+          if edit.fadeIn > .zero && cursor < edit.target.start {
+            input.setVolume(0, at: cursor)
+          }
+          edit.mix(into: input, bus: bus)
+          cursor = edit.target.end
         }
         parameters.append(input)
       }
