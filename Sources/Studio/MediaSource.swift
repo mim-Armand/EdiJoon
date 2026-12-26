@@ -23,6 +23,8 @@ final class MediaSource: Hashable, @unchecked Sendable {
   let format: VideoFormat?
   var hasVideo: Bool { format != nil }
   let audioTimeRange: CMTimeRange?
+  /// Cached for timeline drawing. Avoid Core Media conversions on each drag.
+  let audioSeconds: Range<Double>
   var hasAudio: Bool { audioTimeRange != nil }
   let duration: Double
   let waveform = Waveform()
@@ -48,6 +50,11 @@ final class MediaSource: Hashable, @unchecked Sendable {
     self.duration = duration
     self.format = format
     self.audioTimeRange = audio
+    if let audio, audio.isValid, !audio.isEmpty, audio.start.isNumeric, audio.end.isNumeric {
+      self.audioSeconds = audio.start.seconds..<audio.end.seconds
+    } else {
+      self.audioSeconds = 0..<0
+    }
   }
 
   /// A byte-for-byte copy has the same tracks, clock and orientation.
@@ -57,6 +64,20 @@ final class MediaSource: Hashable, @unchecked Sendable {
     return MediaSource(
       asset, access: access, duration: duration, format: format, audio: audioTimeRange,
       package: package)
+  }
+
+  private static func audioExtent(of track: AVAssetTrack) async throws -> CMTimeRange {
+    let time = try await track.load(.timeRange)
+    // QuickTime edit lists can put an empty segment inside the advertised
+    // track extent. Use the first and last samples on the asset clock.
+    guard let segments = try? await track.load(.segments), !segments.isEmpty else { return time }
+    guard let first = segments.first(where: { !$0.isEmpty }),
+      let last = segments.last(where: { !$0.isEmpty })
+    else { return .zero }
+    let samples = CMTimeRange(
+      start: first.timeMapping.target.start, end: last.timeMapping.target.end)
+    guard samples.isValid, !samples.isEmpty else { return time }
+    return time.intersection(samples)
   }
 
   static func open(_ url: URL, package: FileAccess? = nil) async throws -> MediaSource {
@@ -76,7 +97,8 @@ final class MediaSource: Hashable, @unchecked Sendable {
     guard !video.isEmpty || !audio.isEmpty else { throw ImportError.unsupported }
     // A movie's sound may start late or stop before the last video frame.
     // Keep the true bounds available to the editor without synchronous I/O.
-    let audioTimeRange = try await audio.first?.load(.timeRange)
+    var audioTimeRange: CMTimeRange?
+    if let track = audio.first { audioTimeRange = try await audioExtent(of: track) }
     var format: VideoFormat?
     if let track = video.first { format = try await VideoFormat.load(track) }
     return MediaSource(

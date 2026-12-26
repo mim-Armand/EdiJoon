@@ -3,6 +3,33 @@ import Testing
 
 @testable import StudioApp
 
+@Test @MainActor func precisionStaysOnTheCutDuringLoopsAndRejectsOtherProjects() throws {
+  let studio = Studio(motion: true, independent: true)
+  let other = Studio(motion: true, independent: true)
+  for target in [studio, other] {
+    target.seek(5, preferring: 1)
+    target.split()
+  }
+  let edit = try #require(PrecisionEdit(.rollIn, index: studio.selected, in: studio))
+  #expect(!edit.valid(in: other))
+  #expect(edit.frames(at: 152, in: other).incoming == nil)
+  #expect(!other.applyPrecision(edit, value: 152))
+  let skim = Skimmer()
+  skim.zoom(48)
+  skim.center(0)
+  let start = try #require(edit.loop(in: studio, seconds: 5)).lowerBound
+  studio.seek(Double(start) / studio.rate.fps)
+  skim.revealEdge(edit, in: studio)
+  let viewport = skim.viewport
+  let cut = Double(edit.boundary) / Double(studio.lookup.end)
+  #expect(abs(viewport.offset + 0.5 / viewport.zoom - cut) < 0.00001)
+  #expect(studio.applyPrecision(edit, value: 151))
+  let nudged = try #require(PrecisionEdit(.rollIn, index: edit.index, in: studio))
+  studio.seek(Double(start + 1) / studio.rate.fps)
+  skim.revealEdge(nudged, in: studio)
+  #expect(skim.viewport == viewport)
+}
+
 @Test func previewAndCommitARollUseTheSameFramesAndOnlyOneUndo() throws {
   let studio = Studio(motion: true, independent: true)
   studio.seek(5, preferring: 1)
@@ -72,6 +99,41 @@ import Testing
   #expect(studio.clips[0].crossfade == 0 && studio.lookup.end == 50)
   studio.undo()
   #expect(studio.lookup.end == 60 && studio.clips.count == 1)
+}
+
+@Test @MainActor func rangeLookPreservesSoundOrWarnsAboutTheConflictingEdge() async throws {
+  let studio = Studio(independent: true)
+  try studio.importMedia([try await MediaFixtures.movie()])
+  let id = studio.clips[0].id
+  #expect(studio.setFade(id: id, kind: .fadeIn, frames: 15))
+  #expect(studio.setFade(id: id, kind: .fadeOut, frames: 15))
+  let map = Skimmer().map(studio, .tandem, width: 600)
+  let layout = RailLayout(design: .tandem, width: 600, height: 180, independent: true)
+  func selection(_ frames: Range<Int>) throws -> ClipRange {
+    var range = try #require(
+      ClipRange(
+        point: CGPoint(x: map.x(Double(frames.lowerBound) + 0.5), y: layout.rect(.video, 0).midY),
+        layout: layout, map: map, studio: studio))
+    range.tip = frames.upperBound - 1
+    return range
+  }
+  let original = studio.clips
+  for frames in [10..<20, 40..<50] {
+    studio.seek(Double(frames.lowerBound == 10 ? 10 : 50) / studio.rate.fps)
+    studio.split()
+    #expect(studio.clips == original)
+    let range = try selection(frames)
+    #expect(studio.dividesFade(range))
+    #expect(!studio.editRange(.look(.mono), range))
+    #expect(range.valid(in: studio) && studio.clips == original)
+  }
+  let clear = try selection(15..<45)
+  #expect(!studio.dividesFade(clear))
+  #expect(studio.editRange(.look(.mono), clear))
+  #expect(studio.clips.first(where: { $0.position == 0 })?.fadeIn == 15)
+  #expect(studio.clips.first(where: { $0.end == 60 })?.fadeOut == 15)
+  studio.undo()
+  #expect(studio.clips == original)
 }
 
 @Test @MainActor func auditionLoopsAnExactIntervalOnOnePlayerItemAndCanBeInterrupted() async throws

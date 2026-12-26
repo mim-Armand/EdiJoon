@@ -174,6 +174,7 @@ enum RangeEdge: Equatable { case start, end }
 /// The anchor and the inclusive pointer frame belong to a single clip. Store
 /// the result as a half-open project range, just like the edit engine.
 struct ClipRange: Equatable {
+  let projectID: UUID
   let id: Int
   let index: Int
   let revision: UInt64
@@ -209,6 +210,7 @@ struct ClipRange: Equatable {
     let frame = map.frame(at: point.x)
     guard let i = row.target(at: frame, in: studio.clips) else { return nil }
     let clip = studio.clips[i]
+    projectID = studio.projectID
     index = i
     id = clip.id
     revision = studio.revision
@@ -226,7 +228,8 @@ struct ClipRange: Equatable {
   }
 
   func valid(in studio: Studio) -> Bool {
-    revision == studio.revision && studio.clips.indices.contains(index)
+    projectID == studio.projectID && revision == studio.revision
+      && studio.clips.indices.contains(index)
       && studio.clips[index].id == id
   }
 }
@@ -439,6 +442,15 @@ struct LayerDrop: Equatable {
     let centerFrame = (Double(studio.playheadFrame) + 0.5) / (studio.duration * studio.rate.fps)
     if centerFrame < viewport.offset || centerFrame >= viewport.offset + 1 / viewport.zoom {
       center(centerFrame)
+    }
+  }
+  /// Audition can start many seconds away from a magnified cut. Recenter
+  /// only if the revised edge would be outside the user's current viewport.
+  func revealEdge(_ edit: PrecisionEdit, in studio: Studio) {
+    guard edit.valid(in: studio), studio.lookup.end > 0 else { return }
+    let fraction = Double(edit.boundary) / Double(studio.lookup.end)
+    if fraction < viewport.offset || fraction > viewport.offset + 1 / viewport.zoom {
+      center(fraction)
     }
   }
   func center(_ fraction: Double) {
@@ -720,8 +732,9 @@ struct LayerDrop: Equatable {
       guard let d = drag, d.revision == studio.revision, let pt = location, bounds.contains(pt)
       else { return }
       if studio.independent {
-        guard let drop = LayerDrop(
-          drag: d, point: pt, layout: layout, scale: scale, studio: studio, skim: self)
+        guard
+          let drop = LayerDrop(
+            drag: d, point: pt, layout: layout, scale: scale, studio: studio, skim: self)
         else { return }
         if drop.allowed {
           studio.place(id: d.id, layer: drop.layer, at: drop.position)

@@ -76,7 +76,7 @@ struct SnapIndex {
   /// marks in source time avoids duplicating them for every use of a recording.
   func nearest(
     _ frame: Int, within limits: ClosedRange<Int>, map: TimelineMap, studio: Studio,
-    marks: [Int: [Int]]
+    marks: [Int: [Int]], includePlayhead: Bool = true
   ) -> Match? {
     let x = map.x(Double(frame))
     var result: Match?
@@ -88,7 +88,7 @@ struct SnapIndex {
       guard distance <= 8, distance < (result?.distance ?? .infinity) else { return }
       result = Match(frame: target, distance: distance)
     }
-    consider(studio.playheadFrame)
+    if includePlayhead { consider(studio.playheadFrame) }
     let probe = min(limits.upperBound, max(limits.lowerBound, frame))
     let i = edges.firstIndexAtOrAbove(probe) { $0 }
     if i > 0 { consider(edges[i - 1]) }
@@ -181,11 +181,27 @@ extension Skimmer {
 
   func snappedBoundary(
     _ frame: Int, within limits: ClosedRange<Int>, excluding ids: Set<Int>, map: TimelineMap,
-    studio: Studio
+    studio: Studio, from origin: Int? = nil
   ) -> Int? {
     guard snapEnabled else { return nil }
+    var eligible = limits
+    var includePlayhead = true
+    if let origin {
+      // A clamped gesture must reach the source limit. A nearby marker
+      // must never turn an extension into a trim or vice versa.
+      guard frame != origin, frame > limits.lowerBound, frame < limits.upperBound else {
+        return nil
+      }
+      eligible =
+        frame > origin ? (origin + 1)...limits.upperBound : limits.lowerBound...(origin - 1)
+      // Entering trim mode parks on IN or OUT (the last included frame).
+      // That automatic preview is not an independent alignment target.
+      includePlayhead = studio.playheadFrame != origin && studio.playheadFrame != origin - 1
+    }
     return snapTargets(studio, length: 0, excluding: ids)
-      .nearest(frame, within: limits, map: map, studio: studio, marks: snapMarks)?.frame
+      .nearest(
+        frame, within: eligible, map: map, studio: studio, marks: snapMarks,
+        includePlayhead: includePlayhead)?.frame
   }
 
   func snappedPlacement(

@@ -87,7 +87,7 @@ struct PrecisionControls: View {
           Button("Close gap after · \(gap.count)f") { closeGap(clip.layer, gap.lowerBound) }
         }
       }
-      if clip.hasAudio {
+      if clip.hasAudio && !clip.audioFrames.isEmpty {
         Section("Sound") {
           choices([.fadeIn, .fadeOut, .crossIn, .crossOut])
           if edit.tool.audio {
@@ -139,14 +139,20 @@ struct PrecisionControls: View {
       IconKey("minus", "Decrease by one frame", hit: compact && short ? 28 : 40) {
         commit(edit.value - 1)
       }
-      .disabled(edit.value <= edit.limits.lowerBound).keyboardShortcut(.leftArrow, modifiers: [])
+      .disabled(edit.value <= edit.limits.lowerBound)
+      #if os(iOS)
+        .keyboardShortcut(.leftArrow, modifiers: [])
+      #endif
       Text(value).font(.system(size: 13, weight: .semibold, design: .monospaced))
         .lineLimit(1).minimumScaleFactor(0.7).frame(width: short && compact ? 62 : 86)
         .foregroundStyle(proposed == edit.value ? Color.white : accent)
       IconKey("plus", "Increase by one frame", hit: compact && short ? 28 : 40) {
         commit(edit.value + 1)
       }
-      .disabled(edit.value >= edit.limits.upperBound).keyboardShortcut(.rightArrow, modifiers: [])
+      .disabled(edit.value >= edit.limits.upperBound)
+      #if os(iOS)
+        .keyboardShortcut(.rightArrow, modifiers: [])
+      #endif
     }.background(.white.opacity(0.07), in: .rect(cornerRadius: 10))
   }
 

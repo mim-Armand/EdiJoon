@@ -18,7 +18,8 @@ struct Proposal: Codable, Equatable {
     let clip = studio.clips[index]
     switch action {
     case .trim, .split:
-      return value >= 1 && value.rounded() == value && value < Double(clip.frames)
+      guard value >= 1, value.rounded() == value, value < Double(clip.frames) else { return false }
+      return action != .split || !studio.dividesFade(index: index, at: clip.position + Int(value))
     case .volume: return clip.hasAudio && (0...2).contains(value) && value != clip.gain
     case .move:
       if let layer {

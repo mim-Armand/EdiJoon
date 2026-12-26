@@ -1,4 +1,3 @@
-import CoreMedia
 import CutCore
 import Foundation
 
@@ -13,20 +12,30 @@ extension Clip {
 
   /// Express the track in the same integer grid as a clip. The last frame
   /// can contain a partial buffer, just like the last frame of an import.
-  private var availableAudio: Range<Int> {
+  func availableAudio(wholeFrames: Bool = false) -> Range<Int> {
     guard let media else { return 0..<Int(sourceFrames) }
-    guard let time = media.audioTimeRange, time.isValid, !time.isEmpty,
-      time.start.isNumeric, time.end.isNumeric
-    else { return 0..<0 }
+    let time = media.audioSeconds
+    guard !time.isEmpty else { return 0..<0 }
     let maximum = Double(sourceFrames)
-    let first = min(maximum, max(0, floor(time.start.seconds * rate.fps + 1e-7)))
-    let last = min(maximum, max(first, ceil(time.end.seconds * rate.fps - 1e-7)))
+    let start = time.lowerBound * rate.fps
+    let end = time.upperBound * rate.fps
+    let first = min(maximum, max(0, wholeFrames ? ceil(start - 1e-7) : floor(start + 1e-7)))
+    let last = min(maximum, max(first, wholeFrames ? floor(end + 1e-7) : ceil(end - 1e-7)))
     return Int(first)..<Int(last)
   }
 
+  /// The portion of this clip that actually contains sound, on the timeline.
+  /// A video can have a silent head or tail, or expose no audio after trimming.
+  var audioFrames: Range<Int> {
+    let start = sourceOffset
+    let audible = availableAudio().clamped(to: start..<(start + frames))
+    return (position + audible.lowerBound - start)..<(position + audible.upperBound - start)
+  }
+
   private func handles(into next: Clip) -> (before: Int, after: Int) {
-    let left = availableAudio
-    let right = next.availableAudio
+    // Both sources must cover the same complete ramp, sample for sample.
+    let left = availableAudio(wholeFrames: true)
+    let right = next.availableAudio(wholeFrames: true)
     let edge = sourceOffset + frames
     guard left.contains(edge - 1), right.contains(next.sourceOffset) else { return (0, 0) }
     return (
@@ -44,7 +53,45 @@ extension Clip {
 
   func crossfadeLimit(into next: Clip) -> Int {
     let available = handles(into: next)
-    return available.before + available.after
+    return max(
+      0,
+      min(
+        available.before + available.after, audioFrames.count - fadeIn,
+        next.audioFrames.count - next.fadeOut))
+  }
+}
+
+extension Array where Element == Clip {
+  /// The engine sees the source duration, but an audio track can cover only
+  /// part of that time. Shrink impossible ramps in the current transaction,
+  /// before publishing it. Undo and redo retain their own effective values.
+  mutating func constrainFades(in timeline: OpaquePointer) {
+    let revision = EJCutRevision(timeline)
+    var starts = [[Int: Int](), [Int: Int]()]
+    for i in indices {
+      var clip = self[i]
+      guard clip.fadeIn > 0 || clip.fadeOut > 0 || clip.crossfade > 0 else { continue }
+      let duration = clip.audioFrames.count
+      clip.fadeIn = Swift.min(duration, clip.fadeIn)
+      clip.fadeOut = Swift.min(duration - clip.fadeIn, clip.fadeOut)
+      if clip.crossfade > 0 {
+        if starts[0].isEmpty && starts[1].isEmpty {
+          for j in indices { starts[self[j].layer][self[j].position] = j }
+        }
+        // Core already reserves time between neighboring joins. A clip
+        // with a shortened audio span can only touch one of those joins.
+        let next = starts[clip.layer][clip.end]
+        let limit = next.map { clip.crossfadeLimit(into: self[$0]) } ?? 0
+        clip.crossfade = Swift.min(clip.crossfade, limit)
+      }
+      if clip.fadeIn != self[i].fadeIn || clip.fadeOut != self[i].fadeOut
+        || clip.crossfade != self[i].crossfade
+      {
+        let updated = EJCutConstrainFades(timeline, revision, i, clip.audioFades)
+        precondition(updated)
+        self[i] = clip
+      }
+    }
   }
 }
 
@@ -55,22 +102,26 @@ extension Studio {
   }
 
   func fadeLimit(index: Int, kind: FadeKind) -> Int {
-    guard independent, clips.indices.contains(index), clips[index].hasAudio else { return 0 }
+    guard independent, clips.indices.contains(index) else { return 0 }
     let clip = clips[index]
+    let duration = clip.audioFrames.count
+    guard duration > 0 else { return 0 }
     let previous = lookup.hit(clip.position - 1, in: clips, layer: clip.layer)
     let incoming = previous.map { clips[$0].crossfade } ?? 0
     // Reserve the full opposite transition so consecutive ramps never
     // overlap even if a later trim changes which side supplies the handle.
     switch kind {
-    case .fadeIn: return clip.frames - clip.fadeOut - clip.crossfade
-    case .fadeOut: return clip.frames - clip.fadeIn - incoming
+    case .fadeIn: return max(0, duration - clip.fadeOut - clip.crossfade)
+    case .fadeOut: return max(0, duration - clip.fadeIn - incoming)
     case .crossfade:
       guard let index = lookup.hit(clip.end, in: clips, layer: clip.layer) else { return 0 }
       let next = clips[index]
       guard next.hasAudio else { return 0 }
-      return min(
-        clip.frames - clip.fadeIn - incoming, next.frames - next.fadeOut - next.crossfade,
-        clip.crossfadeLimit(into: next))
+      return max(
+        0,
+        min(
+          duration - clip.fadeIn - incoming, next.audioFrames.count - next.fadeOut - next.crossfade,
+          clip.crossfadeLimit(into: next)))
     }
   }
 

@@ -55,6 +55,7 @@ struct SelectionPalette: View {
           }
           .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
           .accessibilityLabel("Ripple delete")
+          .disabled(!studio.independent)
           .help("Delete and close the gap")
           divider
           item("Move", "arrow.up.and.down.and.arrow.left.and.right") { move(range) }

@@ -1,4 +1,5 @@
 import AVFoundation
+import CutCore
 import Testing
 
 @testable import StudioApp
@@ -8,6 +9,102 @@ private func fadeURL(_ ext: String) -> URL {
     ProcessInfo.processInfo.environment["EDIJOON_SCRATCH"]
     .map { URL(fileURLWithPath: $0, isDirectory: true) } ?? FileManager.default.temporaryDirectory
   return root.appendingPathComponent(UUID().uuidString).appendingPathExtension(ext)
+}
+
+/// Preserve all 60 picture frames but provide audio only on frames 9..<45.
+private func movieWithShortSoundtrack(at url: URL) async throws -> MediaSource {
+  let source = try await MediaFixtures.movie()
+  let asset = AVMutableComposition()
+  for type in [AVMediaType.video, .audio] {
+    let tracks = try await source.asset.loadTracks(withMediaType: type)
+    let track = try #require(tracks.first)
+    let output = try #require(
+      asset.addMutableTrack(withMediaType: type, preferredTrackID: kCMPersistentTrackID_Invalid))
+    let frames = type == .audio ? 9..<45 : 0..<60
+    let rate = FrameRate.standard
+    let range = CMTimeRange(start: rate.time(frames.lowerBound), end: rate.time(frames.upperBound))
+    try output.insertTimeRange(range, of: track, at: range.start)
+  }
+  let writer = try #require(
+    AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetPassthrough))
+  try await writer.export(to: url, as: .mov)
+  return try await MediaSource.open(url)
+}
+
+@Test func shortSoundtrackFadesTrackActualAudibleFramesAndClearOnSilentTrims() async throws {
+  let url = fadeURL("mov")
+  defer { try? FileManager.default.removeItem(at: url) }
+  let source = try await movieWithShortSoundtrack(at: url)
+  let studio = Studio(independent: true)
+  try studio.importMedia([source])
+  let id = studio.clip.id
+  try #require(studio.clip.audioFrames == 9..<45)
+  #expect(PrecisionEdit(.fadeIn, index: 0, in: studio)?.boundary == 9)
+  #expect(PrecisionEdit(.fadeOut, index: 0, in: studio)?.boundary == 45)
+  #expect(studio.fadeLimit(id: id, kind: .fadeIn) == 36)
+  try #require(studio.setFade(id: id, kind: .fadeIn, frames: 12))
+  #expect(studio.fadeLimit(id: id, kind: .fadeOut) == 24)
+  #expect(!studio.setFade(id: id, kind: .fadeOut, frames: 25))
+  try #require(studio.setFade(id: id, kind: .fadeOut, frames: 6))
+  let edit = try await MediaComposer().build(studio.clips, format: studio.format)
+  let peaks = try await fadePeaks(edit.asset, mix: edit.audioMix)
+  try #require(peaks[27] > 0.05)
+  #expect(abs(peaks[14] / peaks[27] - 0.5) < 0.12)
+  #expect(abs(peaks[42] / peaks[27] - 0.5) < 0.12)
+  let trim = try #require(PrecisionEdit(.start, index: 0, in: studio))
+  try #require(studio.applyPrecision(trim, value: 45))
+  #expect(studio.clip.audioFrames.isEmpty)
+  #expect(PrecisionEdit(.fadeIn, index: 0, in: studio) == nil)
+  #expect(studio.clip.fadeIn == 0 && studio.clip.fadeOut == 0)
+  #expect(!studio.setFade(id: id, kind: .fadeIn, frames: 1))
+  studio.undo()
+  #expect(studio.clip.fadeIn == 12 && studio.clip.fadeOut == 6)
+  try #require(studio.place(id: id, layer: 0, at: 7))
+  #expect(studio.clip.audioFrames == 16..<52)
+}
+
+@Test func rollAndRestoreConstrainCrossfadesInTheCurrentUndoStep() async throws {
+  let url = fadeURL("mov")
+  defer { try? FileManager.default.removeItem(at: url) }
+  let source = try await movieWithShortSoundtrack(at: url)
+  let studio = Studio(independent: true)
+  try studio.importMedia([source])
+  studio.seek(1)
+  studio.split()
+  let left = studio.clips[0].id
+  let right = studio.clips[1].id
+  try #require(studio.setFade(id: left, kind: .fadeIn, frames: 9))
+  try #require(studio.setFade(id: right, kind: .fadeOut, frames: 3))
+  #expect(studio.fadeLimit(id: left, kind: .crossfade) == 12)
+  try #require(studio.setFade(id: left, kind: .crossfade, frames: 12))
+  let roll = try #require(PrecisionEdit(.rollOut, index: 0, in: studio))
+  try #require(studio.applyPrecision(roll, value: 40))
+  #expect(studio.revision == roll.revision + 1)
+  #expect(studio.clips[1].audioFrames == 40..<45)
+  #expect(studio.clips[0].crossfade == 2)
+  #expect(EJCutFades(studio.timeline, 0).crossfade == 2)
+  studio.undo()
+  #expect(studio.clips[0].crossfade == 12)
+  studio.redo()
+  #expect(studio.snapshotForSaving().clips[0].crossfade == 2)
+
+  // A compatible replacement can keep the original picture length but
+  // have less sound than the archived transition requested.
+  let saved = studio.snapshotForSaving()
+  var clips = saved.clips
+  clips[0].crossfade = 12
+  try studio.restore(
+    ProjectSnapshot(
+      clips: clips, format: saved.format, playhead: saved.playhead, selected: saved.selected,
+      unmuteGains: saved.unmuteGains))
+  #expect(!studio.canUndo && studio.clips[0].crossfade == 2)
+  #expect(EJCutFades(studio.timeline, 0).crossfade == 2)
+  let next = try #require(PrecisionEdit(.rollOut, index: 0, in: studio))
+  try #require(studio.applyPrecision(next, value: 48))
+  #expect(studio.clips[0].crossfade == 0 && studio.clips[1].fadeOut == 0)
+  #expect(studio.clips[1].audioFrames.isEmpty)
+  studio.undo()
+  #expect(studio.clips[0].crossfade == 2 && studio.clips[1].fadeOut == 3)
 }
 
 @Test func fadeLimitsFollowOneSidedHandlesAndReplaceConflictingEdgesInOneUndo() async throws {

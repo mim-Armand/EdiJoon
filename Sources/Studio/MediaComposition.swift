@@ -136,17 +136,18 @@ actor MediaComposer {
       geometry = track.geometry
       look = clip.look
       gain = Float(min(2, max(0, clip.gain)))
-      // A short or delayed soundtrack can be shorter than the picture. Fit
-      // both ramps to the samples actually present without overlapping them.
-      let lengths = clip.rate.time(fadeIn + fadeOut)
-      if lengths > available.duration {
-        let first = CMTimeMultiplyByFloat64(
-          available.duration, multiplier: Double(fadeIn) / Double(fadeIn + fadeOut))
-        self.fadeIn = first
-        self.fadeOut = available.duration - first
+      // Match the displayed frame boundaries, clipping just the outermost
+      // samples of partial frames. Never rescale a crossfade because a ramp
+      // on the opposite end starts late or finishes early.
+      if fadeIn == 0 && fadeOut == 0 {
+        self.fadeIn = .zero
+        self.fadeOut = .zero
       } else {
-        self.fadeIn = clip.rate.time(fadeIn)
-        self.fadeOut = clip.rate.time(fadeOut)
+        let audio = clip.availableAudio().clamped(to: offset..<(offset + frames.count))
+        let firstEnd = clip.rate.time(audio.lowerBound + fadeIn)
+        let lastStart = clip.rate.time(audio.upperBound - fadeOut)
+        self.fadeIn = min(available.duration, max(.zero, firstEnd - available.start))
+        self.fadeOut = min(available.duration - self.fadeIn, max(.zero, available.end - lastStart))
       }
     }
 
@@ -254,10 +255,12 @@ actor MediaComposer {
             // AVAudioMix can carry the preceding level into the next render
             // buffer at a discontinuity. Start a fade on a silent track so
             // its initial samples can't inherit the previous clip's gain.
-            let discontinuous = previous.target.end == edit.target.start
+            let discontinuous =
+              previous.target.end == edit.target.start
               && ((previous.fadeOut > .zero) != (edit.fadeIn > .zero))
             if previous.target.end > edit.target.start
-              || (discontinuous && (sound[layer + 2]?.last?.target.end ?? .zero) <= edit.target.start)
+              || (discontinuous
+                && (sound[layer + 2]?.last?.target.end ?? .zero) <= edit.target.start)
             {
               bus += 2
             }

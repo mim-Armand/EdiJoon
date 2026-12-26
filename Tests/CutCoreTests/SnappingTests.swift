@@ -148,3 +148,73 @@ import Testing
   editor.cancel()
   preview.cancel()
 }
+
+@Test @MainActor func trimSnappingCannotReverseAnEditOrPullItOffTheLimit() {
+  let r = SnapRoom(width: 690)
+  let s = r.studio
+  s.seek(299 / Studio.fps)
+  func result(_ frame: Int, from start: Int, within bounds: ClosedRange<Int>) -> Int {
+    r.skim.snappedBoundary(
+      frame, within: bounds, excluding: [3], map: r.map, studio: s, from: start) ?? frame
+  }
+  #expect(result(300, from: 300, within: 256...300) == 300)
+  #expect(result(300, from: 298, within: 256...300) == 300)
+  #expect(result(301, from: 300, within: 256...345) == 301)
+  #expect(result(297, from: 300, within: 256...345) == 297)
+  r.skim.mark(s.clips[2], at: 43)  // The mark at 298 lies behind an extension.
+  #expect(result(301, from: 300, within: 256...345) == 301)
+  #expect(result(297, from: 300, within: 256...345) == 298)
+  #expect(result(296, from: 300, within: 296...345) == 296)
+}
+
+@Test @MainActor func onlyVisibleAlternateGripsCanTakeTheDrag() {
+  let r = SnapRoom(width: 690)
+  let row = r.layout.rect(.video, 0)
+  func grip(_ frame: Int) -> PrecisionGrip {
+    PrecisionGrip(frame: frame, map: r.map, row: row)
+  }
+  let active = grip(0)
+  #expect(active.guide == 0 && active.center == 10)
+  #expect(grip(690).guide == 690 && grip(690).center == 680)
+  let hidden = grip(37)
+  #expect(!hidden.hit(CGPoint(x: hidden.center, y: row.midY), beside: active))
+  let other = grip(42)
+  #expect(!other.hit(CGPoint(x: 29, y: row.midY), beside: active))
+  #expect(!other.hit(CGPoint(x: 42, y: r.layout.rect(.audio, 0).midY), beside: active))
+  #expect(other.hit(CGPoint(x: 42, y: row.midY), beside: active))
+}
+
+@Test func crossfadeGripFollowsTheAudibleOverlapFromEitherSideOfTheCut() throws {
+  let studio = Studio(motion: true, independent: true)
+  for (before, after) in [(0, 10), (10, 0), (10, 10), (5, 17), (17, 5)] {
+    let clips = [
+      Clip(
+        id: 1, art: 0, title: "A", duration: 3, gain: 1,
+        sourceStart: Double(60 - after) / Studio.fps),
+      Clip(
+        id: 2, art: 1, title: "B", duration: 3, gain: 1,
+        sourceStart: Double(before) / Studio.fps, position: 90),
+    ]
+    try studio.restore(
+      ProjectSnapshot(
+        clips: clips, format: nil, playhead: 90, selected: 1, unmuteGains: [1, 1]))
+    for tool in [PrecisionTool.crossIn, .crossOut] {
+      let edit = try #require(PrecisionEdit(tool, index: tool.leading ? 1 : 0, in: studio))
+      #expect(edit.limits.upperBound == before + after)
+      let sign = before > after ? -1 : 1
+      for duration in edit.limits {
+        let fade = FadeGeometry(edit, duration: duration, studio: studio)
+        let first = 90 - clips[0].crossfadeLead(into: clips[1], frames: duration)
+        #expect(fade.frames == first..<(first + duration))
+        #expect(fade.handle == (sign < 0 ? first : first + duration))
+        #expect(fade.duration(movingBy: 0) == duration)
+        for step in [-1, 1] {
+          let length = fade.duration(movingBy: sign * step)
+          let moved = FadeGeometry(edit, duration: length, studio: studio)
+          let reach = min(max(before, after), max(0, abs(fade.handle - 90) + step))
+          #expect(moved.handle == 90 + sign * reach)
+        }
+      }
+    }
+  }
+}

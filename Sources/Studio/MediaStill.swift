@@ -213,29 +213,64 @@ struct MediaStill: View {
   var fill = false
   var look: VideoLook = .original
   var rate: FrameRate = .standard
+  var trackingEdge = false
   @State private var loaded: (key: StillKey, image: CGImage)?
+  @State private var requests: AsyncStream<StillKey>.Continuation?
 
   var body: some View {
     let key = StillKey(source: source.id, frame: frame, quality: quality, look: look, rate: rate)
+    // A drag owns one decoder request and one pending frame per monitor. Drop
+    // intermediate positions, never cancel a slow decode on every pointer move.
+    let session =
+      trackingEdge
+      ? StillKey(source: source.id, frame: -1, quality: quality, look: look, rate: rate) : key
     GeometryReader { geo in
       ZStack {
         Color.black
-        if let loaded, loaded.key == key {
+        if let loaded,
+          loaded.key == key
+            || (trackingEdge && loaded.key.source == key.source
+              && loaded.key.look == key.look && loaded.key.rate == key.rate)
+        {
           Image(decorative: loaded.image, scale: 1).resizable()
             .aspectRatio(contentMode: fill || quality == .thumbnail ? .fill : .fit)
             .frame(width: geo.size.width, height: geo.size.height)
+          if loaded.key != key {
+            Image(systemName: "clock").font(.caption).padding(6)
+              .background(.black.opacity(0.6), in: .circle).padding(8)
+              .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+              .accessibilityLabel("Updating frame")
+          }
         } else if !source.hasVideo {
           Image(systemName: "waveform").foregroundStyle(.secondary)
         }
       }.clipped()
     }
-    .task(id: key, priority: quality.priority) {
-      guard source.hasVideo, loaded?.key != key,
-        let image = await StillFrames.shared.image(
-          source: source, frame: frame, quality: quality, look: look, rate: rate),
-        !Task.isCancelled
-      else { return }
-      loaded = (key, image)
+    .onChange(of: key) { if trackingEdge { requests?.yield(key) } }
+    .task(id: session, priority: quality.priority) {
+      guard source.hasVideo else { return }
+      if !trackingEdge {
+        await decode(key)
+        return
+      }
+      let (frames, sink) = AsyncStream<StillKey>.makeStream(bufferingPolicy: .bufferingNewest(1))
+      requests = sink
+      sink.yield(key)
+      for await next in frames {
+        guard !Task.isCancelled else { return }
+        guard next.source == key.source, next.look == key.look, next.rate == key.rate else {
+          continue
+        }
+        await decode(next)
+      }
     }
+  }
+
+  private func decode(_ key: StillKey) async {
+    guard loaded?.key != key else { return }
+    let image = await StillFrames.shared.image(
+      source: source, frame: key.frame, quality: key.quality, look: key.look, rate: key.rate)
+    guard !Task.isCancelled else { return }
+    loaded = image.map { (key, $0) }
   }
 }

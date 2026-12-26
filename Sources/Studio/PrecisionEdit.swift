@@ -21,6 +21,7 @@ enum PrecisionTool: String, CaseIterable {
 }
 
 struct PrecisionEdit: Equatable {
+  let projectID: UUID
   let revision: UInt64
   let index: Int
   let id: Int
@@ -39,13 +40,20 @@ struct PrecisionEdit: Equatable {
     let clip = clips[index]
     self.tool = tool
     self.index = index
+    projectID = studio.projectID
     revision = studio.revision
     id = clip.id
     layer = clip.layer
     let neighbors = studio.lookup.neighbors(at: clip.position - 1, in: clips, layer: clip.layer)
     let previous = neighbors.before
     let next = studio.lookup.neighbors(at: clip.position, in: clips, layer: clip.layer).after
-    boundary = tool.leading ? clip.position : clip.end
+    if tool == .fadeIn || tool == .fadeOut {
+      let audio = clip.audioFrames
+      guard !audio.isEmpty else { return nil }
+      boundary = tool.leading ? audio.lowerBound : audio.upperBound
+    } else {
+      boundary = tool.leading ? clip.position : clip.end
+    }
     left = tool.leading ? previous.flatMap { clips[$0].end == clip.position ? $0 : nil } : index
     right = tool.leading ? index : next.flatMap { clips[$0].position == clip.end ? $0 : nil }
     if tool.roll || tool.cross {
@@ -58,7 +66,9 @@ struct PrecisionEdit: Equatable {
         let upper = min(b.end - 1, a.position + Int(a.sourceFrames) - a.sourceOffset)
         limits = lower...upper
       } else {
-        guard a.hasAudio, b.hasAudio else { return nil }
+        guard a.hasAudio, b.hasAudio, a.audioFrames.contains(boundary - 1),
+          b.audioFrames.contains(boundary)
+        else { return nil }
         value = a.crossfade
         limits = 0...studio.fadeLimit(index: left, kind: .crossfade)
       }
@@ -81,8 +91,11 @@ struct PrecisionEdit: Equatable {
   }
 
   func valid(in studio: Studio) -> Bool {
-    revision == studio.revision && studio.clips.indices.contains(index)
+    projectID == studio.projectID && revision == studio.revision
+      && studio.clips.indices.contains(index)
       && studio.clips[index].id == id
+      && (left.map(studio.clips.indices.contains) ?? true)
+      && (right.map(studio.clips.indices.contains) ?? true)
   }
 
   func loop(in studio: Studio, seconds: Double) -> Range<Int>? {
@@ -120,6 +133,29 @@ extension ReelFrame {
 }
 
 extension Studio {
+  /// A range look or gain splits the clip at each interior boundary. Preserve
+  /// the entire audible ramp on its original fragment, including any silent
+  /// picture frames between a clip edge and the start or end of its audio.
+  func dividesFade(_ range: ClipRange) -> Bool {
+    guard range.valid(in: self) else { return false }
+    return dividesFade(index: range.index, at: range.frames.lowerBound)
+      || dividesFade(index: range.index, at: range.frames.upperBound)
+  }
+
+  func dividesFade(index: Int, at edge: Int) -> Bool {
+    let clip = clips[index]
+    guard independent, clip.position < edge, edge < clip.end else { return false }
+    let previous = lookup.hit(clip.position - 1, in: clips, layer: clip.layer)
+    let incoming = previous.map { clips[$0].crossfade } ?? 0
+    // Both fragments have to reserve the whole transition, even when the
+    // current source handles bias most of the overlap towards one side.
+    let start =
+      clip.fadeIn > 0 ? clip.audioFrames.lowerBound + clip.fadeIn : clip.position + incoming
+    let end =
+      clip.fadeOut > 0 ? clip.audioFrames.upperBound - clip.fadeOut : clip.end - clip.crossfade
+    return edge < start || edge > end
+  }
+
   @discardableResult func applyPrecision(_ edit: PrecisionEdit, value: Int) -> Bool {
     guard edit.valid(in: self), edit.limits.contains(value), value != edit.value else {
       return false

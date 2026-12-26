@@ -208,3 +208,111 @@ private func ramps(_ head: Int64 = 0, _ tail: Int64 = 0, cross: Int64 = 0) -> EJ
   #expect(EJCutUndo(cut, 3))
   #expect(EJCutFades(cut, 0).fadeIn == 6 && EJCutFades(cut, 0).crossfade == 7)
 }
+
+@Test func gainAndLookEditsCannotTruncateExistingEdgeRamps() throws {
+  let cut = try precisionCut()
+  defer { EJCutDestroy(cut) }
+  #expect(EJCutSetFades(cut, 1, 1, ramps(6, 7)))
+  #expect(EJCutGain(cut, 2, 1, 1))
+  #expect(EJCutUndo(cut, 3))
+  #expect(!EJCutRangeEffect(cut, 4, 1, 3, 5, 1))
+  #expect(!EJCutRangeEffect(cut, 4, 1, 11, 5, 1))
+  #expect(!EJCutRangeGain(cut, 4, 1, 0, 4, 1))
+  #expect(!EJCutRangeGain(cut, 4, 1, 14, 6, 1))
+  #expect(EJCutRevision(cut) == 4 && EJCutCanRedo(cut))
+  #expect(EJCutCount(cut) == 3 && EJCutFades(cut, 0).fadeIn == 6)
+  #expect(EJCutFades(cut, 0).fadeOut == 7)
+  // The exact boundaries remain usable, and no IDs were consumed by failures.
+  #expect(EJCutRangeEffect(cut, 4, 1, 6, 7, 1))
+  #expect(pieces(cut).map(\.id) == [4, 1, 5, 2, 3])
+  #expect(EJCutFades(cut, 0).fadeIn == 6 && EJCutFades(cut, 2).fadeOut == 7)
+  #expect(EJCutRangeGain(cut, 5, 4, 0, 6, 1))
+  #expect(EJCutFades(cut, 0).fadeIn == 6)
+}
+
+@Test func gainAndLookEditsProtectBothSidesOfAnExistingCrossfade() throws {
+  let cut = try precisionCut([placed(2, 20), placed(1, 0)])
+  defer { EJCutDestroy(cut) }
+  #expect(EJCutSetFades(cut, 1, 1, ramps(cross: 8)))
+  #expect(!EJCutRangeGain(cut, 2, 1, 0, 13, 1))
+  #expect(!EJCutRangeEffect(cut, 2, 1, 16, 4, 1))
+  #expect(!EJCutRangeGain(cut, 2, 2, 4, 1, 1))
+  #expect(!EJCutRangeEffect(cut, 2, 2, 0, 7, 1))
+  #expect(EJCutRevision(cut) == 2 && EJCutFades(cut, 1).crossfade == 8)
+  #expect(EJCutRangeEffect(cut, 2, 2, 8, 12, 1))
+  #expect(EJCutRangeGain(cut, 3, 1, 0, 12, 1))
+  #expect(EJCutFades(cut, 3).crossfade == 8)
+  #expect(starts(cut) == [20, 28, 0, 12])
+}
+
+@Test func decodedAudioCanOnlyShortenRampsWithinTheCurrentUndoStep() throws {
+  let cut = try precisionCut()
+  defer { EJCutDestroy(cut) }
+  #expect(EJCutSetFades(cut, 1, 1, ramps(5, cross: 8)))
+  #expect(EJCutEdge(cut, 2, 1, true, 1))
+  #expect(!EJCutConstrainFades(cut, 2, 0, ramps(3, cross: 2)))
+  #expect(!EJCutConstrainFades(cut, 3, -1, ramps()))
+  #expect(!EJCutConstrainFades(cut, 3, 3, ramps()))
+  #expect(!EJCutConstrainFades(cut, 3, 0, ramps(6)))
+  #expect(!EJCutConstrainFades(cut, 3, 0, ramps(0, 1)))
+  #expect(!EJCutConstrainFades(cut, 3, 0, ramps(-1)))
+  #expect(!EJCutConstrainFades(cut, 3, 0, ramps(3, cross: 9)))
+  #expect(EJCutConstrainFades(cut, 3, 0, ramps(3, cross: 2)))
+  #expect(EJCutRevision(cut) == 3)
+  #expect(EJCutUndo(cut, 3))
+  #expect(EJCutFades(cut, 0).fadeIn == 5 && EJCutFades(cut, 0).crossfade == 8)
+  #expect(EJCutRedo(cut, 4))
+  #expect(EJCutFades(cut, 0).fadeIn == 3 && EJCutFades(cut, 0).crossfade == 2)
+  #expect(EJCutConstrainFades(cut, 5, 0, ramps()))
+  #expect(EJCutFades(cut, 0).crossfade == 0)
+}
+
+@Test func openingExhaustedProjectIDsMakesRoomAndRebindsTransitions() throws {
+  let highest = UInt64(UInt32.max)
+  let records = [placed(highest, 20), placed(1, 0), placed(highest - 1, 0, layer: 1)]
+  let settings = [ramps(), ramps(cross: 5), ramps()]
+  let cut = try #require(EJCutCreateEmpty(true))
+  defer { EJCutDestroy(cut) }
+  let restored = records.withUnsafeBufferPointer { items in
+    settings.withUnsafeBufferPointer {
+      EJCutRestoreWithFades(
+        cut, 0, items.baseAddress!, items.count, EJFormat(), 100, $0.baseAddress!)
+    }
+  }
+  try #require(restored)
+  #expect(pieces(cut).map(\.id) == [2, 1, 3])
+  #expect(EJCutRipple(cut, 1, 1, 3, 4, true))
+  #expect(pieces(cut).map(\.id) == [2, 1, 4, 3, 5])
+  #expect(EJCutFades(cut, 2).crossfade == 5)
+  #expect(EJCutUndo(cut, 2))
+  #expect(EJCutFades(cut, 1).crossfade == 5)
+}
+
+@Test func everyAllocatingEditHonorsTheFileIDLimitWithoutPartialCommits() throws {
+  let highest = UInt64(UInt32.max)
+  let clips = [placed(highest - 1, 0).segment, placed(2, 0).segment]
+  let timeline = clips.withUnsafeBufferPointer { EJCutCreateLayered($0.baseAddress!, $0.count) }
+  let cut = try #require(timeline)
+  defer { EJCutDestroy(cut) }
+  #expect(EJCutPlace(cut, 0, 2, 0, 0))
+  let batch = [EJImport(source: 1, frames: 5, layer: 0), EJImport(source: 2, frames: 5, layer: 1)]
+  let imported = batch.withUnsafeBufferPointer {
+    EJCutImport(cut, 1, $0.baseAddress!, $0.count, false, 100, EJFormat(), nil, 0)
+  }
+  #expect(!imported)
+  #expect(!EJCutRangeGain(cut, 1, 2, 2, 5, 1))
+  #expect(!EJCutRipple(cut, 1, 2, 2, 5, true))
+  #expect(EJCutSplit(cut, 1, 2, 5))
+  #expect(pieces(cut).last?.id == highest)
+  #expect(EJCutUndo(cut, 2))
+  #expect(!EJCutSplit(cut, 3, 2, 5))
+  #expect(!EJCutRipple(cut, 3, 2, 2, 5, false))
+  #expect(!EJCutDeleteRange(cut, 3, 2, 2, 5))
+  var copy = clips[1]
+  let pasted = EJCutInsert(cut, 3, &copy, 0, 1, 20, 1)
+  #expect(!pasted)
+  #expect(EJCutRevision(cut) == 3 && EJCutCanRedo(cut))
+  #expect(EJCutCount(cut) == 2)
+  // A whole-clip edit needs no new identity.
+  #expect(EJCutRangeEffect(cut, 3, 2, 0, 20, 1))
+}

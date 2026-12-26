@@ -69,6 +69,8 @@ bool EJCutEdge(EJCut * _Nonnull cut, uint64_t rev, uint64_t id, bool leading, in
 bool EJCutRoll(EJCut * _Nonnull cut, uint64_t rev, uint64_t leftID, uint64_t rightID, int64_t boundary);
 bool EJCutMoveRange(EJCut * _Nonnull cut, uint64_t rev, uint64_t id, int64_t offset, int64_t frames,
                     int32_t layer, int64_t position);
+// Effects preserve the existing fade envelope. A range that would shorten
+// a fade or either side of a crossfade is rejected without a partial edit.
 bool EJCutRangeGain(EJCut * _Nonnull cut, uint64_t rev, uint64_t id, int64_t offset, int64_t frames,
                     double gain);
 bool EJCutRangeEffect(EJCut * _Nonnull cut, uint64_t rev, uint64_t id, int64_t offset, int64_t frames,
@@ -86,6 +88,10 @@ typedef struct {
 } EJAudioFades;
 EJAudioFades EJCutFades(const EJCut * _Nonnull cut, ptrdiff_t index);
 bool EJCutSetFades(EJCut * _Nonnull cut, uint64_t rev, uint64_t id, EJAudioFades fades);
+// Finish the current edit before publishing it. The decoder knows the true
+// audio interval, which may be shorter than the picture. Only reductions
+// are allowed. They belong to this revision, with no separate undo step.
+bool EJCutConstrainFades(EJCut * _Nonnull cut, uint64_t rev, ptrdiff_t index, EJAudioFades fades);
 bool EJCutInsertWithFades(EJCut * _Nonnull cut, uint64_t rev, const EJSegment * _Nonnull segment,
                           int32_t effect, int32_t layer, int64_t position, double unmuteGain,
                           EJAudioFades fades);
@@ -109,6 +115,8 @@ typedef struct {
 
 EJFormat EJCutFormat(const EJCut * _Nonnull cut);
 // Validate before publishing a project. A successful open starts fresh history.
+// For 32-bit projects only, IDs in the final 4,096 slots are remapped on
+// open to leave headroom. Read current IDs before issuing any commands.
 bool EJCutRestore(EJCut * _Nonnull cut, uint64_t rev, const EJPlacement * _Nonnull clips,
                   ptrdiff_t count, EJFormat format, int64_t frameLimit);
 bool EJCutRestoreWithFades(EJCut * _Nonnull cut, uint64_t rev, const EJPlacement * _Nonnull clips,

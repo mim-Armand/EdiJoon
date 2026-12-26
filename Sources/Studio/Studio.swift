@@ -243,12 +243,14 @@ final class Studio: ObservableObject {
     -> [Clip]
   {
     let rate = VideoFormat.read(cut)?.rate ?? .standard
-    return (0..<EJCutCount(cut)).map { i in
+    var hasFades = false
+    var result = (0..<EJCutCount(cut)).map { i in
       var item = EJSegment()
       let ok = EJCutRead(cut, i, &item)
       precondition(ok)
       let art = Int(item.source)
       let fades = EJCutFades(cut, i)
+      if fades.fadeIn > 0 || fades.fadeOut > 0 || fades.crossfade > 0 { hasFades = true }
       return Clip(
         id: Int(item.id), art: art, title: sources[art]?.name ?? (motion ? reel : titles)[art],
         duration: Double(item.frames) / rate.fps, gain: item.gain,
@@ -257,6 +259,8 @@ final class Studio: ObservableObject {
         sourceFrames: item.sourceFrames, media: sources[art], rate: rate,
         fadeIn: Int(fades.fadeIn), fadeOut: Int(fades.fadeOut), crossfade: Int(fades.crossfade))
     }
+    if hasFades { result.constrainFades(in: cut) }
+    return result
   }
 
   /// Publish the entire batch in one revision. Source IDs stay valid across
@@ -382,6 +386,10 @@ final class Studio: ObservableObject {
 
   func split() {
     guard hasSelection else { return }
+    guard !dividesFade(index: selected, at: playheadFrame) else {
+      announce("Move the split past the audio fade or shorten the fade first.")
+      return
+    }
     let offset = playheadFrame - startFrame(selected)
     let original = clip
     guard time < duration, offset > 0, offset < original.frames,
@@ -609,12 +617,12 @@ extension Studio {
       else { return false }
       destination = position
     case .look(let look):
-      guard range.kind == .video,
+      guard range.kind == .video, !dividesFade(range),
         EJCutRangeEffect(timeline, revision, id, offset, count, look.rawValue)
       else { return false }
       if range.frames.contains(playheadFrame) { destination = playheadFrame }
     case .gain(let gain):
-      guard range.kind == .audio,
+      guard range.kind == .audio, !dividesFade(range),
         EJCutRangeGain(timeline, revision, id, offset, count, gain)
       else { return false }
       if range.frames.contains(playheadFrame) { destination = playheadFrame }

@@ -184,7 +184,9 @@ struct PairedMonitor: View {
         MediaPicture(frame: f, quality: .viewer)
           .aspectRatio(canvas, contentMode: .fit)
       } else {
-        MediaPicture(frame: f, quality: program || focus.pane != nil ? .viewer : .preview)
+        MediaPicture(
+          frame: f, quality: program || focus.pane != nil ? .viewer : .preview,
+          trackingEdge: precision != nil)
       }
     }
     .frame(width: max(1, w), height: max(1, h))

@@ -175,7 +175,9 @@ struct TimelineRoom: View {
           skim.stop()
         }
       }
-      .onChange(of: focus.pane) { if solo && precision != nil { idle() } }
+      .onChange(of: focus.pane) { _, pane in
+        if pane != nil && precision != nil { idle() }
+      }
       .onChange(of: loopSeconds) { if studio.playing && precision != nil { playLoop() } }
       .onChange(of: LensSettings.scale(enabled: lensEnabled, strength: lensStrength), initial: true)
       { _, value in
@@ -270,7 +272,9 @@ struct TimelineRoom: View {
   var body: some View {
     currentScreen.environment(\.colorScheme, .dark)
       .disabled(projects.busy)
-      .overlay(alignment: .bottom) { progress }
+      .overlay(alignment: .bottom) {
+        progress.padding(.bottom, precision == nil ? 0 : 86)
+      }
       .focusedSceneValue(\.pairedMonitor, monitorCommands)
       .onAppear(perform: handleLaunch)
       .transaction {
@@ -384,15 +388,22 @@ struct TimelineRoom: View {
         placement = nil
         skim.clearRange()
         skim.stop()
-        skim.follow(studio)
+        if let precision {
+          skim.revealEdge(precision, in: studio)
+        } else {
+          skim.follow(studio)
+        }
       }
-      .onChange(of: studio.playheadFrame) { skim.follow(studio) }
+      .onChange(of: studio.playheadFrame) {
+        if precision == nil { skim.follow(studio) }
+      }
       .onChange(of: projects.busy) {
         if !projects.busy { projects.edited(studio, skim: skim) }
       }
       .onChange(of: phase) {
         if phase == .active { projects.edited(studio, skim: skim) }
         if phase == .background {
+          resumeLoop = false
           studio.playing = false
           playback.pause()
           projects.background(studio, skim: skim)
@@ -401,6 +412,7 @@ struct TimelineRoom: View {
       .onDisappear {
         importer.cancel()
         projects.cancel()
+        resumeLoop = false
         studio.playing = false
         playback.reset()
       }
@@ -502,8 +514,13 @@ struct TimelineRoom: View {
         ? { action in
           if let range = skim.selection.value { apply(action, range) }
         } : nil,
-      ripple: skim.hasRange && placement == nil && !focus.fullWindow
+      ripple: studio.independent && skim.hasRange && placement == nil && !focus.fullWindow
         ? { if let range = skim.selection.value { ripple(range, allLayers: false) } } : nil,
+      adjust: precision != nil && pending == nil
+        ? { delta in
+          guard let precision, precision.limits.contains(precision.value + delta) else { return }
+          commitPrecision(precision.value + delta)
+        } : nil,
       paste: studio.clipboard != nil && precision == nil && placement == nil && !focus.fullWindow
         ? pasteAtPlayhead : nil)
   }
@@ -585,7 +602,11 @@ struct TimelineRoom: View {
       playback.pause()
       studio.playing = false
       if studio.applyPrecision(edit, value: frame) {
-        precision = PrecisionEdit(edit.tool, index: edit.index, in: studio)
+        guard let next = PrecisionEdit(edit.tool, index: edit.index, in: studio) else {
+          idle()
+          return
+        }
+        precision = next
       } else {
         studio.announce("That adjustment is outside the available footage.")
       }
@@ -615,12 +636,11 @@ struct TimelineRoom: View {
 
   private func playLoop() {
     guard let range = precision?.loop(in: studio, seconds: loopSeconds) else { return }
-    let restart = studio.playing
     playback.pause()
     playback.loop = range
     studio.seek(Double(range.lowerBound) / studio.rate.fps)
     studio.playing = true
-    if restart && studio.imported { playback.play(studio, selection: nil) }
+    if studio.imported { playback.play(studio, selection: nil) }
   }
   func toggle() {
     placement = nil
@@ -891,6 +911,11 @@ struct TimelineRoom: View {
           studio.announce("Keep at least one frame in the project")
           return
         }
+      case .look, .gain:
+        if studio.dividesFade(range) {
+          studio.announce("Move the selection edge past the audio fade or shorten the fade first.")
+          return
+        }
       default: break
       }
       studio.announce("Can’t apply this edit to the selection")
@@ -997,7 +1022,7 @@ struct TimelineRoom: View {
         studio.split()
       }.disabled(!overSelection).keyboardShortcut("b", modifiers: [])
       IconKey("timeline.selection", "Trim, roll and fade", hit: 36, action: beginPrecision)
-        .disabled(!studio.hasSelection).keyboardShortcut("t", modifiers: [])
+        .disabled(!studio.independent || !studio.hasSelection).keyboardShortcut("t", modifiers: [])
       IconKey(marked ? "diamond.fill" : "diamond", "Toggle priority frame", hit: 36) {
         idle()
         skim.mark(studio.clip, at: f.frame)
@@ -1031,7 +1056,8 @@ struct TimelineRoom: View {
           }.disabled(studio.nudgeTarget(index: studio.selected, direction: 1) == nil)
           Divider()
           Button("Trim, roll and fade", action: beginPrecision)
-          if clip.hasAudio {
+            .disabled(!studio.independent)
+          if studio.independent && clip.hasAudio && !clip.audioFrames.isEmpty {
             Button("Fade in") { choosePrecision(.fadeIn) }
             Button("Fade out") { choosePrecision(.fadeOut) }
           }
