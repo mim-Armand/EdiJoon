@@ -45,6 +45,27 @@ struct TranscriptMap {
   func map(_ frame: Int) -> Int? {
     parts(frame..<(frame + 1)).first.map { frame + $0.shift }
   }
+
+  struct PinChange: Identifiable {
+    let id: UUID
+    let original: Int
+    let revised: Int?
+  }
+
+  // Version pins belong to the reviewed cut. Warn before applying the edit
+  // without overwriting the reviewer's position or a later manual re-pin.
+  func affectedPins(in studio: Studio) -> [PinChange] {
+    guard let sequence = studio.editing.sequenceID else { return [] }
+    return studio.editing.workshop.feedback.compactMap { pin -> PinChange? in
+      guard pin.target == sequence else { return nil }
+      let original = pin.position(at: studio.rate)
+      guard original < studio.lookup.end else { return nil }
+      let revised = map(original)
+      guard revised != original else { return nil }
+      return PinChange(id: pin.id, original: original, revised: revised)
+    }.sorted { $0.original < $1.original }
+  }
+
   func mappedOverlays(_ overlays: [TextOverlay]) -> [TextOverlay]? {
     var result = [TextOverlay]()
     for item in overlays {
@@ -104,9 +125,14 @@ extension Studio {
         var part = clip.portion(range, id: id)
         part.position += slice.shift
         var options = editing.items[clip.id] ?? ClipOptions()
-        if range.upperBound == slice.source.upperBound {
+        if range.upperBound == slice.source.upperBound && range.upperBound < lookup.end {
           part.crossfade = 0
           part.picture.removeTransition()
+        }
+        if !unlocked(clip.layer)
+          && (part.picture != clip.picture || part.crossfade != clip.crossfade)
+        {
+          return nil
         }
         options.picture = part.picture
         if let sync = options.sync {
@@ -220,6 +246,31 @@ extension Studio {
   }
 }
 
+// Keep the cue list and its selection together. A navigation destination
+// can outlive the transcript that created it, including during undo.
+struct TranscriptPassage {
+  let cues: [TextOverlay]
+  let index: Int
+  private let revision: UInt64
+  private let project: UUID
+
+  init?(cues: [TextOverlay], index: Int, studio: Studio) {
+    guard cues.indices.contains(index) else { return nil }
+    self.cues = cues
+    self.index = index
+    revision = studio.revision
+    project = studio.projectID
+  }
+
+  func isCurrent(in studio: Studio) -> Bool {
+    studio.projectID == project && studio.revision == revision
+  }
+
+  func lastIndex(through: Int) -> Int {
+    min(cues.count - 1, max(index, through))
+  }
+}
+
 struct TranscriptEditPanel: View {
   @ObservedObject var studio: Studio
   @State private var query = ""
@@ -257,13 +308,14 @@ struct TranscriptEditPanel: View {
         )
       } else {
         ForEach(
-          visible.indices.filter {
-            query.isEmpty || visible[$0].displayText.localizedCaseInsensitiveContains(query)
-          }, id: \.self
-        ) { index in
-          let cue = visible[index]
+          Array(visible.enumerated()).filter {
+            query.isEmpty || $0.element.displayText.localizedCaseInsensitiveContains(query)
+          }, id: \.element.id
+        ) { index, cue in
           NavigationLink {
-            PassageEditor(studio: studio, cues: visible, index: index)
+            if let passage = TranscriptPassage(cues: visible, index: index, studio: studio) {
+              PassageEditor(studio: studio, passage: passage)
+            }
           } label: {
             VStack(alignment: .leading, spacing: 6) {
               Text(CreatorClock.display(cue.start, rate: studio.rate)).font(
@@ -288,9 +340,8 @@ private struct PassageEditor: View {
     case fix = "Correct caption"
   }
   @ObservedObject var studio: Studio
-  let cues: [TextOverlay]
-  let index: Int
-  @State private var through = 0
+  @State private var passage: TranscriptPassage
+  @State private var through: Int
   @State private var before = -1
   @State private var mode = Operation.remove
   @State private var replacement = ""
@@ -300,8 +351,15 @@ private struct PassageEditor: View {
   @State private var preview: PassagePreview?
   @State private var issue = ""
   @Environment(\.dismiss) private var dismiss
+  init(studio: Studio, passage: TranscriptPassage) {
+    self.studio = studio
+    _passage = State(initialValue: passage)
+    _through = State(initialValue: passage.index)
+  }
+  private var cues: [TextOverlay] { passage.cues }
+  private var index: Int { passage.index }
   private var first: TextOverlay { cues[index] }
-  private var endIndex: Int { mode == .fix ? index : max(index, through) }
+  private var endIndex: Int { mode == .fix ? index : passage.lastIndex(through: through) }
   private var range: Range<Int> {
     let end = cues[index...endIndex].map(\.end).max() ?? first.end
     return first.start..<max(first.start, min(end, studio.lookup.end))
@@ -310,12 +368,24 @@ private struct PassageEditor: View {
     studio.clips.filter { $0.hasAudio && $0.media?.isOffline == false && $0.mixGain > 0 }
   }
   private var destinations: [Int] {
-    cues.indices.filter { cues[$0].start < range.lowerBound || cues[$0].start > range.upperBound }
+    let span = range
+    return cues.indices.filter {
+      cues[$0].start < span.lowerBound || cues[$0].start > span.upperBound
+    }
   }
   private func label(_ cue: TextOverlay) -> String {
     "\(CreatorClock.display(cue.start,rate:studio.rate)) · \(cue.displayText.prefix(48))"
   }
   var body: some View {
+    if passage.isCurrent(in: studio) {
+      editor
+    } else {
+      ContentUnavailableView(
+        "Transcript changed", systemImage: "captions.bubble",
+        description: Text("Return to the transcript to select a current passage."))
+    }
+  }
+  private var editor: some View {
     Form {
       Section {
         Picker("Action", selection: $mode) {
@@ -448,24 +518,31 @@ private struct PassageEditor: View {
   }
 
   private func audition() {
-    guard !range.isEmpty, studio.overlays.contains(first) else {
+    guard passage.isCurrent(in: studio), !range.isEmpty, studio.overlays.contains(first) else {
       issue = "Reopen the updated transcript."
       return
     }
     var candidate: Studio?
+    var pins: [TranscriptMap.PinChange] = []
     var focus = range.lowerBound
     let end = studio.lookup.end
     switch mode {
     case .remove:
-      candidate = studio.transcriptDraft(
-        keeping: [0..<range.lowerBound, range.upperBound..<end].filter { !$0.isEmpty })
+      let order = [0..<range.lowerBound, range.upperBound..<end].filter { !$0.isEmpty }
+      pins = TranscriptMap(keeping: order, end: end)?.affectedPins(in: studio) ?? []
+      candidate = studio.transcriptDraft(keeping: order)
     case .move:
+      guard before == -1 || destinations.contains(before) else {
+        issue = "Choose a current insertion point."
+        return
+      }
       let target = before >= 0 ? cues[before].start : end
       guard let order = TranscriptMap.moving(range, before: target, end: end) else {
         issue = "Choose a different insertion point."
         return
       }
       focus = target < range.lowerBound ? target : target - range.count
+      pins = TranscriptMap(keeping: order, end: end)?.affectedPins(in: studio) ?? []
       candidate = studio.transcriptDraft(keeping: order)
     case .fill:
       candidate = studio.roomToneDraft(
@@ -491,7 +568,7 @@ private struct PassageEditor: View {
     issue = ""
     preview = PassagePreview(
       draft: candidate, revision: studio.revision, project: studio.projectID, action: mode.rawValue,
-      language: first.language, start: range.lowerBound, focus: focus)
+      language: first.language, start: range.lowerBound, focus: focus, pins: pins)
   }
 }
 
@@ -504,6 +581,7 @@ private struct PassagePreview: Identifiable {
   let language: String?
   let start: Int
   let focus: Int
+  let pins: [TranscriptMap.PinChange]
 }
 
 private struct PassageReview: View {
@@ -533,6 +611,24 @@ private struct PassageReview: View {
           Text(
             "Plays the complete mix with this transcript visible. Export caption settings are unchanged."
           ).font(.caption)
+        }
+        if !proposal.pins.isEmpty {
+          Section {
+            Label(
+              "Frame comments to review · \(proposal.pins.count)",
+              systemImage: "exclamationmark.triangle")
+            Text(
+              "Comments stay pinned to their original frames. Check these positions after applying the edit."
+            )
+            ForEach(proposal.pins) { pin in
+              LabeledContent(
+                CreatorClock.display(pin.original, rate: shown.rate),
+                value: pin.revised.map { CreatorClock.display($0, rate: shown.rate) }
+                  ?? "Footage removed"
+              )
+              .font(.footnote.monospacedDigit())
+            }
+          }
         }
         Section("Around the cut") {
           let lines = shown.overlays.filter {

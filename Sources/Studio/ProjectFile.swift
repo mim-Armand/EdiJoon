@@ -211,6 +211,59 @@ enum ProjectFile {
     let marks: [Int: [Int]]
     var thumbnailFrame: Int?
     var editing: EditingState?
+    private(set) var colorTables: [PictureCube]? = nil
+
+    // Keep a single copy of each LUT across cuts, including after repeated splits.
+    // Packing is confined to this disposable archive. In memory each clip owns
+    // normal value settings sharing the Data storage of its table.
+    mutating func mapTables(_ action: (inout SpecialistPicture) throws -> Void) throws {
+      func map(_ items: inout [Int: ClipOptions]) throws {
+        for key in items.keys.sorted() {
+          guard var value = items[key]?.picture.specialist else { continue }
+          try action(&value)
+          items[key]?.picture.specialist = value
+        }
+      }
+      guard editing != nil else { return }
+      try map(&editing!.items)
+      if let count = editing?.sequences?.count {
+        for i in 0..<count { try map(&editing!.sequences![i].items) }
+      }
+    }
+    mutating func packTables() throws {
+      var ids = [PictureCube: Int]()
+      var records = [PictureCube]()
+      var total = 0
+      try mapTables { settings in
+        guard let table = settings.lut else { return }
+        if ids[table] == nil {
+          total += table.samples.count
+          guard total <= byteLimit * 3 / 4 else { throw Failure.tooLarge }
+          ids[table] = records.count
+          records.append(table)
+        }
+        settings.lutIndex = ids[table]
+        settings.lut = nil
+      }
+      colorTables = records.isEmpty ? nil : records
+    }
+    mutating func resolveTables() throws {
+      let records = colorTables ?? []
+      guard records.allSatisfy(\.isValid), records.isEmpty || version == 9 || version == 10 else {
+        throw Failure.invalid
+      }
+      var used = Set<Int>()
+      try mapTables { settings in
+        if let i = settings.lutIndex {
+          guard settings.lut == nil, records.indices.contains(i) else { throw Failure.invalid }
+          settings.lut = records[i]
+          settings.lutIndex = nil
+          used.insert(i)
+        }
+      }
+      guard used.count == records.count else { throw Failure.invalid }
+      colorTables = nil
+    }
 
     /// Use the last edit boundary across all tracks, including gaps and audio tails.
     var frameCount: Int { clips.reduce(0) { max($0, $1.position + $1.frames) } }
@@ -465,6 +518,7 @@ enum ProjectFile {
     }
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.sortedKeys]
+    try archive.packTables()
     let data = try encoder.encode(archive)
     guard data.count <= byteLimit else { throw Failure.tooLarge }
     return data
@@ -499,16 +553,25 @@ enum ProjectFile {
   }
   private static func decode(_ data: Data, portable: Bool) throws -> Archive {
     guard data.count <= byteLimit else { throw Failure.tooLarge }
-    guard let archive = try? JSONDecoder().decode(Archive.self, from: data) else {
+    guard var archive = try? JSONDecoder().decode(Archive.self, from: data) else {
       if let number = try? version(data), number > 10 { throw Failure.unsupportedVersion }
       throw Failure.invalid
     }
+    try archive.resolveTables()
     try archive.validate(portable: portable)
     return archive
   }
 
-  static func validateManifest(_ data: Data, portable: Bool) throws {
-    _ = try decode(data, portable: portable)
+  static func validateManifest(_ data: Data, portable: Bool, editingAt url: URL? = nil) throws {
+    let archive = try decode(data, portable: portable)
+    if let url { try ensurePrivateCopy(archive, at: url) }
+  }
+  private static func ensurePrivateCopy(_ archive: Archive, at url: URL) throws {
+    if let version = archive.editing?.workshop.origin?.version,
+      UUID(uuidString: url.deletingPathExtension().lastPathComponent) == version
+    {
+      throw ExchangeError.published
+    }
   }
 
   static func manifestURL(_ url: URL) -> URL {
@@ -535,7 +598,7 @@ enum ProjectFile {
       guard expectedManifest == nil || current == expectedManifest else {
         throw PortableProject.Failure.changed
       }
-      _ = try decode(current, portable: true)
+      try validateManifest(current, portable: true, editingAt: url)
       previous = current
     } else {
       try PortableProject.validateNewDestination(url)
@@ -847,7 +910,7 @@ enum ProjectFile {
 
   static func readVersioned(
     _ url: URL, replacements: [Int: URL] = [:], allowOffline: Bool = false,
-    recovery: Data? = nil
+    recovery: Data? = nil, checkout: ExchangeBase? = nil
   ) async throws
     -> (snapshot: ProjectSnapshot, manifest: Data)
   {
@@ -860,6 +923,14 @@ enum ProjectFile {
     if portable { try PortableProject.validateLayout(url) }
     let manifest = try recovery ?? manifestData(manifestURL(url))
     let archive = try decode(manifest, portable: portable)
+    if let checkout {
+      guard archive.editing?.workshop.origin == checkout else { throw ExchangeError.invalid }
+    } else {
+      try ensurePrivateCopy(archive, at: url)
+      if recovery != nil && portable {
+        try validateManifest(manifestData(manifestURL(url)), portable: true, editingAt: url)
+      }
+    }
     let rate = archive.format?.rate ?? .standard
     // Equal-duration recordings can have identical metadata and file sizes.
     // When several sources share a name, only bookmarks or Locate can disambiguate.

@@ -44,6 +44,10 @@ struct PictureSettings: Hashable, Codable, Sendable {
   var opacity = 1.0
   var transition: Transition = .cut
   var transitionFrames = 0
+  mutating func resetFraming() {
+    self = PictureSettings(
+      correction: correction, keyframes: keyframes, stability: stability, specialist: specialist)
+  }
   mutating func removeTransition() {
     transition = .cut
     transitionFrames = 0

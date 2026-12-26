@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// Publication is cooperative. Each editor works on a private portable copy,
@@ -20,7 +21,8 @@ struct SharedVersion: Codable, Identifiable, Equatable, Sendable {
   let date: Date
   let label: String
   let sequence: UUID
-  var proxies = Set<Int>()
+  var manifestDigest = Data()
+  var proxies = [Int: Data]()
   var base: ExchangeBase { ExchangeBase(room: room, version: id) }
 }
 struct RoomStatus: Equatable, Sendable {
@@ -46,9 +48,11 @@ struct RoomStatus: Equatable, Sendable {
   }
 }
 enum ExchangeError: LocalizedError {
-  case locked, changed, unrelated, invalid, partial
+  case locked, changed, unrelated, invalid, partial, published
   var errorDescription: String? {
     switch self {
+    case .published:
+      String(localized: "This is a published version. Open an offline copy in Sync & handoff.")
     case .locked:
       String(
         localized:
@@ -93,10 +97,20 @@ actor ProjectExchange {
   static func record(_ id: UUID, in folder: URL) -> URL {
     folder.appendingPathComponent(id.uuidString + ".revision.json")
   }
+  static func digest(_ file: URL) throws -> Data {
+    let handle = try FileHandle(forReadingFrom: file)
+    defer { try? handle.close() }
+    var digest = SHA256()
+    while let data = try handle.read(upToCount: 1_048_576), !data.isEmpty {
+      try Task.checkCancellation()
+      digest.update(data: data)
+    }
+    return Data(digest.finalize())
+  }
   private static func decode<T: Decodable>(_ url: URL) throws -> T {
     let attr = try FileManager.default.attributesOfItem(atPath: url.path)
     guard attr[.type] as? FileAttributeType == .typeRegular,
-      (attr[.size] as? Int ?? Int.max) <= 256 * 1024
+      (attr[.size] as? Int ?? Int.max) <= 512 * 1024
     else { throw ExchangeError.invalid }
     return try JSONDecoder().decode(T.self, from: Data(contentsOf: url))
   }
@@ -115,13 +129,18 @@ actor ProjectExchange {
       let v: SharedVersion = try decode(file)
       guard file.lastPathComponent == record(v.id, in: folder).lastPathComponent,
         v.room == team.room, v.label.count <= 100,
-        v.parents.count <= 4096, v.proxies.count <= 4096, !v.parents.contains(v.id)
+        v.parents.count <= 4096, v.proxies.count <= 4096, v.manifestDigest.count == 32,
+        v.proxies.values.allSatisfy({ $0.count == 32 }), !v.parents.contains(v.id)
       else { throw ExchangeError.invalid }
       versions.append(v)
     }
     let set = Set(versions.map(\.id))
     guard versions.allSatisfy({ $0.parents.isSubset(of: set) }) else { throw ExchangeError.partial }
-    let result = RoomStatus(team: team, versions: versions.sorted { $0.date > $1.date })
+    let result = RoomStatus(
+      team: team,
+      versions: versions.sorted {
+        $0.date == $1.date ? $0.id.uuidString > $1.id.uuidString : $0.date > $1.date
+      })
     guard versions.isEmpty || !result.heads.isEmpty else { throw ExchangeError.invalid }
     return result
   }
@@ -194,6 +213,9 @@ actor ProjectExchange {
     guard let sequence = original.editing.sequenceID, !label.isEmpty, label.count <= 100 else {
       throw ExchangeError.invalid
     }
+    guard !original.editing.workshop.links.contains(where: \.stale) else {
+      throw WorkshopError.sceneRefresh
+    }
     let base = original.editing.workshop.origin
     try expected.allow(me, sequence: sequence, base: base, resolve: resolve)
     guard try read() == expected else { throw ExchangeError.changed }
@@ -211,8 +233,10 @@ actor ProjectExchange {
       if !installed && collected { try? FileManager.default.removeItem(at: package) }
       if !installed && madeFolder { try? FileManager.default.removeItem(at: previews) }
     }
-    _ = try await ProjectFile.savePortable(snap, to: package, updating: false, progress: progress)
+    let manifest = try await ProjectFile.savePortable(
+      snap, to: package, updating: false, progress: progress)
     collected = true
+    revision.manifestDigest = Data(SHA256.hash(data: manifest))
     if proxies {
       let media = snap.allMedia
       var seen = Set<Int>()
@@ -231,12 +255,13 @@ actor ProjectExchange {
           try FileManager.default.copyItem(
             at: lease.file, to: previews.appendingPathComponent("\(index).mov"))
         }
-        revision.proxies.insert(index)
+        revision.proxies[index] = try Self.digest(previews.appendingPathComponent("\(index).mov"))
       }
     }
     try Task.checkCancellation()
     try transaction { folder, current in
       guard let current, current == expected else { throw ExchangeError.changed }
+      guard current.versions.count < 4096 else { throw ExchangeError.invalid }
       try current.allow(me, sequence: sequence, base: base, resolve: resolve)
       try Task.checkCancellation()
       try JSONEncoder().encode(revision).write(
@@ -252,7 +277,11 @@ actor ProjectExchange {
   ) async throws -> URL {
     guard try read()?.versions.contains(revision) == true else { throw ExchangeError.changed }
     let shared = Self.package(revision.id, in: root.url)
-    let snap = try await ProjectFile.read(shared)
+    let opened = try await ProjectFile.readVersioned(shared, checkout: revision.base)
+    guard Data(SHA256.hash(data: opened.manifest)) == revision.manifestDigest else {
+      throw ExchangeError.partial
+    }
+    let snap = opened.snapshot
     guard snap.editing.workshop.origin == revision.base,
       snap.editing.sequenceID == revision.sequence
     else { throw ExchangeError.invalid }
@@ -269,11 +298,11 @@ actor ProjectExchange {
           as? FileAttributeType) == .typeDirectory
         {
           let media = copy.allMedia
-          for art in revision.proxies {
+          for (art, digest) in revision.proxies {
             try Task.checkCancellation()
             guard let source = media[art] else { continue }
             try? await MediaPreviewCache.shared.importPreview(
-              folder.appendingPathComponent("\(art).mov"), for: source)
+              folder.appendingPathComponent("\(art).mov"), for: source, expected: digest)
           }
         }
       }

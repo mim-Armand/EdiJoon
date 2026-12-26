@@ -41,6 +41,7 @@ struct ExchangeBase: Codable, Equatable, Sendable {
 struct NestedSource: Codable, Equatable, Identifiable, Sendable {
   let id: UUID  // the editable child cut
   var art: Int  // the last rendered recording
+  var stale = false
 }
 struct SpecialistState: Codable, Equatable, Sendable {
   var links = [NestedSource]()
@@ -66,6 +67,40 @@ extension EditingState {
     }
     return specialist != nil || items.values.contains(where: advanced)
       || sequences?.contains(where: { $0.items.values.contains(where: advanced) }) == true
+  }
+  // If the rendered content changed, its parents must be refreshed from the
+  // inside out. Playback can keep using the old immutable recording until then.
+  mutating func invalidateScene(
+    previous: EditingState, old: [Clip], new: [Clip], canvasChanged: Bool
+  ) {
+    guard let id = sequenceID, id == previous.sequenceID,
+      var value = specialist, let index = value.links.firstIndex(where: { $0.id == id }),
+      previous.workshop.links.contains(where: { $0.id == id && $0.art == value.links[index].art }),
+      !value.links[index].stale
+    else { return }
+    guard
+      canvasChanged || tracks != previous.tracks || masterGain != previous.masterGain
+        || items != previous.items || overlays != previous.overlays
+        || old.map(AlternateCut.Part.init) != new.map(AlternateCut.Part.init)
+    else { return }
+    value.links[index].stale = true
+    var dirty: Set<Int> = [value.links[index].art]
+    let cuts = sequences ?? []
+    var changed = true
+    while changed {
+      changed = false
+      for i in value.links.indices where !value.links[i].stale {
+        let child = value.links[i].id
+        if let cut = cuts.first(where: { $0.id == child }),
+          cut.clips.contains(where: { dirty.contains($0.art) })
+        {
+          value.links[i].stale = true
+          dirty.insert(value.links[i].art)
+          changed = true
+        }
+      }
+    }
+    specialist = value
   }
   mutating func remapLinks(_ map: [Int: Int]) throws {
     guard var value = specialist else { return }
@@ -94,9 +129,14 @@ extension EditingState {
 }
 
 enum WorkshopError: LocalizedError {
-  case stale, invalid, handles, locked, source, interval, duration, empty, recursion
+  case sceneRefresh, stale, invalid, handles, locked, source, interval, duration, empty, recursion
   var errorDescription: String? {
     switch self {
+    case .sceneRefresh:
+      String(
+        localized:
+          "Open the changed scene in Nested scenes and refresh all uses before exporting or sharing."
+      )
     case .stale: String(localized: "The edit changed. Preview again before applying.")
     case .invalid:
       String(localized: "This edit cannot be applied. Check the track layout and project limits.")

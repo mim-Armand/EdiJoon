@@ -40,7 +40,7 @@ struct RoughSelect: Identifiable {
       var list = merged(
         card.picks.filter { $0.rating == .favorite }.map { $0.frames.clamped(to: frames) })
       let whole = list.isEmpty
-      if whole && card.rating == .favorite { list = [frames] }
+      if whole && card.rating == .favorite { list = [0..<source.initialFrames(at: studio.rate)] }
       for rejected in merged(card.picks.filter { $0.rating == .rejected }.map(\.frames)) {
         list = list.flatMap { range -> [Range<Int>] in
           guard rejected.overlaps(range) else { return [range] }

@@ -33,8 +33,21 @@ struct CompactPlan: Sendable {
       let pieces = members.map { i -> Segment in
         let c = clips[i]
         let padding = max(0, min(c.rate.frameLimit, margin), spare[i])
-        let lo = max(0, c.sourceOffset - padding)
-        let hi = min(Int(c.sourceFrames), c.sourceOffset + c.frames + padding)
+        let delay = c.hasAudio ? c.audio.delaySeconds * c.rate.fps : 0
+        var lo = max(0, c.sourceOffset - padding)
+        var hi = min(Int(c.sourceFrames), c.sourceOffset + c.frames + padding)
+        if delay != 0, let timing = c.audio.precision {
+          let first = max(
+            Int(floor((timing.lower ?? 0) * c.rate.fps + 1e-7)),
+            c.sourceOffset - spare[i] - Int(ceil(delay)))
+          let last = min(
+            Int(c.sourceFrames), Int(ceil((timing.upper ?? 86400) * c.rate.fps - 1e-7)),
+            c.sourceOffset + c.frames + spare[i] - Int(floor(delay)))
+          if first < last {
+            lo = min(lo, first)
+            hi = max(hi, last)
+          }
+        }
         return Segment(art: key, span: lo..<hi, uses: [i])
       }.sorted { $0.span.lowerBound < $1.span.lowerBound }
       for part in pieces {
@@ -163,7 +176,7 @@ struct CompactPlan: Sendable {
 extension ClipOptions {
   mutating func offsetRecording(by shift: Double) {
     audio.offsetSpecialist(by: shift)
-    picture.offsetSpecialist(by: shift)
+    picture.offsetSpecialist(by: -shift)
     // Keep the original interpolation domain, including one pre-roll point.
     // Synthesizing a new start would restart easing and alter the motion.
     if var keys = picture.keyframes {

@@ -186,7 +186,9 @@ actor MediaPreviewCache {
       files[url] = File(bytes: data.count, touched: .now, kind: kind)
       bytes += data.count
       evict(keeping: url)
-    } catch { /* A cache miss always falls back to the original file. */  }
+    } catch {
+      // A cache miss always falls back to the original file.
+    }
   }
 
   func envelope(_ key: String, duration: Double) -> AudioEnvelope? {
@@ -284,7 +286,7 @@ actor MediaPreviewCache {
 
   // Synchronized proxies are optional. Stage into the private cache before
   // opening and keep originals authoritative for audio, edits, and export.
-  func importPreview(_ url: URL, for source: MediaSource) async throws {
+  func importPreview(_ url: URL, for source: MediaSource, expected: Data) async throws {
     guard !hasProxy(source), let id = source.previewID, source.hasVideo, !source.isStill,
       !source.isOffline
     else { return }
@@ -308,6 +310,7 @@ actor MediaPreviewCache {
     guard attrs[.type] as? FileAttributeType == .typeRegular, attrs[.size] as? Int == size else {
       throw CacheFailure.space
     }
+    guard try ProjectExchange.digest(staging) == expected else { throw CacheFailure.timing }
     let asset = AVURLAsset(url: staging)
     guard let output = try await asset.loadTracks(withMediaType: .video).first,
       let original = try await source.asset.loadTracks(withMediaType: .video).first

@@ -7,7 +7,11 @@ struct CutComparison {
   let changes: [Range<Int>]
   let start, end: Int
   func otherFrame(_ frame: Int) -> Int {
-    Int(((Double(frame) / left.rate.fps + shift) * right.rate.fps).rounded())
+    max(
+      0,
+      min(
+        right.lookup.end - 1,
+        Int(((Double(frame) / left.rate.fps + shift) * right.rate.fps).rounded())))
   }
   static func sourceAlignment(_ a: Studio, _ b: Studio) -> Double? {
     guard
@@ -105,6 +109,8 @@ struct ComparePanel: View {
   @ObservedObject var studio: Studio
   @State private var choice: UUID?
   @State private var version: Studio?
+  @State private var matches = [EditNote]()
+  @State private var byName = [String: EditNote]()
   @State private var comparison: CutComparison?
   @State private var cursor = 0
   @State private var alignment = "Start"
@@ -140,6 +146,9 @@ struct ComparePanel: View {
     guard let id = choice else { return }
     do {
       version = try studio.draftCut(id)
+      byName = Dictionary(
+        (version?.orderedNotes ?? []).map { ($0.title, $0) }, uniquingKeysWith: { a, _ in a })
+      matches = studio.orderedNotes.filter { byName[$0.title] != nil }
       align(0, String(localized: "Start"))
     } catch { errorText = error.localizedDescription }
   }
@@ -228,8 +237,8 @@ struct ComparePanel: View {
                   localized: "The source frame at the playhead is missing in this cut.")
               }
             }
-            ForEach(studio.orderedNotes) { note in
-              if let match = version.orderedNotes.first(where: { $0.title == note.title }) {
+            ForEach(matches) { note in
+              if let match = byName[note.title] {
                 Button(note.title) {
                   align(
                     Double(match.at(version.clips)) / version.rate.fps - Double(

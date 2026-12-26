@@ -75,6 +75,10 @@ actor RenderStore {
   let root: URL
   init(root: URL) { self.root = root }
   func prepare(_ list: [RenderTicket], snapshot: ProjectSnapshot) async throws {
+    let stale = Set(snapshot.editing.workshop.links.filter(\.stale).map(\.art))
+    guard !snapshot.clips.contains(where: { $0.staleScene || stale.contains($0.art) }) else {
+      throw WorkshopError.sceneRefresh
+    }
     var snap = snapshot
     // The active sequence is the only input to a render. Do not require
     // absent media belonging solely to another cut.

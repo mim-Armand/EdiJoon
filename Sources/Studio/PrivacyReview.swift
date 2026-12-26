@@ -75,6 +75,20 @@ extension Studio {
     let draft = try draftCut()
     var state = editing
     let windows = audibleWindows()
+    let muted = RoughSelect.merged(findings.filter { $0.rect == nil }.map(\.range))
+    for i in state.overlays.indices where state.overlays[i].kind == .caption {
+      let cue = state.overlays[i]
+      var l = 0
+      var r = muted.count
+      while l < r {
+        let mid = (l + r) / 2
+        if muted[mid].upperBound <= cue.start { l = mid + 1 } else { r = mid }
+      }
+      if l < muted.count && muted[l].lowerBound < cue.end {
+        state.overlays[i].speaker = nil
+        state.overlays[i].text = String(localized: "[redacted]")
+      }
+    }
     for item in findings {
       if let rect = item.rect, let c = clips.first(where: { $0.id == item.clipID }) {
         guard unlocked(c.layer) else { throw WorkshopError.locked }
@@ -84,10 +98,6 @@ extension Studio {
             rect: rect, start: start, end: start + Double(item.range.count) / rate.fps)
         else { throw WorkshopError.invalid }
       } else {
-        if let id = item.caption, let i = state.overlays.firstIndex(where: { $0.id == id }) {
-          state.overlays[i].speaker = nil
-          state.overlays[i].text = String(localized: "[redacted]")
-        }
         for c in clips where c.hasAudio {
           guard let frames = windows[c.id], frames.overlaps(item.range) else { continue }
           guard unlocked(c.layer) else { throw WorkshopError.locked }
@@ -110,6 +120,7 @@ extension Studio {
 
 struct PrivacyPanel: View {
   @ObservedObject var studio: Studio
+  @State private var restore = false
   @State private var keywords = ""
   @State private var findings = [PrivacyFinding]()
   @State private var selected = Set<UUID>()
@@ -171,7 +182,7 @@ struct PrivacyPanel: View {
         if job == nil {
           Button("Scan on this device", systemImage: "viewfinder", action: scan)
           if studio.editing.selection != nil {
-            Button("Mute marked range") { manual(true) }
+            Button("Mute and redact marked range") { manual(true) }
             Button("Blur marked range in selected shot") { manual(false) }.disabled(
               studio.selectedClip?.hasVideo != true)
           }
@@ -183,6 +194,27 @@ struct PrivacyPanel: View {
         Text(
           "Checks up to 24 frames in one shot and searches all captions. Speech needs a transcript. Faces and words can be missed. Use tracking for movement and verify the finished export. Project copies still contain the original media."
         )
+      }
+      if let c = studio.selectedClip, !c.audio.redactedRanges.isEmpty {
+        Section {
+          Button("Restore muted audio in this shot…", role: .destructive) { restore = true }
+            .disabled(!studio.unlocked(c.layer) || job != nil)
+            .confirmationDialog(
+              "Remove all audio redactions in this shot?", isPresented: $restore,
+              titleVisibility: .visible
+            ) {
+              Button("Restore audio", role: .destructive) {
+                var mix = c.audio
+                mix.clearRedactions()
+                if !studio.setSound(mix, id: c.id) {
+                  message = WorkshopError.invalid.localizedDescription
+                }
+              }
+            }
+        } footer: {
+          Text(
+            "Restores the original speech. Use Undo or edit the caption to restore replaced text.")
+        }
       }
       if !message.isEmpty { Text(message) }
       if !selected.isEmpty {
@@ -210,7 +242,7 @@ struct PrivacyPanel: View {
           }
         } footer: {
           Text(
-            "Speech suggestions replace the caption and silence every overlapping audio track. Picture suggestions blur only the indicated interval. Up to 32 regions per shot."
+            "Mutes replace overlapping captions in every language and silence all audio tracks in this cut. Other cuts keep their original content. Picture suggestions blur only the indicated interval. Up to 32 regions per shot."
           )
         }
       }

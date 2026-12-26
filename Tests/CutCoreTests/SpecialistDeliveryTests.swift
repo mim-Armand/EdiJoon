@@ -55,6 +55,10 @@ private func deliveryStudio() async throws -> Studio {
     let track = try #require(video.first)
     let descriptions = try await track.load(.formatDescriptions)
     #expect(descriptions.first?.mediaSubType.rawValue == profile.subtype)
+    let color = PictureProfile(try #require(descriptions.first))
+    #expect(color.primaries == AVVideoColorPrimaries_ITU_R_709_2)
+    #expect(color.transfer == AVVideoTransferFunction_ITU_R_709_2)
+    #expect(color.matrix == AVVideoYCbCrMatrix_ITU_R_709_2)
     let audio = try await asset.loadTracks(withMediaType: .audio)
     if profile == .alpha {
       #expect(audio.isEmpty)
@@ -86,6 +90,12 @@ private func deliveryStudio() async throws -> Studio {
 
 @Test func deliveryImageSequenceWritesOnlyRequestedFrames() async throws {
   let studio = try await deliveryStudio()
+  let plan = await ExportCheck.inspect(
+    studio.clips, format: studio.format,
+    options: MasterProfile.png.options, range: 2..<6, master: .png)
+  let size = try #require(studio.format?.size)
+  #expect(plan.bytes >= Int64(size.width * size.height) * 4 * 4)
+  #expect(plan.scratch >= plan.bytes * 3)
   let url = deliveryURL("zip")
   defer { try? FileManager.default.removeItem(at: url) }
   try await MediaExport.write(

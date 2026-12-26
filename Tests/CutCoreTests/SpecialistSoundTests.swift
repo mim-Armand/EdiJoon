@@ -230,3 +230,43 @@ private func renderSamples(_ studio: Studio, master: MasterProfile? = nil) async
   #expect(windows[left.id] == 0..<34)
   #expect(windows[right.id] == 26..<60)
 }
+
+@Test func specialistTranscriptSelectionSurvivesAChangedCueListWithoutRetargeting() async throws {
+  let studio = Studio(independent: true, empty: true)
+  try studio.importMedia([try await MediaFixtures.movie()])
+  let cues = [
+    TextOverlay.make(.caption, from: 0, to: 10, text: "A"),
+    TextOverlay.make(.caption, from: 10, to: 20, text: "B"),
+    TextOverlay.make(.caption, from: 20, to: 30, text: "C"),
+  ]
+  try #require(studio.setOverlays(cues))
+  #expect(TranscriptPassage(cues: [], index: 0, studio: studio) == nil)
+  #expect(TranscriptPassage(cues: cues, index: 3, studio: studio) == nil)
+  let passage = try #require(TranscriptPassage(cues: cues, index: 1, studio: studio))
+  #expect(passage.isCurrent(in: studio))
+  #expect(passage.lastIndex(through: -1) == 1)
+  #expect(passage.lastIndex(through: 10_000) == 2)
+  try #require(studio.setOverlays([cues[2]]))
+  #expect(!passage.isCurrent(in: studio))
+  #expect(passage.cues[passage.index].id == cues[1].id)
+}
+
+@Test func specialistTranscriptFlagsMovedAndRemovedFootageWithoutChangingPins() async throws {
+  let studio = Studio(independent: true, empty: true)
+  try studio.importMedia([try await MediaFixtures.movie()])
+  for frame in [4, 12, 25] {
+    try #require(studio.comment("Check this", by: "Editor", version: "A", ink: [], at: frame))
+  }
+  let pins = studio.editing.workshop.feedback
+  let kept = [0..<10, 20..<60]
+  let map = try #require(TranscriptMap(keeping: kept, end: studio.lookup.end))
+  let changes = map.affectedPins(in: studio)
+  try #require(changes.count == 2)
+  #expect(changes[0].original == 12)
+  #expect(changes[0].revised == nil)
+  #expect(changes[1].original == 25)
+  #expect(changes[1].revised == 15)
+  let draft = try #require(studio.transcriptDraft(keeping: kept))
+  #expect(draft.editing.workshop.feedback == pins)
+  #expect(studio.editing.workshop.feedback == pins)
+}

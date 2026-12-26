@@ -33,7 +33,7 @@ enum MasterProfile: String, Codable, CaseIterable, Sendable {
     fourCC.map { $0.utf8.reduce(UInt32(0)) { ($0 << 8) | UInt32($1) } }
   }
 
-  static func supported() async -> [Self] {
+  static func supported(format: VideoFormat? = nil) async -> [Self] {
     var list: CFArray?
     VTCopyVideoEncoderList(nil, &list)
     let encoders = (list as? [[String: Any]]) ?? []
@@ -41,7 +41,29 @@ enum MasterProfile: String, Codable, CaseIterable, Sendable {
       encoders.compactMap {
         ($0[kVTVideoEncoderList_CodecType as String] as? NSNumber)?.uint32Value
       })
-    return allCases.filter { $0.subtype.map(codes.contains) ?? true }
+    return allCases.filter { profile in
+      guard profile.subtype.map(codes.contains) ?? true else { return false }
+      return profile != .hlg || canWriteHLG(format)
+    }
+  }
+
+  // A generic HEVC encoder can be limited to Main (8 bit). Ask the MOV
+  // writer about the same Main 10 profile, color metadata and data rate
+  // used for delivery, without opening an encoding session.
+  private static func canWriteHLG(_ format: VideoFormat?) -> Bool {
+    let size = format?.size ?? CGSize(width: 1920, height: 1080)
+    let fps = format?.rate.fps ?? 30
+    guard format?.isValid != false else { return false }
+    let url = FileManager.default.temporaryDirectory
+      .appendingPathComponent(UUID().uuidString).appendingPathExtension("mov")
+    guard let writer = try? AVAssetWriter(outputURL: url, fileType: .mov) else { return false }
+    defer { try? FileManager.default.removeItem(at: url) }
+    var settings: [String: Any] = [
+      AVVideoCodecKey: AVVideoCodecType.hevc, AVVideoWidthKey: Int(size.width),
+      AVVideoHeightKey: Int(size.height),
+    ]
+    SpecialistHDR.configure(&settings, fps: fps, bitrate: hlg.bitsPerSecond(size, fps: fps))
+    return writer.canApply(outputSettings: settings, forMediaType: .video)
   }
 
   func bitsPerSecond(_ size: CGSize, fps: Double) -> Int {
@@ -53,15 +75,36 @@ enum MasterProfile: String, Codable, CaseIterable, Sendable {
     case .lt: megabits = 102
     case .proxy: megabits = 45
     case .alpha: megabits = 430
-    case .png: megabits = 1000
+    case .png:
+      // High-entropy RGBA can be as large as the uncompressed raster.
+      // Include row filters, deflate overhead, ZIP records and allocation
+      // granularity for small frames. ExportCheck reserves three copies.
+      let raster = (4 * size.width + 1) * size.height
+      return Int(ceil((raster * 1.01 + 16_384) * fps * 8))
     case .hlg: megabits = 35
     case .pcm24: return 0
     }
-    return Int(megabits * 1_000_000 * fps / 30 * size.width / 1920 * size.height / 1080)
+    let rate = Int(megabits * 1_000_000 * fps / 30 * size.width / 1920 * size.height / 1080)
+    return self == .hlg ? min(240_000_000, max(2_000_000, rate)) : rate
   }
 }
 
 enum PNGSequence {
+  // The coordinator creates the ZIP on the temporary volume, which may
+  // differ from the share destination already checked by ExportCheck.
+  static func checkTemporarySpace(for bytes: Int64) throws {
+    let folder = FileManager.default.temporaryDirectory
+    if let free = try? folder.resourceValues(forKeys: [.volumeAvailableCapacityKey])
+      .volumeAvailableCapacity, free < 2 * bytes + 16 * 1024 * 1024
+    {
+      throw ExportFailure.preflight(
+        String(
+          localized:
+            "Free more space on this device for PNG frames and their archive, or shorten the interval."
+        ))
+    }
+  }
+
   /// Render and release one frame at a time. The coordinator archives the
   /// directory on disk so iOS can share a single file with all frame names.
   static func write(

@@ -64,19 +64,36 @@ struct SpeedRamp: Equatable, Sendable {
 
   /// Subdivide the curved clock down to a millisecond of deviation for
   /// audio. Scale from the end so each remaining cut still uses source time.
-  func scaleAudio(_ track: AVMutableCompositionTrack, from input: CMTime, to output: CMTime) throws
-  {
+  func sections(duration: Double) throws -> [Range<Double>] {
+    var spans = [Range<Double>]()
     func section(_ a: Double, _ b: Double, depth: Int) throws {
       try Task.checkCancellation()
       let middle = (a + b) / 2
       let start = outputFraction(a)
       let end = outputFraction(b)
-      let deviation = abs(outputFraction(middle) - (start + end) / 2) * output.seconds
-      if deviation > 0.001 && depth < 7 {
+      let deviation = abs(outputFraction(middle) - (start + end) / 2) * duration
+      if deviation > 0.0008 {
+        guard depth < 20 else { throw CreatorPictureError.timing }
         try section(middle, b, depth: depth + 1)
         try section(a, middle, depth: depth + 1)
         return
       }
+      guard spans.count < 8192 else { throw CreatorPictureError.timing }
+      spans.append(a..<b)
+    }
+    for i in (1..<points.count).reversed() {
+      try section(points[i - 1].x, points[i].x, depth: 0)
+    }
+    return spans
+  }
+  func scaleAudio(_ track: AVMutableCompositionTrack, from input: CMTime, to output: CMTime) throws
+  {
+    for range in try sections(duration: output.seconds) {
+      try Task.checkCancellation()
+      let a = range.lowerBound
+      let b = range.upperBound
+      let start = outputFraction(a)
+      let end = outputFraction(b)
       func time(_ seconds: Double) -> CMTime {
         CMTime(seconds: seconds, preferredTimescale: 48000)
       }
@@ -84,9 +101,6 @@ struct SpeedRamp: Equatable, Sendable {
       let duration = time(output.seconds * end) - time(output.seconds * start)
       guard span.duration > .zero, duration > .zero else { throw CreatorPictureError.timing }
       track.scaleTimeRange(span, toDuration: duration)
-    }
-    for i in (1..<points.count).reversed() {
-      try section(points[i - 1].x, points[i].x, depth: 0)
     }
   }
 }

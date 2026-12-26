@@ -46,24 +46,39 @@ private func workshopStudio() async throws -> Studio {
   defer { try? FileManager.default.removeItem(at: root) }
   let original = s.clips
   #expect(throws: WorkshopError.self) { try s.sceneDraft(1..<40) }
-  try #require(s.setOverlays([TextOverlay(start: 26, end: 36, text: "Scene")]))
+  let sidecar = TextOverlay(kind: .caption, start: 30, end: 39, text: "Translation", burn: false)
+  try #require(s.saveNote(kind: .chapter, name: "Scene start", body: "", at: 20))
+  try #require(s.setOverlays([TextOverlay(start: 26, end: 36, text: "Scene"), sidecar]))
   try await s.renderScene(
     name: "Interior", range: 20..<60, destination: root.appendingPathComponent("first.mov")
   ) { _ in }
   let ref = try #require(s.editing.workshop.links.first)
   let parent = try #require(s.editing.sequenceID)
-  #expect(s.clips.count == 2 && s.lookup.end == 60 && s.overlays.isEmpty)
+  #expect(
+    s.clips.count == 2 && s.lookup.end == 60 && s.overlays == [sidecar]
+      && s.orderedNotes.first?.frame == 20)
   try #require(
     s.placeSource(art: ref.art, range: 0..<40, content: .linked, mode: .append, layer: 0))
+  let part = try #require(ClipRange(index: 1, frames: 20..<40, kind: .video, studio: s))
+  try #require(s.editRange(.copy, part))
   try #require(s.activateSequence(ref.id))
+  #expect(!s.paste(layer: 0, at: 40))
   #expect(s.overlays.first?.start == 6 && s.clips.map(\.sourceOffset) == [20, 40])
   #expect(!s.placeSource(art: ref.art, range: 0..<40, content: .linked, mode: .append, layer: 0))
   try #require(s.setOverlays([]))
+  #expect(s.editing.workshop.links.first?.stale == true)
+  try #require(s.activateSequence(parent))
+  #expect(s.clips.filter(\.staleScene).count == 2)
+  let check = await ExportCheck.inspect(
+    s.clips, format: s.format, options: .defaults(s.clips), range: nil, folder: root)
+  #expect(check.issues.contains(WorkshopError.sceneRefresh.localizedDescription))
+  try #require(s.activateSequence(ref.id))
   try await s.renderScene(
     name: "Interior", range: nil, destination: root.appendingPathComponent("second.mov")
   ) { _ in }
   try #require(s.activateSequence(parent))
   let updated = try #require(s.editing.workshop.links.first)
+  #expect(!updated.stale && !s.clips.contains(where: \.staleScene))
   #expect(ref.art != updated.art && s.clips.filter { $0.art == updated.art }.count == 2)
   let package = root.appendingPathComponent("Nested.edijoonbundle")
   let manifest = try await ProjectFile.savePortable(
@@ -123,7 +138,9 @@ private func workshopStudio() async throws -> Studio {
 @Test func studioPrivacyReviewMatchesContactDataAndCommitsOnce() async throws {
   let s = try await workshopStudio()
   let cue = TextOverlay(kind: .caption, start: 15, end: 30, text: "a@example.org", speaker: "Host")
-  try #require(s.setOverlays([cue]))
+  let translation = TextOverlay(
+    kind: .caption, start: 16, end: 31, text: "En privado", language: "es")
+  try #require(s.setOverlays([cue, translation]))
   let proposed = try await PrivacyFinding.scan(
     clip: nil, captions: s.overlays, keywords: [], end: 60
   ) { _ in }
@@ -134,14 +151,15 @@ private func workshopStudio() async throws -> Studio {
     reason: "Face", range: 3..<14, clipID: s.clips[0].id,
     rect: CGRect(x: 0.2, y: 0.3, width: 0.3, height: 0.5))
   let draft = try s.privacyDraft(proposed + [face])
-  #expect(s.overlays == [cue] && s.clips[0].audio.redactedRanges.isEmpty)
+  #expect(s.overlays == [cue, translation] && s.clips[0].audio.redactedRanges.isEmpty)
   try #require(s.setState(draft.editing))
+  #expect(s.overlays[1].text != translation.text)
   #expect(s.overlays[0].text != cue.text && s.overlays[0].speaker == nil)
   #expect(s.clips[0].picture.specialist?.regions.count == 1)
   #expect(s.clips.map { $0.audio.redactedRanges.count } == [1, 1, 0])
   s.undo()
   #expect(
-    s.overlays == [cue] && s.clips[0].picture.specialist == nil
+    s.overlays == [cue, translation] && s.clips[0].picture.specialist == nil
       && s.clips[0].audio.redactedRanges.isEmpty)
 }
 
@@ -181,6 +199,17 @@ private func workshopStudio() async throws -> Studio {
   }
   let one = try await first.publish(
     snap, label: "One", expected: room, resolve: false, proxies: false)
+  #expect(one.manifestDigest.count == 32)
+  let published = ProjectExchange.package(one.id, in: folder)
+  await #expect(throws: ExchangeError.self) { try await ProjectFile.read(published) }
+  await #expect(throws: ExchangeError.self) { try await ProjectFiles.inspect(published) }
+  await #expect(throws: ExchangeError.self) {
+    try await ProjectFile.savePortable(snap, to: published, updating: true)
+  }
+  snap.editing.workshop.origin = one.base
+  try #require(s.setState(snap.editing))
+  s.undo()
+  #expect(s.editing.workshop.origin == one.base && s.editing.sequenceID == sequence)
   let privateURL = try await second.checkout(
     one, under: root.appendingPathComponent("Private"), proxies: false)
   let copy = try await ProjectFile.read(privateURL)
@@ -211,4 +240,181 @@ private func workshopStudio() async throws -> Studio {
   let revoked = try await first.update(.revoke(editor), from: end)
   #expect(revoked.team.holder == owner && !revoked.team.canEdit(editor))
   #expect(try await ProjectFile.read(privateURL).editing.workshop.origin == one.base)
+}
+
+@Test func studioGradesShareOneTableAcrossSequencesAndSplits() async throws {
+  let s = try await workshopStudio()
+  let lut = try PictureCube(
+    name: "Grade", source: "LUT_3D_SIZE 8\n" + String(repeating: "0.1 0.2 0.3\n", count: 512))
+  var edit = s.editing
+  for clip in s.clips {
+    edit.items[clip.id, default: ClipOptions()].picture.specialist = SpecialistPicture(lut: lut)
+  }
+  try #require(s.setState(edit))
+  for i in 1...4 { try #require(s.duplicateSequence(name: "Version \(i)")) }
+  let manifest = try await ProjectFile.encode(s.snapshotForSaving())
+  let fields = try #require(try JSONSerialization.jsonObject(with: manifest) as? [String: Any])
+  #expect((fields["colorTables"] as? [Any])?.count == 1)
+  let file = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".edijoon")
+  defer { try? FileManager.default.removeItem(at: file) }
+  try manifest.write(to: file)
+  let restored = try await ProjectFile.read(file)
+  #expect(restored.editing == s.editing)
+  var corrupt = fields
+  corrupt["colorTables"] = []
+  let data = try JSONSerialization.data(withJSONObject: corrupt)
+  #expect(throws: (any Error).self) { try ProjectFile.validateManifest(data, portable: false) }
+}
+
+@Test func studioCompactPrivacyAndDelayedSoundStayWithSourceFrames() async throws {
+  let s = try await workshopStudio()
+  var shot = s.clips[1]
+  let box = CGRect(x: 0.1, y: 0.1, width: 0.2, height: 0.2)
+  var options = ClipOptions()
+  options.picture.scale = 1.5
+  options.picture.addPrivacyBlur(rect: box, start: 1, end: 2)
+  options.picture.resetFraming()
+  options.offsetRecording(by: 0.75)
+  let region = try #require(options.picture.specialist?.regions.first)
+  #expect(region.start == 0.25 && region.end == 1.25 && region.keys.first?.time == 0.25)
+  #expect(
+    SpecialistPicture.regionTime(frame: 4, start: 10, end: 20, source: 1, rate: .standard) == 1)
+  #expect(
+    SpecialistPicture.regionTime(frame: 28, start: 10, end: 20, source: 1, rate: .standard) == 1.3)
+  shot.audio.precision = SampleTiming(delay: 4800)
+  #expect(CompactPlan([shot], margin: 0).segments.first?.span == 17..<40)
+  shot.audio.precision = SampleTiming(delay: -4800)
+  #expect(CompactPlan([shot], margin: 0).segments.first?.span == 20..<43)
+  shot.audio.precision = SampleTiming(
+    delay: 4800, lower: shot.sourceStart, upper: shot.sourceStart + shot.duration)
+  #expect(CompactPlan([shot], margin: 0).segments.first?.span == 20..<40)
+  #expect(shot.timedAudioFrames == 23..<40)
+}
+
+@Test func studioSteepRampsBoundDeviationAndPreserveRedactions() async throws {
+  let s = try await workshopStudio()
+  let curve = SpeedRamp(points: [.init(x: 0, speed: 0.25), .init(x: 1, speed: 4)])
+  let duration = 600 * curve.durationFactor
+  let sections = try curve.sections(duration: duration)
+  var worst = 0.0
+  for span in sections {
+    let a = span.lowerBound
+    let b = span.upperBound
+    let error =
+      abs(
+        curve.outputFraction((a + b) / 2) - (curve.outputFraction(a) + curve.outputFraction(b)) / 2)
+      * duration
+    worst = max(worst, error)
+  }
+  #expect(worst < 0.001)
+  var audio = CreatorAudioSettings()
+  let accepted = audio.redact(0.1..<0.2)
+  try #require(accepted)
+  audio.retimeSpecialist(for: s.clips[0], duration: 1, reverse: false, ramp: curve)
+  let mask = try #require(audio.redactedRanges.first)
+  #expect(mask.contains(curve.outputFraction(0.15)) && mask.contains(curve.outputFraction(0.30)))
+}
+
+@Test func studioCopiedRedactionsAndBusMuteSurviveReplacementAndPaste() async throws {
+  let s = try await workshopStudio()
+  var state = s.editing
+  let shot = s.clips[0]
+  let target = s.clips[2]
+  let box = CGRect(x: 0.1, y: 0.1, width: 0.2, height: 0.2)
+  var option = ClipOptions()
+  option.picture.addPrivacyBlur(rect: box, start: 0, end: 0.6)
+  option.audio.route = SoundRoute(bus: .dialogue)
+  let masked = option.audio.redact(0.2..<0.5)
+  try #require(masked)
+  state.items[shot.id] = option
+  try #require(s.setState(state))
+  let range = try #require(ClipRange(index: 0, frames: 0..<20, kind: .video, studio: s))
+  try #require(s.editRange(.copy, range))
+  try #require(s.adjustBus(SoundRoute(bus: .dialogue, muted: true)))
+  try #require(s.paste(layer: 0, at: 60))
+  #expect(s.clips.last?.audio.route?.muted == true)
+  s.select(2)
+  let scene = SceneClipboard(parts: [s.clips[0]], options: [shot.id: option], span: 20)
+  try #require(s.placeParts(scene, mode: .replace, layer: 0, at: 40))
+  let pasted = try #require(s.clips.first { $0.id == target.id })
+  #expect(
+    pasted.picture.specialist?.regions.count == 1 && pasted.audio.redactedRanges == [0.2..<0.5])
+}
+
+@Test func studioExchangeRejectsAChangedManifestAndPermissionRace() async throws {
+  let root = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+  try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: root) }
+  let device = UUID()
+  let sequence = UUID()
+  let exchange = ProjectExchange(root, device: device)
+  let room = try await exchange.create(sequence: sequence, name: "First")
+  let s = try await workshopStudio()
+  var snap = s.snapshotForSaving()
+  snap.editing.sequenceID = sequence
+  let version = try await exchange.publish(
+    snap, label: "Test", expected: room, resolve: false, proxies: true)
+  let before = try #require(try await exchange.read())
+  let editor = UUID()
+  let allowed = try await exchange.update(.grant(editor), from: before)
+  snap.editing.workshop.origin = version.base
+  await #expect(throws: ExchangeError.self) {
+    try await exchange.publish(
+      snap, label: "Race", expected: allowed, resolve: false, proxies: false
+    ) { _ in
+      _ = try? await exchange.update(.handoff(editor), from: allowed)
+    }
+  }
+  let after = try #require(try await exchange.read())
+  #expect(after.versions.count == 1 && after.team.holder == editor)
+  let url = ProjectFile.manifestURL(ProjectExchange.package(version.id, in: root))
+  var manifest = try Data(contentsOf: url)
+  manifest.append(0x20)
+  try manifest.write(to: url, options: .atomic)
+  await #expect(throws: ExchangeError.self) {
+    try await exchange.checkout(
+      version, under: root.appendingPathComponent("Checkout"), proxies: true)
+  }
+}
+
+@Test func studioProxyTransferValidatesStagedBytesAndHonorsBudget() async throws {
+  let root = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+  try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: root) }
+  let source = try await MediaFixtures.movie()
+  let creator = MediaPreviewCache(
+    root: root.appendingPathComponent("Source"), budget: 24 * 1_048_576)
+  try await creator.createProxy(source)
+  let key = try #require(source.previewID)
+  let lease = try #require(await creator.proxy(key))
+  let digest = try ProjectExchange.digest(lease.file)
+  let receiver = MediaPreviewCache(
+    root: root.appendingPathComponent("Receiver"), budget: 24 * 1_048_576)
+  await #expect(throws: (any Error).self) {
+    try await receiver.importPreview(lease.file, for: source, expected: Data())
+  }
+  #expect(await !receiver.hasProxy(source))
+  try await receiver.importPreview(lease.file, for: source, expected: digest)
+  #expect(await receiver.hasProxy(source))
+  let small = MediaPreviewCache(root: root.appendingPathComponent("Small"), budget: 0)
+  await #expect(throws: (any Error).self) {
+    try await small.importPreview(lease.file, for: source, expected: digest)
+  }
+}
+
+@Test func studioComparisonAtProjectLimitFindsSingleChangedSection() async throws {
+  let s = try await workshopStudio()
+  var shots = [Clip]()
+  let original = s.clips[0]
+  for i in 0..<4096 {
+    var part = original
+    part.id = i + 1
+    part.position = 20 * i
+    shots.append(part)
+  }
+  try #require(s.publish(shots, state: s.editing, canvas: s.format))
+  let b = try s.draftCut()
+  shots[2048].gain = 0.125
+  try #require(b.publish(shots, state: b.editing, canvas: b.format))
+  #expect(CutComparison(s, b).changes == [40960..<40980])
 }

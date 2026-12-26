@@ -46,6 +46,7 @@ enum MediaExport {
     )
     try Task.checkCancellation()
     if let reason = preflight.issues.first { throw ExportFailure.preflight(reason) }
+    if master == .png { try PNGSequence.checkTemporarySpace(for: preflight.bytes) }
     let movie = options.container.movie
     let temporary = url.deletingLastPathComponent()
       .appendingPathComponent(UUID().uuidString)
@@ -56,12 +57,24 @@ enum MediaExport {
     var cut = try await MediaComposer().build(
       clips, format: options.canvas(project), exporting: true, audioOnly: !movie,
       transparent: master?.transparent == true)
-    if master == .hlg { cut = try SpecialistHDR.prepare(cut) }
+    if master == .hlg {
+      cut = try SpecialistHDR.prepare(cut)
+    } else if master?.codec != nil {
+      // Request the same SDR space from the compositor that the ProRes
+      // encoder declares in the file, including for SD and alpha masters.
+      guard let video = cut.videoComposition?.mutableCopy() as? AVMutableVideoComposition else {
+        throw ExportFailure.format
+      }
+      video.colorPrimaries = AVVideoColorPrimaries_ITU_R_709_2
+      video.colorTransferFunction = AVVideoTransferFunction_ITU_R_709_2
+      video.colorYCbCrMatrix = AVVideoYCbCrMatrix_ITU_R_709_2
+      cut = MediaComposition(asset: cut.asset, videoComposition: video, audioMix: cut.audioMix)
+    }
     guard movie == (cut.videoComposition != nil) else { throw ExportFailure.format }
     let rate = format?.rate ?? clips.first?.rate ?? .standard
     let silentRange =
       range.map { frames in
-        !clips.contains { $0.hasAudio && $0.audioFrames.overlaps(frames) }
+        !clips.contains { $0.hasAudio && $0.timedAudioFrames.overlaps(frames) }
       } ?? false
     if movie && (graphicsOnly || silentRange) {
       cut = MediaComposition(
@@ -269,7 +282,14 @@ private actor ExportWorker {
       ]
       if master != nil { settings.removeValue(forKey: AVVideoCompressionPropertiesKey) }
       if master == .hlg {
-        SpecialistHDR.configure(&settings, fps: fps, bitrate: options.videoRate(size, fps: fps))
+        SpecialistHDR.configure(
+          &settings, fps: fps, bitrate: MasterProfile.hlg.bitsPerSecond(size, fps: fps))
+      } else if master?.codec != nil {
+        settings[AVVideoColorPropertiesKey] = [
+          AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_709_2,
+          AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_709_2,
+          AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2,
+        ]
       }
       guard writer.canApply(outputSettings: settings, forMediaType: .video) else { continue }
       let input = AVAssetWriterInput(mediaType: .video, outputSettings: settings)

@@ -121,7 +121,9 @@ struct CompositePreview: View {
     let sample = ReelFrame(edge: c, index: index, time: frame)
     return CreatorPreview(
       frame: sample, correction: p.correction, strength: animated.strength,
-      specialist: p.specialist, seconds: time
+      specialist: p.specialist,
+      seconds: SpecialistPicture.regionTime(
+        frame: frame, start: c.position, end: c.end, source: c.sourceStart, rate: c.rate)
     )
     .frame(width: size.width * scale, height: size.height * scale)
     .offset(x: (size.width / 2 - crop.midX) * scale, y: (size.height / 2 - crop.midY) * scale)

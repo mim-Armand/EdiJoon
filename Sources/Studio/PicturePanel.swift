@@ -91,8 +91,7 @@ struct PicturePanel: View {
               }
               Spacer()
               Button("Reset") {
-                p = PictureSettings(
-                  correction: p.correction, keyframes: p.keyframes, stability: p.stability)
+                p.resetFraming()
                 join = false
               }
             }.buttonStyle(.bordered)

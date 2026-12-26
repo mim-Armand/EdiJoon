@@ -56,7 +56,8 @@ struct SpecialistDeliveryPanel: View {
     }.formStyle(.grouped).navigationTitle("Masters and delivery")
       .task {
         await queue.load()
-        let supported = await MasterProfile.supported()
+        let supported = await MasterProfile.supported(
+          format: ExportOptions.projectFormat(studio.clips, format: studio.format))
         let audio = studio.clips.contains(where: \.hasAudio)
         let available = supported.filter { $0 == .pcm24 ? audio : hasPicture }
         profile = available.first ?? .pcm24

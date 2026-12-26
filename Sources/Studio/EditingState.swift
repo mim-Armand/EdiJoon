@@ -135,6 +135,7 @@ extension Studio {
   }
 
   func projectClips(_ raw: inout [Clip]) {
+    let stale = Set(editing.workshop.links.filter(\.stale).map(\.art))
     let solo = editing.tracks.contains(where: \.solo)
     for i in raw.indices {
       let id = raw[i].id
@@ -143,6 +144,7 @@ extension Studio {
       raw[i].content = item.content
       raw[i].picture = item.picture
       raw[i].audio = item.audio
+      raw[i].staleScene = stale.contains(raw[i].art)
       raw[i].trackHidden = track.hidden
       raw[i].trackMuted = track.mute || (solo && !track.solo)
       raw[i].mixScale = track.gain * editing.masterGain * item.audio.busGain
@@ -185,7 +187,13 @@ extension Studio {
       states = [:]
       sceneClipboard = nil
     }
-    if let saved = states[token], !opening {
+    if var saved = states[token], !opening {
+      // Shared publication changes the document ancestry, even when undoing
+      // back to an editing snapshot from before the first publication.
+      if let origin = editing.workshop.origin {
+        saved.workshop.origin = origin
+        if saved.sequenceID == nil { saved.sequenceID = editing.sequenceID }
+      }
       editing = saved
     } else {
       var next = proposal ?? editing
@@ -240,6 +248,11 @@ extension Studio {
         next.sequences = nil
         if next.specialist == nil { next.sequenceID = nil }
         if next.sequenceName == "Main" { next.sequenceName = nil }
+      }
+      if !opening && next.specialist?.links.isEmpty == false {
+        next.invalidateScene(
+          previous: editing, old: clips, new: result,
+          canvasChanged: format != VideoFormat.read(timeline))
       }
       editing = next
       states[token] = next

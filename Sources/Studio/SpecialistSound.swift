@@ -73,6 +73,15 @@ extension Studio {
     return draft
   }
 
+  var activeRoutes: [SoundBus: SoundRoute] {
+    var routes = [SoundBus: SoundRoute]()
+    for clip in clips
+    where clip.hasAudio && clip.audio.bus != .main && routes[clip.audio.bus] == nil {
+      routes[clip.audio.bus] = clip.audio.route
+    }
+    return routes
+  }
+
   func mixRoute(_ bus: SoundBus) -> SoundRoute {
     clips.first { $0.hasAudio && $0.audio.bus == bus }?.audio.route ?? SoundRoute(bus: bus)
   }

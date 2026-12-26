@@ -24,7 +24,7 @@ private struct ProgramFeed: View {
         }
       }
     }.ignoresSafeArea()
-      .task(id: playback.active) {
+      .task(id: playback.active ? playback.player.currentItem.map(ObjectIdentifier.init) : nil) {
         guard playback.active, let item = playback.player.currentItem, playback.canvas != nil else {
           reset()
           return
@@ -33,7 +33,7 @@ private struct ProgramFeed: View {
         feed.videoComposition = item.videoComposition
         monitor.isMuted = true
         monitor.replaceCurrentItem(with: feed)
-        defer { reset() }
+        defer { if monitor.currentItem === feed { reset() } }
         while !Task.isCancelled && playback.player.currentItem === item {
           if feed.status == .failed { return }
           if feed.status == .readyToPlay {

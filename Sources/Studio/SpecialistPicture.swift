@@ -78,10 +78,19 @@ struct SpecialistPicture: Hashable, Codable, Sendable {
   var softness = 0.12
   var regions: [SubjectRegion] = []
   var blur = 0.045
+  // Only meaningful while packing an archive. All live settings hold a resolved cube.
+  var lutIndex: Int?
   var lut: PictureCube?
   var strength = 1.0
   var input: Conversion = .automatic
   var headroom = 1.0
+
+  // Use the nearest in-cut tracking result for dissolve handles.
+  static func regionTime(frame: Int, start: Int, end: Int, source: Double, rate: FrameRate)
+    -> Double
+  {
+    source + Double(max(0, min(frame, end - 1) - start)) / rate.fps
+  }
 
   var active: Bool {
     !mask.isEmpty || keyGreen || !regions.isEmpty || lut != nil || input != .automatic
@@ -94,7 +103,8 @@ struct SpecialistPicture: Hashable, Codable, Sendable {
       && (0...0.2).contains(feather) && (0...1).contains(threshold) && (0.01...1).contains(softness)
       && regions.count <= 32 && Set(regions.map(\.id)).count == regions.count
       && regions.allSatisfy(\.isValid) && (0.005...0.15).contains(blur)
-      && (0...1).contains(strength) && (1...16).contains(headroom) && lut?.isValid != false
+      && (0...1).contains(strength) && (1...16).contains(headroom) && lutIndex == nil
+      && lut?.isValid != false
   }
 }
 
@@ -124,7 +134,7 @@ extension PictureSettings {
     let first = clip.sourceStart
     let duration = Double(plan.outputFrames(for: clip)) / clip.rate.fps
     func mapped(_ time: Double) -> Double {
-      let f = (time - first) / clip.duration
+      let f = max(0, min(1, (time - first) / clip.duration))
       let scaled = plan.ramp?.outputFraction(f) ?? f
       return max(0, min(duration, (plan.reverse ? 1 - scaled : scaled) * duration))
     }

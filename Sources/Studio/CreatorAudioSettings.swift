@@ -120,7 +120,15 @@ struct CreatorAudioSettings: Codable, Hashable, Sendable {
       return a == b ? nil : min(a, b)..<max(a, b)
     }
     if reverse { ranges.reverse() }
-    privacy = ranges.isEmpty ? nil : ranges
+    if ramp != nil {
+      // Cover the bounded interpolation error and rounding to the audio clock.
+      privacy = nil
+      for range in ranges {
+        _ = redact(max(0, range.lowerBound - 0.002)..<min(duration, range.upperBound + 0.002))
+      }
+    } else {
+      privacy = ranges.isEmpty ? nil : ranges
+    }
   }
 
   func decibels(at second: Double) -> Double {

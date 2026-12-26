@@ -19,7 +19,10 @@ struct ExchangePanel: View {
   @State private var proxies = false
   @State private var pending = UUID()
   @State private var selectedFolder = ""
-  private var sequence: UUID { studio.editing.sequenceID ?? pending }
+  private var sequence: UUID {
+    studio.editing.sequenceID
+      ?? ((info?.versions.isEmpty == true ? info?.team.sequence : nil) ?? pending)
+  }
   private var name: String { studio.editing.sequenceName ?? "Main" }
   private var origin: ExchangeBase? { studio.editing.workshop.origin }
   private var me: UUID { UUID(uuidString: device) ?? pending }
@@ -47,18 +50,23 @@ struct ExchangePanel: View {
       let revision = try await room.publish(
         snap, label: title, expected: current, resolve: resolve, proxies: proxies
       ) { p in await MainActor.run { progress = p } }
-      if EditStamp(studio) == stamp {
-        snap.editing.workshop.origin = revision.base
-        if studio.setState(snap.editing) {
-          status = String(
-            localized:
-              "Published with \(revision.proxies.count) previews. Save the project to remember this version."
-          )
+      if studio.projectID == stamp.project
+        && studio.editing.workshop.origin == snap.editing.workshop.origin
+      {
+        var current = studio.editing
+        current.sequenceID = current.sequenceID ?? revision.sequence
+        current.workshop.origin = revision.base
+        let unchanged = EditStamp(studio) == stamp
+        if studio.setState(current) {
+          projects.edited(studio, skim: skim)
+          status =
+            unchanged
+            ? String(
+              localized:
+                "Published with \(revision.proxies.count) previews. Save the project to remember this version."
+            )
+            : String(localized: "Published the earlier snapshot. Newer local edits are preserved.")
         }
-      } else {
-        status = String(
-          localized:
-            "Published the earlier snapshot. Review newer local edits before publishing again.")
       }
       label = ""
       info = try await room.read()

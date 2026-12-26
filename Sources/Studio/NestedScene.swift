@@ -13,6 +13,7 @@ extension Studio {
     else { throw WorkshopError.handles }
     guard shots.allSatisfy({ $0.media != nil }) else { throw WorkshopError.source }
     guard shots.allSatisfy({ unlocked($0.layer) }) else { throw WorkshopError.locked }
+    guard !shots.contains(where: \.staleScene) else { throw WorkshopError.sceneRefresh }
     let draft = Studio(motion: motion, independent: true, empty: true)
     draft.sources = sources
     draft.nextSourceID = nextSourceID
@@ -96,8 +97,17 @@ extension Studio {
       state.sequences = (state.sequences ?? []) + [child]
       state.workshop.links.append(NestedSource(id: child.id, art: art))
       state.selection = nil
-      state.overlays.removeAll { range.contains($0.start) }
-      state.notes = orderedNotes.filter { !range.contains($0.at(clips)) }
+      state.overlays.removeAll { $0.burn && range.contains($0.start) }
+      state.notes = orderedNotes.map { note in
+        var n = note
+        if n.kind == .clip, range.contains(n.at(clips)) {
+          n.frame = n.at(clips)
+          n.kind = .timeline
+          n.clipID = nil
+          n.sourceFrame = nil
+        }
+        return n
+      }
       result.removeAll { $0.interval.overlaps(range) }
       let solo = state.tracks.contains(where: \.solo)
       let neutral = state.tracks.first {
@@ -129,6 +139,7 @@ extension Studio {
         }
       }
       workshop.links[index].art = art
+      workshop.links[index].stale = false
       state.specialist = workshop
       state.sequences = cuts
     } else {
@@ -202,6 +213,12 @@ struct NestedPanel: View {
       }
       if !message.isEmpty { Text(message) }
       ForEach(studio.editing.workshop.links) { link in
+        if link.stale {
+          Label(
+            "Refresh required · \(studio.editing.sequences?.first(where:{$0.id==link.id})?.name ?? studio.editing.sequenceName ?? "Scene")",
+            systemImage: "arrow.clockwise.circle"
+          ).foregroundStyle(.orange)
+        }
         if link.id == studio.editing.sequenceID {
           Section("Editing this scene") {
             Button("Refresh all uses", systemImage: "arrow.triangle.2.circlepath") { render(nil) }

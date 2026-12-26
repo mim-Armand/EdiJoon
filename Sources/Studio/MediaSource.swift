@@ -39,6 +39,10 @@ final class MediaSource: Hashable, @unchecked Sendable {
   private let package: FileAccess?
   var url: URL { access.url }
   var frames: Int64 { frameCount(at: format?.rate ?? .standard) }
+  // Still handles can fill a day, but a new use should start at its display duration.
+  func initialFrames(at rate: FrameRate) -> Int {
+    isStill ? max(1, Int((duration * rate.fps).rounded())) : Int(frameCount(at: rate))
+  }
   func frameCount(at rate: FrameRate) -> Int64 {
     if isStill { return Int64(rate.frameLimit) }
     return max(1, Int64(ceil(duration * rate.fps - 1e-7)))

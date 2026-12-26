@@ -194,8 +194,11 @@ final class PictureRender {
       .concatenating(CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: bounds.height))
     let graded: CIImage
     if let edits = p.specialist {
-      graded = edits.apply(oriented, at: time) { animated.graded($0, look: layer.look) }.cropped(
-        to: input.extent)
+      let regionTime = SpecialistPicture.regionTime(
+        frame: frame, start: layer.start, end: layer.end, source: layer.sourceStart, rate: rate)
+      graded = edits.apply(oriented, at: regionTime) { animated.graded($0, look: layer.look) }
+        .cropped(
+          to: input.extent)
     } else {
       graded = animated.graded(input, look: layer.look)
     }

@@ -204,6 +204,22 @@ extension Studio {
       replacement.crossfade = 0
       state.items[original.id, default: ClipOptions()].content = first.content
       state.items[original.id]?.sync = nil
+      if let incoming = payload.options[first.id] {
+        var options = state.items[original.id] ?? ClipOptions()
+        if let regions = incoming.picture.specialist?.regions, !regions.isEmpty {
+          var image = options.picture.specialist ?? SpecialistPicture()
+          image.regions = regions
+          image.blur = incoming.picture.specialist?.blur ?? image.blur
+          options.picture.specialist = image
+        }
+        if !incoming.audio.redactedRanges.isEmpty {
+          options.audio.clearRedactions()
+          for range in incoming.audio.redactedRanges {
+            guard options.audio.redact(range) else { return false }
+          }
+        }
+        state.items[original.id] = options
+      }
       var output = clips
       output[selected] = replacement
       return applyScene(output, state: state, target: original.id)
@@ -257,8 +273,10 @@ extension Studio {
         }
       }
     }
+    let routes = activeRoutes
     for var clip in payload.parts {
       var options = payload.options[clip.id] ?? ClipOptions()
+      if let route = routes[options.audio.bus] { options.audio.route = route }
       if let group = options.group {
         if groups[group] == nil { groups[group] = UUID() }
         options.group = groups[group]

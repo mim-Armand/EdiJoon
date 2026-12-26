@@ -20,8 +20,8 @@ struct EditRecipe: Identifiable, Codable, Equatable, Sendable {
       output.container.movie ? (source.hasVideo || addTitle) : source.hasAudio
     else { throw WorkshopError.source }
     let rate = source.format?.rate ?? .standard
-    let frames = Int(source.frameCount(at: rate)) - trimStart - trimEnd
-    guard frames > 0, frames >= 2 * fade else { throw WorkshopError.handles }
+    let frames = source.initialFrames(at: rate) - trimStart - trimEnd
+    guard frames > 0, !source.hasAudio || frames >= 2 * fade else { throw WorkshopError.handles }
     var options = output
     let name = (source.name as NSString).deletingPathExtension
     var state = EditingState()
@@ -63,8 +63,37 @@ struct BatchPanel: View {
   @State private var issue = ""
   @State private var saving = false
   @State private var sample: Studio?
-  private var saved: [EditRecipe] {
-    (try? JSONDecoder().decode([EditRecipe].self, from: data))?.filter(\.valid) ?? []
+  // Keep unknown or newer recipe entries intact when editing this version's list.
+  private var records: [Data]? {
+    data.isEmpty ? [] : try? JSONDecoder().decode([Data].self, from: data)
+  }
+  private func parse(_ entry: Data) -> EditRecipe? {
+    try? JSONDecoder().decode(EditRecipe.self, from: entry)
+  }
+  private var saved: [EditRecipe] { (records ?? []).compactMap(parse).filter(\.valid) }
+  private func saveRecipe(remove: Bool) {
+    guard var list = records else {
+      issue = String(localized: "This preset list requires a newer version.")
+      return
+    }
+    list.removeAll { entry in
+      guard let r = parse(entry), r.valid else { return false }
+      return r.name == recipe.name
+    }
+    if !remove {
+      guard list.count < 48 else {
+        issue = String(localized: "Remove a preset first.")
+        return
+      }
+      var copy = recipe
+      copy.id = UUID()
+      guard let raw = try? JSONEncoder().encode(copy) else { return }
+      list.append(raw)
+    }
+    if let encoded = try? JSONEncoder().encode(list) {
+      data = encoded
+      issue = remove ? "" : String(localized: "Saved on this device.")
+    }
   }
   private var sources: [Int] { studio.library.keys.sorted() }
   private func invalidate() {
@@ -120,24 +149,12 @@ struct BatchPanel: View {
         TextField("Preset name", text: $recipe.name)
         HStack {
           Button("Save preset") {
-            var list = saved.filter { $0.name != recipe.name }
-            guard list.count < 48 else {
-              issue = String(localized: "Remove a preset first.")
-              return
-            }
-            recipe.id = UUID()
-            list.append(recipe)
-            if let value = try? JSONEncoder().encode(list) {
-              data = value
-              issue = String(localized: "Saved on this device.")
-            }
+            saveRecipe(remove: false)
           }.disabled(!recipe.valid)
           Spacer()
           if saved.contains(where: { $0.name == recipe.name }) {
             Button("Remove", role: .destructive) {
-              if let value = try? JSONEncoder().encode(saved.filter { $0.name != recipe.name }) {
-                data = value
-              }
+              saveRecipe(remove: true)
             }
           }
         }.buttonStyle(.borderless)
