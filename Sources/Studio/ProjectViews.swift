@@ -1,48 +1,23 @@
 import SwiftUI
 
-/// Stable snapshot of the format, mix and duration before a destination is chosen.
-struct ExportPage: View {
+struct PortableCopyPage: View {
   @Environment(\.dismiss) private var dismiss
   @State private var name: String
-  private let portable: Bool
   private let originals: [URL]
+  private let offline: Int
   @State private var amount: String?
-  private let movie: Bool
-  private let audio: Bool
-  private let format: VideoFormat?
-  private let duration: String
-  private let submit: (String, PhotoExport?) -> Void
-  @State private var toPhotos = false
+  private let submit: (String) -> Void
   private let d = TimelineDesign.tandem
 
   init(
-    studio: Studio, title: String?, portable: Bool = false,
-    submit: @escaping (String, PhotoExport?) -> Void
+    studio: Studio, title: String?,
+    submit: @escaping (String) -> Void
   ) {
-    self.portable = portable
-    originals = portable ? Array(Set(studio.clips.compactMap { $0.media?.url })) : []
-    _name = State(initialValue: (title ?? "My Edit") + (portable ? " Portable" : ""))
-    movie = studio.clips.contains(where: \.hasVideo)
-    audio = studio.clips.contains(where: \.hasAudio)
-    format = studio.format
-    duration = stamp(studio.duration, rate: studio.rate)
+    let sources = studio.library.values
+    originals = Array(Set(sources.map(\.url)))
+    offline = sources.filter(\.isOffline).count
+    _name = State(initialValue: (title ?? "My Edit") + " Portable")
     self.submit = submit
-  }
-
-  private var photoExport: PhotoExport? {
-    #if os(iOS)
-      if movie && !portable && toPhotos { return .library }
-    #endif
-    return nil
-  }
-
-  private var submitTitle: String {
-    if portable { return "Save Copy…" }
-    #if os(iOS)
-      return photoExport == nil ? "Save to Files…" : "Save to Photos"
-    #else
-      return "Export…"
-    #endif
   }
 
   private var filename: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -54,13 +29,10 @@ struct ExportPage: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 20) {
       HStack {
-        Label(
-          portable ? "Copy with media" : movie ? "Export movie" : "Export audio",
-          systemImage: portable ? "shippingbox" : movie ? "film" : "waveform"
-        )
-        .font(.title2.bold())
+        Label("Copy with media", systemImage: "shippingbox")
+          .font(.title2.bold())
         Spacer()
-        IconKey("xmark", portable ? "Cancel copy" : "Cancel export") { dismiss() }.keyboardShortcut(
+        IconKey("xmark", "Cancel copy") { dismiss() }.keyboardShortcut(
           .cancelAction)
       }
       #if os(iOS)
@@ -72,23 +44,23 @@ struct ExportPage: View {
       HStack {
         Spacer()
         Pill(
-          submitTitle, portable ? "shippingbox" : toPhotos ? "photo.on.rectangle" : "square.and.arrow.up",
+          "Save Copy…", "shippingbox",
           bg: d.focus, ink: d.surface
         ) {
-          submit(filename, photoExport)
+          submit(filename)
           dismiss()
-        }.disabled(!valid).keyboardShortcut(.defaultAction)
+        }.disabled(!valid || offline > 0).keyboardShortcut(.defaultAction)
       }
     }.padding(22).tint(d.focus)
       #if os(macOS)
         .frame(width: 414)
       #else
-        .presentationDetents([.height(movie && !portable ? 508 : 450), .large])
+        .presentationDetents([.height(450), .large])
         .presentationDragIndicator(.visible)
       #endif
       .background(d.surface.ignoresSafeArea()).preferredColorScheme(.dark)
       .task {
-        if portable { amount = await Self.originalSize(originals) }
+        if offline == 0 { amount = await Self.originalSize(originals) }
       }
   }
 
@@ -104,47 +76,35 @@ struct ExportPage: View {
 
   private var details: some View {
     VStack(alignment: .leading, spacing: 20) {
-      #if os(iOS)
-        if movie && !portable {
-          Picker("Save to", selection: $toPhotos) {
-            Text("Files").tag(false)
-            Text("Photos").tag(true)
-          }.pickerStyle(.segmented)
-        }
-      #endif
       VStack(alignment: .leading, spacing: 8) {
         Text("File name").font(.callout.weight(.medium)).foregroundStyle(.secondary)
         HStack {
           TextField("My Edit", text: $name).textFieldStyle(.plain)
-          if !portable { Text(movie ? ".mov" : ".m4a").foregroundStyle(.secondary) }
         }.padding(12).background(.white.opacity(0.07), in: .rect(cornerRadius: 9))
         if !valid {
           Text("Enter a short file name without a leading dot, slash or colon.")
             .font(.caption).foregroundStyle(d.head)
         }
       }
-      if portable {
-        VStack(alignment: .leading, spacing: 12) {
-          row("Original files", String(originals.count) + (amount.map { " · " + $0 } ?? ""))
-          Divider()
-          Text("Includes each full recording used in the timeline, even parts you trimmed out.")
+      VStack(alignment: .leading, spacing: 12) {
+        row("Original files", String(originals.count) + (amount.map { " · " + $0 } ?? ""))
+        Divider()
+        if offline > 0 {
+          Label("\(offline) offline", systemImage: "exclamationmark.triangle").foregroundStyle(
+            .orange)
+          Text(
+            "Open Project care and choose Relink to locate all originals before making a portable copy."
+          )
+          .fixedSize(horizontal: false, vertical: true)
+        } else {
+          Text("Includes the full original files on the timeline and in the project library.")
             .fixedSize(horizontal: false, vertical: true)
           Text(
             "Transfer the entire .edijoonbundle to another device and open it in EdiJoon. Your current project stays open."
           )
           .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-        }.font(.callout).padding(16).background(.white.opacity(0.045), in: .rect(cornerRadius: 12))
-      } else {
-        VStack(spacing: 13) {
-          if movie, let format {
-            row("Resolution", "\(Int(format.size.width)) × \(Int(format.size.height))")
-            row("Frame rate", format.rate.label)
-          }
-          row("Audio", audio ? "Stereo AAC · 48 kHz" : "Silent")
-          Divider()
-          row("Full timeline", duration)
-        }.padding(16).background(.white.opacity(0.045), in: .rect(cornerRadius: 12))
-      }
+        }
+      }.font(.callout).padding(16).background(.white.opacity(0.045), in: .rect(cornerRadius: 12))
     }
   }
 
@@ -193,7 +153,7 @@ struct ProjectDialogs: ViewModifier {
   let studio: Studio
   let skim: Skimmer
   let importer: MediaImport
-  @State private var exportRequest: (name: String, photos: PhotoExport?)?
+  @State private var exportRequest: ExportRequest?
   @State private var copyName: String?
   @State private var selectedProject: ProjectWorkspace.Switch?
 
@@ -211,7 +171,8 @@ struct ProjectDialogs: ViewModifier {
           } else if let exportRequest {
             self.exportRequest = nil
             workspace.export(
-              studio, skim: skim, filename: exportRequest.name, photos: exportRequest.photos)
+              studio, skim: skim, filename: exportRequest.name, photos: exportRequest.photos,
+              options: exportRequest.options, range: exportRequest.range)
           }
         }
       ) { page in
@@ -223,15 +184,18 @@ struct ProjectDialogs: ViewModifier {
             openRecent: { selectedProject = .recent($0) },
             openDraft: { selectedProject = .open($0) })
         case .portable:
-          ExportPage(studio: studio, title: workspace.name, portable: true) { name, _ in
+          PortableCopyPage(studio: studio, title: workspace.name) { name in
             copyName = name
           }
         case .export:
-          ExportPage(studio: studio, title: workspace.name) { exportRequest = ($0, $1) }
+          RenderPage(studio: studio, title: workspace.name, selection: skim.selection.value?.frames)
+          {
+            exportRequest = $0
+          }
         }
       }
       .sheet(item: $workspace.management) { request in
-        ProjectActionPanel(request: request, recents: workspace.recents)
+        ProjectActionPanel(request: request, recents: workspace.recents, history: workspace.history)
       }
       #if os(iOS)
         .sheet(item: $workspace.delivery) { item in
@@ -262,6 +226,9 @@ struct ProjectDialogs: ViewModifier {
           set: { if !$0 { workspace.missing = nil } }), presenting: workspace.missing
       ) { missing in
         Button("Cancel", role: .cancel) {}
+        Button("Open Offline") {
+          DispatchQueue.main.async { workspace.openOffline(studio: studio, skim: skim) }
+        }
         Button("Locate…") {
           DispatchQueue.main.async {
             workspace.picker = .replacement(missing.id)

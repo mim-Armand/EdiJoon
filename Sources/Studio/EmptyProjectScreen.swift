@@ -2,6 +2,8 @@ import SwiftUI
 
 struct EmptyProjectScreen: View {
   let action: (ProjectAction) -> Void
+  @ObservedObject var studio: Studio
+  let tools: () -> Void
   let importFiles: () -> Void
   #if os(iOS)
     let importPhotos: () -> Void
@@ -27,10 +29,18 @@ struct EmptyProjectScreen: View {
             }
           }.buttonStyle(.plain).foregroundStyle(d.focus)
           Spacer()
+          if studio.canUndo {
+            IconKey("arrow.uturn.backward", "Undo", hit: 44) { studio.undo() }.keyboardShortcut("z")
+          }
+          if studio.canRedo {
+            IconKey("arrow.uturn.forward", "Redo", hit: 44) { studio.redo() }.keyboardShortcut(
+              "z", modifiers: [.command, .shift])
+          }
           IconKey("gearshape", "Settings", size: 17, hit: 44) { action(.settings) }
         }
         .overlay {
-          Text("Untitled").font(.headline).lineLimit(1).minimumScaleFactor(0.6)
+          Text(studio.editing.keepsProject ? "Empty timeline" : "Untitled").font(.headline)
+            .lineLimit(1).minimumScaleFactor(0.6)
             .frame(maxWidth: max(0, geo.size.width - (compact ? 144 : 490))).allowsHitTesting(false)
         }
         .padding(.horizontal, compact ? 16 : 28).padding(.vertical, 8)
@@ -40,7 +50,7 @@ struct EmptyProjectScreen: View {
               Image(systemName: "rectangle.stack.badge.plus")
                 .font(.system(size: 44, weight: .light)).foregroundStyle(d.focus)
                 .padding(.bottom, 6).accessibilityHidden(true)
-              Text("Add video or audio").font(.title2.bold())
+              Text("Add media").font(.title2.bold())
               #if os(macOS)
                 Text("Drop files here or choose them from your Mac.").foregroundStyle(.secondary)
                 WelcomeButton(
@@ -54,13 +64,32 @@ struct EmptyProjectScreen: View {
                     "Photos", icon: "photo.on.rectangle", key: "I", primary: true,
                     compact: true, action: importPhotos
                   ).keyboardShortcut("i", modifiers: [.command, .shift])
-                    .accessibilityHint("Choose videos from your Photos library")
+                    .accessibilityHint("Choose images or videos from your Photos library")
                   WelcomeButton(
                     "Files", icon: "folder", key: "I", compact: true, action: importFiles
                   ).keyboardShortcut("i")
-                    .accessibilityHint("Choose video or audio files")
+                    .accessibilityHint("Choose images, video or audio files")
                 }.frame(maxWidth: 330).padding(.top, 10)
               #endif
+              if let fragment = studio.clipboard {
+                Button("Paste \(fragment.frames) frames", systemImage: "doc.on.clipboard") {
+                  if !studio.pasteSelection(mode: .append, layer: fragment.layer) {
+                    studio.announce("Unlock the destination track before pasting.")
+                  }
+                }.keyboardShortcut("v")
+              }
+              if let scene = studio.sceneClipboard {
+                Button("Paste scene", systemImage: "rectangle.stack.badge.plus") {
+                  if !studio.placeParts(scene, mode: .append, layer: nil, at: 0) {
+                    studio.announce("Check the track locks and content types before pasting.")
+                  }
+                }
+              }
+              Button("Editing tools", systemImage: "square.grid.2x2", action: tools)
+                .keyboardShortcut("t", modifiers: [.command, .shift]).frame(minHeight: 40)
+              if studio.editing.hasChanges || studio.imported {
+                Button("Save Project") { action(.save) }.keyboardShortcut("s")
+              }
             }
             .multilineTextAlignment(.center).frame(maxWidth: .infinity)
             .padding(16).frame(minHeight: viewer.size.height)

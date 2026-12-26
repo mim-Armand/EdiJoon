@@ -6,23 +6,28 @@ private final class LookInstruction: NSObject, AVVideoCompositionInstructionProt
   init(_ edit: MediaVideoInstruction) { self.edit = edit }
   var timeRange: CMTimeRange { edit.timeRange }
   let enablePostProcessing = false
-  let containsTweening = false
+  var containsTweening: Bool { edit.scene != nil }
   let passthroughTrackID = kCMPersistentTrackID_Invalid
-  var requiredSourceTrackIDs: [NSValue]? { edit.trackID.map { [NSNumber(value: $0)] } ?? [] }
+  var requiredSourceTrackIDs: [NSValue]? {
+    var result = edit.scene?.layers.compactMap { $0.track.map { NSNumber(value: $0) } } ?? []
+    if let trackID = edit.trackID { result.append(NSNumber(value: trackID)) }
+    return result
+  }
 }
 
-/// Unmodified programs use AVFoundation's built-in compositor. Only install
-/// this worker when the edit contains color effects.
+/// Unmodified programs use AVFoundation's built-in compositor. Install this
+/// worker for color effects, layered pictures, transitions or burned-in text.
 final class MediaEffects: NSObject, AVVideoCompositing, @unchecked Sendable {
   static func configure(_ video: AVMutableVideoComposition, instructions: [MediaVideoInstruction]) {
     video.customVideoCompositorClass = MediaEffects.self
     video.instructions = instructions.map(LookInstruction.init)
   }
 
-  private let queue = DispatchQueue(label: "EdiJoon.color", qos: .userInitiated)
+  private let queue = DispatchQueue(label: "EdiJoon.picture", qos: .userInitiated)
   private let lock = NSLock()
   private var revision = 0
   private let renderer = StillRenderer()
+  private let layers = PictureRender()
   var sourcePixelBufferAttributes: [String: any Sendable]? {
     requiredPixelBufferAttributesForRenderContext
   }
@@ -74,7 +79,9 @@ final class MediaEffects: NSObject, AVVideoCompositing, @unchecked Sendable {
     let edit = instruction.edit
     let rect = CGRect(origin: .zero, size: request.renderContext.size)
     var image = CIImage(color: .black).cropped(to: rect)
-    if let id = edit.trackID, let buffer = request.sourceFrame(byTrackID: id) {
+    if let scene = edit.scene {
+      image = try layers.composite(scene, in: rect, request: request)
+    } else if let id = edit.trackID, let buffer = request.sourceFrame(byTrackID: id) {
       let source = CIImage(cvPixelBuffer: buffer)
       // AV uses a top-left origin. Core Image transforms use bottom-left.
       let transform = CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: source.extent.height)

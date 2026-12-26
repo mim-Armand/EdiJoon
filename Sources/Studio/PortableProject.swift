@@ -89,7 +89,7 @@ struct PortableProject {
   }
 
   init(_ snapshot: ProjectSnapshot, updating root: URL?) throws {
-    let sources = Set(snapshot.clips.compactMap(\.media))
+    let sources = Set(snapshot.allMedia.values.filter { !$0.isOffline })
     let groups = Dictionary(grouping: sources) { $0.url.standardizedFileURL.path }
     var assets = [UUID: Asset]()
     var copies = [Asset]()

@@ -114,6 +114,15 @@ typedef struct {
 } EJPlacement;
 
 EJFormat EJCutFormat(const EJCut * _Nonnull cut);
+// A scene edit replaces the proposed intervals atomically. The snapshot token
+// follows undo/redo, whereas the public revision always increases.
+uint64_t EJCutSnapshotToken(const EJCut * _Nonnull cut);
+uint64_t EJCutSerial(const EJCut * _Nonnull cut);
+uint64_t EJCutParent(const EJCut * _Nonnull cut, ptrdiff_t index);
+bool EJCutHasSnapshot(const EJCut * _Nonnull cut, uint64_t token);
+bool EJCutPublish(EJCut * _Nonnull cut, uint64_t rev, const EJPlacement * _Nullable clips,
+                  ptrdiff_t count, EJFormat format, int64_t frameLimit,
+                  const EJAudioFades * _Nullable fades, int32_t lanes, bool opening);
 // Validate before publishing a project. A successful open starts fresh history.
 // For 32-bit projects only, IDs in the final 4,096 slots are remapped on
 // open to leave headroom. Read current IDs before issuing any commands.

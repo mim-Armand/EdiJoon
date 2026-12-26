@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct MonitorActions {
+  let openTool: (StudioTool) -> Void
   let project: (ProjectAction) -> Void
   let screen: ProjectWorkspace.Screen
   let canExport: Bool
@@ -88,6 +89,19 @@ extension FocusedValues {
         }
       }
     #endif
+    CommandMenu("Tools") {
+      ForEach(Array(StudioTool.allCases.dropFirst().enumerated()), id: \.offset) { index, tool in
+        Button(tool.rawValue) { monitor?.openTool(tool) }
+          .keyboardShortcut(
+            KeyEquivalent(Character(String(index + 1))), modifiers: [.command, .option]
+          )
+          .disabled(
+            monitor == nil || monitor?.screen == .welcome
+              || (monitor?.screen != .timeline
+                && [.scene, .mixer, .titles, .picture].contains(tool))
+          )
+      }
+    }
     CommandMenu("Monitor") {
       Button(monitor?.focus.pane == nil ? "Enlarge program" : "Restore comparison") {
         monitor?.toggleProgram()

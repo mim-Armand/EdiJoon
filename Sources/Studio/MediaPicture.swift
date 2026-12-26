@@ -4,13 +4,18 @@ struct MediaPicture: View {
   let frame: ReelFrame
   var quality: StillQuality = .preview
   var trackingEdge = false
+  var transparent = false
 
   var body: some View {
     if let media = frame.media {
-      if media.hasVideo {
+      if media.isOffline {
+        Label("Offline · " + media.name, systemImage: "externaldrive.badge.exclamationmark")
+          .font(.callout).foregroundStyle(.orange).lineLimit(2).padding()
+          .frame(maxWidth: .infinity, maxHeight: .infinity).background(.black)
+      } else if media.hasVideo {
         MediaStill(
           source: media, frame: frame.frame, quality: quality, look: frame.look, rate: frame.rate,
-          trackingEdge: trackingEdge)
+          trackingEdge: trackingEdge, transparent: transparent)
       } else {
         AudioPicture(source: media, frame: frame.frame, rate: frame.rate)
       }

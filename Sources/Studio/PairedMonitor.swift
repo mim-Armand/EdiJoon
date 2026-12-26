@@ -103,6 +103,7 @@ struct MonitorFocus: Equatable {
 struct PairedMonitor: View {
   let d: TimelineDesign
   let shots: ShotComparison
+  var studio: Studio?
   var livePlayer: AVPlayer?
   var canvas: CGSize?
   let showCuts: Bool
@@ -177,8 +178,12 @@ struct PairedMonitor: View {
     program: Bool = false
   ) -> some View {
     ZStack {
-      if program, let livePlayer, f.media?.hasVideo != false {
+      if program, let livePlayer, f.media?.hasVideo != false || studio?.needsCompositing == true {
         PlaybackSurface(player: livePlayer).background(.black).allowsHitTesting(false)
+      } else if program, let studio, studio.needsCompositing {
+        Color.black
+        CompositePreview(studio: studio, frame: f.time).aspectRatio(
+          studio.pictureCanvas, contentMode: .fit)
       } else if program, let canvas, f.media?.hasVideo == true {
         Color.black
         MediaPicture(frame: f, quality: .viewer)

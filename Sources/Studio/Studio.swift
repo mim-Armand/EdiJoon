@@ -2,11 +2,11 @@ import CutCore
 import SwiftUI
 
 struct Clip: Identifiable, Hashable {
-  let id: Int
+  var id: Int
   let art: Int
   let title: String
-  let duration: Double
-  let gain: Double
+  var duration: Double
+  var gain: Double
   var sourceStart: Double = 0
   var position = 0
   var layer = 0
@@ -19,8 +19,16 @@ struct Clip: Identifiable, Hashable {
   /// Duration of the overlap with the next shot on this lane, in project frames.
   var crossfade = 0
   var sourceOffset: Int { Int((sourceStart * rate.fps).rounded()) }
-  var hasVideo: Bool { media?.hasVideo ?? true }
-  var hasAudio: Bool { media?.hasAudio ?? true }
+  var content = TrackContent.linked
+  var picture = PictureSettings()
+  var overlays: [TextOverlay] = []
+  var trackHidden = false
+  var trackMuted = false
+  var mixScale = 1.0
+  var pan = 0.0
+  var mixGain: Double { trackMuted || !hasAudio ? 0 : min(2, gain * mixScale) }
+  var hasVideo: Bool { content != .sound && (media?.hasVideo ?? true) }
+  var hasAudio: Bool { content != .picture && (media?.hasAudio ?? true) }
   var track: String { (hasVideo ? "V" : "A") + String(layer + 1) }
   var frames: Int { Int((duration * rate.fps).rounded()) }
   var end: Int { position + frames }
@@ -44,11 +52,9 @@ extension Array where Element == Clip {
       let c = self[i]
       if let layer, c.layer != layer { continue }
       if kind == .video && !c.hasVideo || kind == .audio && !c.hasAudio { continue }
-      if kind == nil && !c.hasVideo {
-        if audio == nil || c.layer == 1 { audio = i }
-      } else if c.layer == 1 || layer != nil {
-        return i
-      } else {
+      if kind == nil && (!c.hasVideo || c.trackHidden) {
+        if !c.hasVideo && (audio.map({ self[$0].layer < c.layer }) ?? true) { audio = i }
+      } else if base.map({ self[$0].layer < c.layer }) ?? true {
         base = i
       }
     }
@@ -60,7 +66,7 @@ extension Array where Element == Clip {
     let cuts = Set([0] + flatMap { [$0.position, $0.end] }).sorted()
     let ordered = indices.sorted { self[$0].position < self[$1].position }
     var cursor = 0
-    var active: [Int?] = [nil, nil]
+    var active = [Int?](repeating: nil, count: (map(\.layer).max() ?? 1) + 1)
     var result: [ProgramSpan] = []
     for (a, b) in zip(cuts, cuts.dropFirst()) {
       for layer in active.indices {
@@ -68,10 +74,10 @@ extension Array where Element == Clip {
       }
       while cursor < ordered.count, self[ordered[cursor]].position == a {
         let i = ordered[cursor]
-        if self[i].hasVideo { active[self[i].layer] = i }
+        if self[i].hasVideo && !self[i].trackHidden { active[self[i].layer] = i }
         cursor += 1
       }
-      let visible = active[1] ?? active[0]
+      let visible = active.reversed().compactMap { $0 }.first
       if let last = result.last, last.index == visible {
         result[result.count - 1].end = b
       } else {
@@ -85,14 +91,17 @@ extension Array where Element == Clip {
 /// One sorted index per layer, shared by transport ticks and both viewers.
 struct TimelineIndex {
   private let lanes: [[Int]]
+  let layeredPictures: Bool
+  let text: CaptionTrack
   let end: Int
   init(_ clips: [Clip]) {
+    layeredPictures = clips.needsPictureLayers
+    text = CaptionTrack(clips.first?.overlays ?? [])
     end = clips.map(\.end).max() ?? 0
-    lanes = (0...1).map { layer in
-      clips.indices.filter { clips[$0].layer == layer }.sorted {
-        clips[$0].position < clips[$1].position
-      }
-    }
+    var rows = [[Int]](repeating: [], count: max(2, (clips.map(\.layer).max() ?? 1) + 1))
+    for i in clips.indices { rows[clips[i].layer].append(i) }
+    for layer in rows.indices { rows[layer].sort { clips[$0].position < clips[$1].position } }
+    lanes = rows
   }
 
   func hit(_ frame: Int, in clips: [Clip], layer: Int) -> Int? {
@@ -103,6 +112,7 @@ struct TimelineIndex {
 
   /// Last clip starting at or before frame, and the next one on this lane.
   func neighbors(at frame: Int, in clips: [Clip], layer: Int) -> (before: Int?, after: Int?) {
+    guard lanes.indices.contains(layer) else { return (nil, nil) }
     let lane = lanes[layer]
     var lo = 0
     var hi = lane.count
@@ -114,11 +124,13 @@ struct TimelineIndex {
   }
 
   func shot(_ frame: Int, in clips: [Clip]) -> Int? {
-    let upper = hit(frame, in: clips, layer: 1)
-    if let upper, clips[upper].hasVideo { return upper }
-    let lower = hit(frame, in: clips, layer: 0)
-    if let lower, clips[lower].hasVideo { return lower }
-    return upper ?? lower
+    var audio: Int?
+    for layer in lanes.indices.reversed() where !lanes[layer].isEmpty {
+      guard let i = hit(frame, in: clips, layer: layer) else { continue }
+      if clips[i].hasVideo && !clips[i].trackHidden { return i }
+      if !clips[i].hasVideo && audio == nil { audio = i }
+    }
+    return audio
   }
 }
 
@@ -152,7 +164,7 @@ final class Studio: ObservableObject {
       if let local = replacements[source.id] { sources[key] = local }
     }
     mediaGeneration &+= 1
-    clips = Self.read(timeline, motion: motion, sources: sources)
+    reload()
   }
   private static let titles = [
     "The crossing", "Headland", "Drift", "Northbound", "Cascades", "Last light",
@@ -161,23 +173,34 @@ final class Studio: ObservableObject {
   let timeline: OpaquePointer
   private var explicitTarget: Int?
   private var dismissal: Task<Void, Never>?
-  private var sources: [Int: MediaSource] = [:]
-  private var nextSourceID = Studio.reel.count
+  var editing = EditingState()
+  var syncOffsets = [Int: Int]()
+  var states: [UInt64: EditingState] = [0: EditingState()]
+  var hasAbandonedRedo = false
+  var sceneClipboard: SceneClipboard?
+  var sources: [Int: MediaSource] = [:]
+  var nextSourceID = Studio.reel.count
   private(set) var lookup: TimelineIndex
   /// Includes media only reachable through history or the clipboard.
   var retainedMediaURLs: [URL] { sources.values.map(\.url) }
   // A transaction either replaces the whole sample or appends real files.
   // Clearing the clipboard across this boundary keeps both kinds disjoint.
-  var imported: Bool { clips.first?.media != nil }
+  var imported: Bool { clips.first?.media != nil || (clips.isEmpty && !editing.library.isEmpty) }
   private(set) var program: [ProgramSpan]
-  @Published private(set) var clips: [Clip] {
+  @Published var clips: [Clip] {
     didSet {
       let previousRate = rate
       format = VideoFormat.read(timeline)
-      if previousRate != rate { clipboard = nil }
+      if previousRate != rate {
+        clipboard = nil
+        sceneClipboard = nil
+      }
       program = clips.programSpans
       lookup = TimelineIndex(clips)
-      if (oldValue.first?.media != nil) != imported { clipboard = nil }
+      if !oldValue.isEmpty && (oldValue.first?.media != nil) != imported {
+        clipboard = nil
+        sceneClipboard = nil
+      }
       pruneSources()
     }
   }
@@ -233,13 +256,17 @@ final class Studio: ObservableObject {
     savedThumbnail = nil
     clipboard = nil
     sources.removeAll()
+    states = [EJCutSnapshotToken(timeline): EditingState()]
+    editing = EditingState()
+    sceneClipboard = nil
+    syncOffsets = [:]
     nextSourceID = Self.reel.count
     clips = []
     seek(0)
     return true
   }
 
-  private static func read(_ cut: OpaquePointer, motion: Bool, sources: [Int: MediaSource] = [:])
+  static func read(_ cut: OpaquePointer, motion: Bool, sources: [Int: MediaSource] = [:])
     -> [Clip]
   {
     let rate = VideoFormat.read(cut)?.rate ?? .standard
@@ -274,6 +301,10 @@ final class Studio: ObservableObject {
     }
     let output = format ?? items.lazy.compactMap { $0.format }.first
     let clock = output?.rate ?? .standard
+    if items.contains(where: \.isStill) || editing.hasChanges {
+      try addMedia(items, toLibraryOnly: false)
+      return
+    }
     let rescaled =
       imported && format == nil && output != nil
       ? clips.compactMap { $0.media?.frameCount(at: clock) } : []
@@ -299,7 +330,7 @@ final class Studio: ObservableObject {
     nextSourceID += items.count
     for (i, source) in items.enumerated() { sources[base + i] = source }
     playing = false
-    clips = Self.read(timeline, motion: motion, sources: sources)
+    reload()
     seek(start(first), preferring: first)
   }
 
@@ -310,7 +341,13 @@ final class Studio: ObservableObject {
     if imported && Set(clips.map(\.art)).count == sources.count { return }
     var retained = [UInt8](repeating: 0, count: nextSourceID)
     EJCutMarkSources(timeline, &retained, retained.count)
-    if let clipboard { retained[clipboard.art] = 1 }
+    if let clipboard, retained.indices.contains(clipboard.art) { retained[clipboard.art] = 1 }
+    for state in states.values {
+      for art in state.library where retained.indices.contains(art) { retained[art] = 1 }
+    }
+    if let sceneClipboard {
+      for c in sceneClipboard.parts where retained.indices.contains(c.art) { retained[c.art] = 1 }
+    }
     for key in sources.keys where retained[key] == 0 { sources[key] = nil }
   }
 
@@ -380,12 +417,16 @@ final class Studio: ObservableObject {
   }
 
   func refresh() {
-    clips = Self.read(timeline, motion: motion, sources: sources)
+    reload()
     seek(time)
   }
 
   func split() {
     guard hasSelection else { return }
+    guard unlocked(clip.layer) else {
+      announce("Unlock this track to split it.")
+      return
+    }
     guard !dividesFade(index: selected, at: playheadFrame) else {
       announce("Move the split past the audio fade or shorten the fade first.")
       return
@@ -399,26 +440,30 @@ final class Studio: ObservableObject {
       return
     }
     let next = selected + 1
-    clips = Self.read(timeline, motion: motion, sources: sources)
+    reload()
     seek(start(next), preferring: next)
   }
 
   func remove() {
     guard hasSelection else { return }
-    guard clips.count > 1 else {
-      announce("Keep at least one clip")
+    guard unlocked(clip.layer) else {
+      announce("Unlock this track to edit it.")
+      return
+    }
+    if clips.count == 1 && independent {
+      _ = publish([], state: editing, canvas: format)
       return
     }
     let index = selected
     if EJCutRemove(timeline, revision, UInt64(clip.id)) {
-      clips = Self.read(timeline, motion: motion, sources: sources)
+      reload()
       if independent { seek(time) } else { select(min(index, clips.count - 1)) }
     }
   }
 
   func trim(_ seconds: Double) {
     guard hasSelection else { return }
-    guard seconds.isFinite, seconds > 0, seconds < clip.duration else {
+    guard unlocked(clip.layer), seconds.isFinite, seconds > 0, seconds < clip.duration else {
       announce("Trim less than the length of the clip")
       return
     }
@@ -429,14 +474,14 @@ final class Studio: ObservableObject {
       announce("Trim at least one frame and keep one frame")
       return
     }
-    clips = Self.read(timeline, motion: motion, sources: sources)
+    reload()
     if time >= duration || playheadFrame >= clips[index].end { select(index) }
   }
 
   func volume(_ gain: Double) {
-    guard hasSelection, clip.hasAudio, gain.isFinite else { return }
+    guard hasSelection, unlocked(clip.layer), clip.hasAudio, gain.isFinite else { return }
     if EJCutGain(timeline, revision, UInt64(clip.id), min(2, max(0, gain))) {
-      clips = Self.read(timeline, motion: motion, sources: sources)
+      reload()
     }
   }
 
@@ -444,7 +489,7 @@ final class Studio: ObservableObject {
     guard hasSelection else { return }
     volume(clip.gain == 0 ? unmuteGain(at: selected) : 0)
   }
-  fileprivate func unmuteGain(at index: Int) -> Double { EJCutUnmuteGain(timeline, index) }
+  func unmuteGain(at index: Int) -> Double { EJCutUnmuteGain(timeline, index) }
 
   func move(_ direction: Int) {
     guard direction == -1 || direction == 1, clips.indices.contains(selected) else { return }
@@ -462,7 +507,7 @@ final class Studio: ObservableObject {
       return
     }
     if EJCutMove(timeline, revision, UInt64(clip.id), target) {
-      clips = Self.read(timeline, motion: motion, sources: sources)
+      reload()
       select(target)
     }
   }
@@ -475,11 +520,15 @@ final class Studio: ObservableObject {
   }
 
   func canPlace(id: Int, layer: Int, at position: Int) -> Bool {
-    guard independent, (0...1).contains(layer), position >= 0,
-      let item = clips.first(where: { $0.id == id }),
+    guard independent, position >= 0,
+      let item = clips.first(where: { $0.id == id }), unlocked(item.layer),
+      accepts(layer, video: item.hasVideo, audio: item.hasAudio),
       position <= rate.frameLimit - item.frames,
       item.position != position || item.layer != layer
     else { return false }
+    if editing.items[id]?.group != nil {
+      return translatedGroup(item, layer: layer, position: position) != nil
+    }
     return !clips.contains {
       $0.id != id && $0.layer == layer && position < $0.end && $0.position < position + item.frames
     }
@@ -487,10 +536,18 @@ final class Studio: ObservableObject {
 
   @discardableResult
   func place(id: Int, layer: Int, at position: Int) -> Bool {
-    guard canPlace(id: id, layer: layer, at: position),
-      EJCutPlace(timeline, revision, UInt64(id), Int32(layer), Int64(position))
-    else { return false }
-    refresh()
+    guard canPlace(id: id, layer: layer, at: position) else { return false }
+    if editing.items[id]?.group != nil {
+      guard let item = clips.first(where: { $0.id == id }),
+        let result = translatedGroup(item, layer: layer, position: position),
+        applyScene(result, state: editing)
+      else { return false }
+    } else {
+      guard EJCutPlace(timeline, revision, UInt64(id), Int32(layer), Int64(position)) else {
+        return false
+      }
+      refresh()
+    }
     // Keep the moved clip selected for subsequent nudges even if the playhead
     // is elsewhere. Playback or a fresh seek will follow the program again.
     if let i = clips.firstIndex(where: { $0.id == id }) {
@@ -545,6 +602,7 @@ struct RangeFragment: Equatable {
   let fadeIn: Int
   let fadeOut: Int
   let kind: TrackKind
+  let options: ClipOptions
 
   init?(_ range: ClipRange, in studio: Studio) {
     guard studio.independent, range.valid(in: studio) else { return nil }
@@ -552,6 +610,7 @@ struct RangeFragment: Equatable {
     guard range.frames.lowerBound >= clip.position, range.frames.upperBound <= clip.end else {
       return nil
     }
+    options = studio.editing.items[clip.id] ?? ClipOptions()
     art = clip.art
     sourceFrames = clip.sourceFrames
     source =
@@ -581,7 +640,12 @@ extension Studio {
   func fits(_ fragment: RangeFragment, lifting range: ClipRange? = nil, layer: Int, at start: Int)
     -> Bool
   {
-    guard independent, (0...1).contains(layer), start >= 0,
+    guard independent,
+      accepts(
+        layer,
+        video: fragment.options.content != .sound && (sources[fragment.art]?.hasVideo ?? true),
+        audio: fragment.options.content != .picture && (sources[fragment.art]?.hasAudio ?? true)),
+      start >= 0,
       start <= rate.frameLimit - fragment.frames
     else { return false }
     let end = start + fragment.frames
@@ -596,6 +660,11 @@ extension Studio {
   @discardableResult
   func editRange(_ action: RangeEdit, _ range: ClipRange) -> Bool {
     guard let fragment = RangeFragment(range, in: self) else { return false }
+    if case .copy = action {
+    } else if !unlocked(range.layer) {
+      announce("Unlock this track first.")
+      return false
+    }
     let id = UInt64(range.id)
     let first = range.frames.lowerBound
     let offset = Int64(first - clips[range.index].position)
@@ -608,6 +677,11 @@ extension Studio {
       pruneSources()
       return true
     case .cut, .delete:
+      if clips.count == 1 && fragment.frames == clips[0].frames {
+        guard publish([], state: editing, canvas: format) else { return false }
+        if case .cut = action { clipboard = fragment }
+        return true
+      }
       guard EJCutDeleteRange(timeline, revision, id, offset, count) else { return false }
       if case .cut = action { clipboard = fragment }
       preferred = nil
@@ -627,7 +701,7 @@ extension Studio {
       else { return false }
       if range.frames.contains(playheadFrame) { destination = playheadFrame }
     }
-    clips = Self.read(timeline, motion: motion, sources: sources)
+    reload()
     seek(
       Double(destination) / rate.fps,
       preferring: preferred.flatMap { id in clips.firstIndex { $0.id == id } })
@@ -645,7 +719,12 @@ extension Studio {
         timeline, revision, &item, f.look.rawValue, Int32(layer), Int64(position), f.unmuteGain,
         EJAudioFades(fadeIn: Int64(f.fadeIn), fadeOut: Int64(f.fadeOut), crossfade: 0))
     else { return false }
-    clips = Self.read(timeline, motion: motion, sources: sources)
+    var state = editing
+    var options = f.options
+    options.sync = nil
+    options.group = nil
+    state.items[Int(EJCutSerial(timeline))] = options
+    reload(state)
     seek(Double(position) / rate.fps, preferring: clips.count - 1)
     return true
   }
@@ -656,7 +735,7 @@ extension Studio {
     ProjectSnapshot(
       clips: clips, format: format, playhead: playheadFrame, selected: selected,
       unmuteGains: clips.indices.map { unmuteGain(at: $0) }, marks: marks,
-      thumbnailFrame: thumbnailFrame)
+      thumbnailFrame: thumbnailFrame, editing: editing, library: library)
   }
 
   /// Decoding and file access finish before this single C++ transaction.
@@ -664,14 +743,14 @@ extension Studio {
   func restore(_ project: ProjectSnapshot) throws {
     let clock = project.format?.rate ?? .standard
     guard project.format?.isValid != false, project.clips.count == project.unmuteGains.count,
-      (1...4096).contains(project.clips.count)
+      (0...4096).contains(project.clips.count),
+      project.library.keys.allSatisfy({ (Self.reel.count..<(Self.reel.count + 4096)).contains($0) })
     else { throw CocoaError(.fileReadCorruptFile) }
-    var references: [Int: MediaSource] = [:]
-    var placements = [EJPlacement]()
+    var references = project.library
     let real = project.clips.first?.media != nil
-    for (i, clip) in project.clips.enumerated() {
+    for clip in project.clips {
       guard clip.rate == clock, clip.id > 0, clip.id <= Int(UInt32.max),
-        (0...1).contains(clip.layer),
+        project.editing.tracks.indices.contains(clip.layer),
         clip.hasAudio || (clip.fadeIn == 0 && clip.fadeOut == 0 && clip.crossfade == 0),
         clip.duration.isFinite, clip.duration > 0, clip.duration <= 86400 + 1 / clock.fps,
         clip.sourceStart.isFinite, (0...86400).contains(clip.sourceStart),
@@ -683,34 +762,32 @@ extension Studio {
           clip.sourceFrames == source.frameCount(at: clock)
         else { throw CocoaError(.fileReadCorruptFile) }
         references[clip.art] = source
-      } else if !Self.reel.indices.contains(clip.art) || project.format != nil {
+      } else if !Self.reel.indices.contains(clip.art)
+        || (project.format != nil && !project.editing.customCanvas)
+      {
         throw CocoaError(.fileReadCorruptFile)
       }
-      let segment = EJSegment(
-        id: UInt64(clip.id), source: Int32(clip.art), sourceFrames: clip.sourceFrames,
-        start: Int64(clip.sourceOffset), frames: Int64(clip.frames), gain: clip.gain)
-      placements.append(
-        EJPlacement(
-          segment: segment, position: Int64(clip.position), layer: Int32(clip.layer),
-          effect: clip.look.rawValue, unmuteGain: project.unmuteGains[i]))
     }
-    let fades = project.clips.map(\.audioFades)
+    guard project.editing.library.allSatisfy({ references[$0] != nil }) else {
+      throw CocoaError(.fileReadCorruptFile)
+    }
+    let oldSources = sources
+    let oldNext = nextSourceID
+    sources = references
+    nextSourceID = max(Self.reel.count, (references.keys.max() ?? 0) + 1)
     guard
-      placements.withUnsafeBufferPointer({ items in
-        fades.withUnsafeBufferPointer { settings in
-          EJCutRestoreWithFades(
-            timeline, revision, items.baseAddress!, items.count, project.format?.core ?? EJFormat(),
-            Int64(clock.frameLimit), settings.baseAddress!)
-        }
-      })
-    else { throw CocoaError(.fileReadCorruptFile) }
+      publish(
+        project.clips, state: project.editing, canvas: project.format, opening: true,
+        gains: project.unmuteGains)
+    else {
+      sources = oldSources
+      nextSourceID = oldNext
+      throw CocoaError(.fileReadCorruptFile)
+    }
     playing = false
     projectID = UUID()
     savedThumbnail = project.thumbnailFrame.map { (min(max(0, $0), clock.frameLimit - 1), clock) }
     clipboard = nil
-    sources = references
-    nextSourceID = max(Self.reel.count, (references.keys.max() ?? 0) + 1)
-    clips = Self.read(timeline, motion: motion, sources: sources)
     seek(Double(project.playhead) / clock.fps, preferring: project.selected)
     if clips.indices.contains(project.selected) { targetClip(project.selected) }
   }

@@ -157,7 +157,9 @@ extension Studio {
   }
 
   @discardableResult func applyPrecision(_ edit: PrecisionEdit, value: Int) -> Bool {
-    guard edit.valid(in: self), edit.limits.contains(value), value != edit.value else {
+    guard edit.valid(in: self), unlocked(edit.layer), edit.limits.contains(value),
+      value != edit.value
+    else {
       return false
     }
     let success: Bool
@@ -181,7 +183,17 @@ extension Studio {
   }
 
   @discardableResult func ripple(_ range: ClipRange, allLayers: Bool) -> Bool {
-    guard range.valid(in: self),
+    guard range.valid(in: self), unlocked(range.layer),
+      !allLayers
+        || !clips.contains(where: { !unlocked($0.layer) && $0.end > range.frames.lowerBound })
+    else { return false }
+    if clips.allSatisfy({
+      (allLayers || $0.layer == range.layer) && range.frames.lowerBound <= $0.position
+        && range.frames.upperBound >= $0.end
+    }) {
+      return publish([], state: editing, canvas: format)
+    }
+    guard
       EJCutRipple(
         timeline, revision, UInt64(range.id),
         Int64(range.frames.lowerBound - clips[range.index].position),
@@ -196,7 +208,7 @@ extension Studio {
 
   /// A gap is a lane property. The other lane can still be playing.
   func gap(on layer: Int, at frame: Int) -> Range<Int>? {
-    guard (0...1).contains(layer), frame >= 0 else { return nil }
+    guard unlocked(layer), frame >= 0 else { return nil }
     let pair = lookup.neighbors(at: frame, in: clips, layer: layer)
     let start = pair.before.map { clips[$0].end } ?? 0
     guard start <= frame, let after = pair.after else { return nil }

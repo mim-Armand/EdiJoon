@@ -29,6 +29,11 @@ import Testing
   #expect(original === b)
   let cached = await decoder.image(source: source, frame: 22, quality: .thumbnail)
   #expect(original === cached)
+  let bytes = await decoder.cachedBytes
+  #expect(bytes == original.bytesPerRow * original.height)
+  await decoder.clearCachedImages()
+  let after = await decoder.cachedBytes
+  #expect(after == 0)
 }
 
 @Test func cancelledScrubsDoNotPoisonAReissuedStillRequest() async throws {

@@ -25,14 +25,16 @@ extension URL {
     case media, project
     case replacement(Int)
     var types: [UTType] {
-      self == .project ? [.ediJoonProject, .ediJoonBundle] : [.movie, .audio]
+      self == .project ? [.ediJoonProject, .ediJoonBundle] : [.movie, .audio, .image]
     }
   }
   enum Screen: Equatable { case welcome, empty, timeline }
   @Published private var newProject = false
   func screen(for studio: Studio) -> Screen {
     if !studio.clips.isEmpty { return .timeline }
-    return newProject ? .empty : .welcome
+    return newProject || url != nil || studio.canUndo || studio.editing.hasChanges
+      || studio.imported
+      ? .empty : .welcome
   }
 
   enum Switch {
@@ -62,6 +64,11 @@ extension URL {
   let draftFolder: URL
   private let delay: Duration
   private var manifest: Data?
+  var history: ProjectHistory { ProjectHistory(drafts: draftFolder) }
+  func keepVersion() async throws {
+    guard let manifest, let url, !busy, !autosaving else { throw WorkspaceError.changed }
+    try await history.capture(manifest, for: url)
+  }
   @Published private(set) var isDraft = false
   @Published private(set) var collectionProgress: Double?
   @Published private(set) var autosaving = false
@@ -226,12 +233,19 @@ extension URL {
     load(studio: studio, skim: skim)
   }
 
-  private func load(studio: Studio, skim: Skimmer, recent: RecentProjects.Entry? = nil) {
+  func openOffline(studio: Studio, skim: Skimmer) {
+    load(studio: studio, skim: skim, allowOffline: true)
+  }
+
+  private func load(
+    studio: Studio, skim: Skimmer, recent: RecentProjects.Entry? = nil, allowOffline: Bool = false
+  ) {
     let version = studio.revision
     run("Opening project") { [self] in
       if let recent { opening = try await recents.resolve(recent) }
       guard let source = opening else { return }
-      let (snapshot, data) = try await ProjectFile.readVersioned(source, replacements: replacements)
+      let (snapshot, data) = try await ProjectFile.readVersioned(
+        source, replacements: replacements, allowOffline: allowOffline)
       try Task.checkCancellation()
       guard version == studio.revision else { throw WorkspaceError.changed }
       try studio.restore(snapshot)
@@ -248,12 +262,16 @@ extension URL {
       replacements = [:]
       opening = nil
       await recents.record(source, draft: isDraft)
-      studio.announce("Opened \(source.lastPathComponent)")
+      let offline = snapshot.allMedia.values.filter(\.isOffline).count
+      studio.announce(
+        offline > 0
+          ? "\(offline) offline · Use Relink to locate media" : "Opened \(source.lastPathComponent)"
+      )
     }
   }
 
   func save(_ studio: Studio, skim: Skimmer, asCopy: Bool, then continuation: Switch? = nil) {
-    guard !studio.clips.isEmpty, !busy else { return }
+    guard screen(for: studio) != .welcome, !busy else { return }
     let bundle = portable
     let suggested = (name ?? "Untitled") + (bundle ? ".edijoonbundle" : ".edijoon")
     var destination = asCopy || isDraft ? nil : url
@@ -278,7 +296,7 @@ extension URL {
       let inPlace = !asCopy && !isDraft && file == url
       do {
         let data = try await ProjectStorage.write(
-          snapshot, to: file, expected: inPlace ? manifest : nil
+          snapshot, to: file, expected: inPlace ? manifest : nil, history: history
         ) { [weak self] value in
           await self?.report(value)
         }
@@ -331,16 +349,21 @@ extension URL {
     }
   }
 
-  func export(_ studio: Studio, skim: Skimmer, filename: String, photos: PhotoExport? = nil) {
-    guard studio.imported, !busy else { return }
-    let movie = studio.clips.contains(where: \.hasVideo)
+  func export(
+    _ studio: Studio, skim: Skimmer, filename: String, photos: PhotoExport? = nil,
+    options requested: ExportOptions? = nil, range: Range<Int>? = nil
+  ) {
+    guard studio.imported, !studio.clips.isEmpty, !busy else { return }
+    let options = requested ?? .defaults(studio.clips)
+    let movie = options.container.movie
     guard movie || photos == nil else { return }
-    let ext = movie ? "mov" : "m4a"
+    let ext = options.container.rawValue
     let suggested = filename + "." + ext
     var destination: URL?
     #if os(macOS)
       if photos == nil {
-        guard let chosen = Self.destination(suggested, type: movie ? .quickTimeMovie : .mpeg4Audio)
+        guard let chosen = Self.destination(suggested, type: options.container.type),
+          chosen.pathExtension.lowercased() == ext
         else { return }
         destination = chosen
       }
@@ -363,7 +386,8 @@ extension URL {
           try? FileManager.default.removeItem(at: temp.deletingLastPathComponent())
         }
       }
-      try await MediaExport.write(clips, format: format, to: temp) { [weak self] value in
+      try await MediaExport.write(clips, format: format, to: temp, options: options, range: range) {
+        [weak self] value in
         await self?.report(value)
       }
       try Task.checkCancellation()
@@ -505,7 +529,8 @@ enum ProjectStorage {
     -> ExportTarget?
   {
     guard let url = destination else { return nil }
-    guard url.isFileURL, ["mov", "m4a"].contains(url.pathExtension.lowercased()) else {
+    guard url.isFileURL, ExportOptions.Container(rawValue: url.pathExtension.lowercased()) != nil
+    else {
       throw CocoaError(.fileWriteInvalidFileName)
     }
     try ensureSeparate(url, from: sources)
@@ -533,20 +558,22 @@ enum ProjectStorage {
   }
 
   static func write(
-    _ snapshot: ProjectSnapshot, to url: URL, expected: Data?,
+    _ snapshot: ProjectSnapshot, to url: URL, expected: Data?, history: ProjectHistory? = nil,
     progress: @escaping @Sendable (Double) async -> Void = { _ in }
   ) async throws -> Data {
     if url.isPortableProject {
       return try await ProjectFile.savePortable(
         snapshot, to: url, updating: expected != nil,
-        expectedManifest: expected, progress: progress)
+        expectedManifest: expected, history: history, progress: progress)
     }
     let data = try await ProjectFile.encode(snapshot)
-    try await save(data, to: url, expected: expected)
+    try await save(data, to: url, expected: expected, history: history)
     return data
   }
 
-  static func save(_ data: Data, to url: URL, expected: Data? = nil) async throws {
+  static func save(_ data: Data, to url: URL, expected: Data? = nil, history: ProjectHistory? = nil)
+    async throws
+  {
     guard url.isFileURL, url.pathExtension.lowercased() == "edijoon" else {
       throw WorkspaceError.projectExtension
     }
@@ -561,6 +588,10 @@ enum ProjectStorage {
         try Task.checkCancellation()
         if let expected, (try? ProjectFile.manifestData(output)) != expected {
           throw WorkspaceError.conflict
+        }
+        if let history, FileManager.default.fileExists(atPath: output.path) {
+          let current = try expected ?? ProjectFile.manifestData(output)
+          if !current.isEmpty { try history.beforeWrite(current, replacingWith: data, at: url) }
         }
         try data.write(to: output, options: .atomic)
       } catch { failure = error }
@@ -636,7 +667,7 @@ extension ProjectWorkspace {
   /// Start a checkpoint before a long export, project switch or app suspension.
   /// Explicit operations wait for it, while normal editing can continue.
   private func checkpoint(_ studio: Studio, skim: Skimmer) {
-    guard !studio.clips.isEmpty, enabled, autosaveIssue == nil, !confirmSwitch, !busy,
+    guard screen(for: studio) != .welcome, enabled, autosaveIssue == nil, !confirmSwitch, !busy,
       writer == nil,
       dirty(studio, skim)
     else { return }
@@ -661,7 +692,9 @@ extension ProjectWorkspace {
         } else {
           destination = try await ProjectStorage.newDraft(in: folder)
         }
-        let data = try await ProjectStorage.write(snapshot, to: destination, expected: expected) {
+        let data = try await ProjectStorage.write(
+          snapshot, to: destination, expected: expected, history: history
+        ) {
           [weak workspace = self] value in
           await workspace?.showCollectionProgress(value)
         }

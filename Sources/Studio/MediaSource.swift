@@ -1,6 +1,8 @@
 import AVFoundation
 import Foundation
+import ImageIO
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Retain the file grant for readers, preview jobs and undo history. Work
 /// with original media in place, without copying it into the app or RAM.
@@ -21,6 +23,9 @@ final class MediaSource: Hashable, @unchecked Sendable {
   let name: String
   let asset: AVURLAsset
   let format: VideoFormat?
+  let isStill: Bool
+  let offlineReference: Data?
+  var isOffline: Bool { offlineReference != nil }
   var hasVideo: Bool { format != nil }
   let audioTimeRange: CMTimeRange?
   /// Cached for timeline drawing. Avoid Core Media conversions on each drag.
@@ -33,7 +38,10 @@ final class MediaSource: Hashable, @unchecked Sendable {
   private let package: FileAccess?
   var url: URL { access.url }
   var frames: Int64 { frameCount(at: format?.rate ?? .standard) }
-  func frameCount(at rate: FrameRate) -> Int64 { max(1, Int64(ceil(duration * rate.fps - 1e-7))) }
+  func frameCount(at rate: FrameRate) -> Int64 {
+    if isStill { return Int64(rate.frameLimit) }
+    return max(1, Int64(ceil(duration * rate.fps - 1e-7)))
+  }
 
   static func == (lhs: MediaSource, rhs: MediaSource) -> Bool { lhs === rhs }
   func hash(into hasher: inout Hasher) { hasher.combine(id) }
@@ -41,8 +49,10 @@ final class MediaSource: Hashable, @unchecked Sendable {
   private init(
     _ asset: AVURLAsset, access: FileAccess, duration: Double, format: VideoFormat?,
     audio: CMTimeRange?,
-    package: FileAccess? = nil
+    package: FileAccess? = nil, isStill: Bool = false, offlineReference: Data? = nil
   ) {
+    self.isStill = isStill
+    self.offlineReference = offlineReference
     self.package = package
     self.asset = asset
     self.access = access
@@ -63,7 +73,33 @@ final class MediaSource: Hashable, @unchecked Sendable {
     let asset = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
     return MediaSource(
       asset, access: access, duration: duration, format: format, audio: audioTimeRange,
-      package: package)
+      package: package, isStill: isStill, offlineReference: offlineReference)
+  }
+
+  static func offline(
+    name: String, format: VideoFormat?, duration: Double, audio: Bool, reference: Data,
+    still: Bool = false
+  ) -> MediaSource {
+    let url = URL(fileURLWithPath: "/EdiJoonMissing", isDirectory: true)
+      .appendingPathComponent(UUID().uuidString).appendingPathComponent(name)
+    let time = CMTime(seconds: duration, preferredTimescale: 48_000)
+    return MediaSource(
+      AVURLAsset(url: url), access: FileAccess(url), duration: duration,
+      format: format, audio: audio ? CMTimeRange(start: .zero, duration: time) : nil,
+      isStill: still, offlineReference: reference)
+  }
+
+  /// Decode at the requested size, apply the orientation tag once, and keep
+  /// unflattened pixels for transparent PNG logos and other graphics.
+  func stillImage(maximum: Int) -> CGImage? {
+    guard isStill, let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+    let options: [CFString: Any] = [
+      kCGImageSourceCreateThumbnailFromImageAlways: true,
+      kCGImageSourceCreateThumbnailWithTransform: true,
+      kCGImageSourceShouldCacheImmediately: true,
+      kCGImageSourceThumbnailMaxPixelSize: max(1, min(8192, maximum)),
+    ]
+    return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
   }
 
   private static func audioExtent(of track: AVAssetTrack) async throws -> CMTimeRange {
@@ -84,6 +120,27 @@ final class MediaSource: Hashable, @unchecked Sendable {
     guard url.isFileURL else { throw ImportError.notLocal }
     let access = FileAccess(url)
     let asset = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
+    if UTType(filenameExtension: url.pathExtension)?.conforms(to: .image) == true {
+      guard let image = CGImageSourceCreateWithURL(url as CFURL, nil),
+        let properties = CGImageSourceCopyPropertiesAtIndex(image, 0, nil) as? [CFString: Any],
+        let width = properties[kCGImagePropertyPixelWidth] as? Int,
+        let height = properties[kCGImagePropertyPixelHeight] as? Int,
+        (1...32768).contains(width), (1...32768).contains(height)
+      else { throw ImportError.unsupported }
+      let swap = (properties[kCGImagePropertyOrientation] as? Int ?? 1) >= 5
+      let w = swap ? height : width
+      let h = swap ? width : height
+      // Encoders require even dimensions. Fit the full image without
+      // stretching its content when a screenshot has an odd edge.
+      let size = CGSize(width: w + w % 2, height: h + h % 2)
+      let still = MediaSource(
+        asset, access: access, duration: 5,
+        format: VideoFormat(rate: .standard, size: size), audio: nil,
+        package: package, isStill: true)
+      guard still.stillImage(maximum: 64) != nil else { throw ImportError.unsupported }
+      try Task.checkCancellation()
+      return still
+    }
     let (time, playable, composable, protected) = try await asset.load(
       .duration, .isPlayable, .isComposable, .hasProtectedContent)
     try Task.checkCancellation()
@@ -108,16 +165,17 @@ final class MediaSource: Hashable, @unchecked Sendable {
 }
 
 enum ImportError: LocalizedError {
-  case notLocal, protected, unsupported, tooLong, limit, changedRate, photoUnavailable
+  case notLocal, protected, unsupported, tooLong, limit, changedRate, photoUnavailable, noTrack
   var errorDescription: String? {
     switch self {
-    case .notLocal: "Choose a local movie or audio file."
-    case .photoUnavailable: "Photos couldn’t load this video. Check your connection and try again."
+    case .notLocal: "Choose a local movie, image or audio file."
+    case .photoUnavailable: "Photos couldn’t load this item. Check your connection and try again."
     case .protected: "Protected media can’t be edited."
-    case .unsupported: "This file has no playable, editable audio or video."
+    case .unsupported: "This file has no readable video, image or audio."
     case .tooLong: "Choose a file shorter than 24 hours."
     case .changedRate:
       "The audio edits won’t fit at this video’s frame rate. Check for very short cuts or a timeline over 24 hours."
+    case .noTrack: "Add or unlock a compatible track before appending this media."
     case .limit: "The import would exceed the 24-hour or 4,096-clip project limit."
     }
   }
@@ -146,8 +204,12 @@ struct ImportBatch: Sendable {
   let failures: [String]
   private let copies: [PhotoImport]
 
-  func publish(into studio: Studio) throws {
-    try studio.importMedia(sources)
+  func publish(into studio: Studio, libraryOnly: Bool = false) throws {
+    if libraryOnly {
+      try studio.addMedia(sources, toLibraryOnly: true)
+    } else {
+      try studio.importMedia(sources)
+    }
     for copy in copies { copy.commit() }
   }
 
@@ -176,7 +238,7 @@ struct ImportBatch: Sendable {
           let label: String
           switch inputs[i] {
           case .file(let url): label = url.lastPathComponent
-          case .photo: label = "Photos video \(i + 1)"
+          case .photo: label = "Photos item \(i + 1)"
           }
           return (i, nil, "\(label) — \(error.localizedDescription)", nil)
         }
@@ -202,6 +264,7 @@ struct ImportBatch: Sendable {
 
 @MainActor final class MediaImport: ObservableObject {
   @Published var choosing = false
+  var libraryOnly = false
   @Published private(set) var total = 0
   @Published private(set) var completed = 0
   @Published var problem: String?
@@ -223,6 +286,8 @@ struct ImportBatch: Sendable {
     total = inputs.count
     completed = 0
     studio.playing = false
+    let toLibrary = libraryOnly
+    libraryOnly = false
     let startingRevision = studio.revision
     let startingProject = studio.projectID
     work = Task { [weak self] in
@@ -243,7 +308,7 @@ struct ImportBatch: Sendable {
           return
         }
         if !batch.sources.isEmpty {
-          try batch.publish(into: studio)
+          try batch.publish(into: studio, libraryOnly: toLibrary)
           imported()
         }
         if !batch.failures.isEmpty {

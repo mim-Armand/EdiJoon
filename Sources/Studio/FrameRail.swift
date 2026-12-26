@@ -10,6 +10,9 @@ struct RailLayout: Equatable {
   var independent = false
   var audioExpanded = true
   var audioFocus: Int?
+  var pictureRows = [0, 1]
+  var soundRows = [0, 1]
+  var lockedRows = Set<Int>()
   var layered: Bool { layerOverride ?? true }
   var sound: Bool { soundOverride ?? true }
   var phone: Bool { width < 650 }
@@ -17,6 +20,9 @@ struct RailLayout: Equatable {
   var splitAudio: Bool { audioExpanded }
   var restingLane: CGFloat {
     guard sound else { return 0 }
+    if audioExpanded, soundRows.count > 2 {
+      return min(CGFloat(soundRows.count) * 34, (height - ruler) * 0.51)
+    }
     return min(audioExpanded ? 65 : 40, (height - ruler) * (audioExpanded ? 0.40 : 0.31))
   }
   // Only the hovered waveform grows. Its sibling stays at rest height so
@@ -35,13 +41,21 @@ struct RailLayout: Equatable {
     let full = max(0, height - audioStart)
     guard splitAudio else { return CGRect(x: 0, y: audioStart, width: width, height: full) }
     let gap = CGFloat(3)
-    let rest = max(0, (restingLane - audioGap - gap) / 2)
+    let count = CGFloat(soundRows.count)
+    let rest = max(0, (restingLane - audioGap - gap * (count - 1)) / count)
     let rowH = rest + (audioFocus == layer ? lane - restingLane : 0)
-    return CGRect(x: 0, y: layer == 1 ? audioStart : height - rowH, width: width, height: rowH)
+    let slot = soundRows.firstIndex(of: layer) ?? 0
+    let growth =
+      (audioFocus.flatMap { soundRows.firstIndex(of: $0) } ?? Int.max) < slot
+      ? lane - restingLane : 0
+    return CGRect(
+      x: 0, y: height - (rest + gap) * CGFloat(slot) - rowH - growth, width: width, height: rowH)
   }
   func audioRow(at y: CGFloat) -> Int? {
     guard drawsAudio, y >= audioStart, y < height else { return nil }
-    return splitAudio && y < audioRect(0).minY - 1.5 ? 1 : 0
+    return splitAudio
+      ? soundRows.first(where: { y >= audioRect($0).minY - 1.5 }) ?? soundRows.last
+      : soundRows.first
   }
   func row(at y: CGFloat) -> TrackRow? {
     if let audio = audioRow(at: y) {
@@ -49,12 +63,14 @@ struct RailLayout: Equatable {
     }
     guard y >= ruler, y < videoEnd else { return nil }
     let video = layer(at: y)
-    if layered, let video, !(top(1 - video)..<(top(1 - video) + imageH)).contains(y) { return nil }
+    if layered, let video, !rect(.video, video).contains(CGPoint(x: 1, y: y)) { return nil }
     return TrackRow(kind: .video, layer: independent ? video : nil)
   }
   func rect(_ kind: TrackKind, _ layer: Int) -> CGRect {
     if kind == .audio { return audioRect(layer) }
-    return CGRect(x: 0, y: top(1 - layer), width: width, height: imageH)
+    return CGRect(
+      x: 0, y: top(max(0, pictureRows.count - 1 - (pictureRows.firstIndex(of: layer) ?? 0))),
+      width: width, height: imageH)
   }
   // A covered clip can disappear from the folded picture. Its selected
   // interval is still a single continuous range in project time.
@@ -66,17 +82,19 @@ struct RailLayout: Equatable {
   }
   var imageH: CGFloat {
     let h = height - ruler - lane
-    return max(12, layered ? (h - 8) / 2 : h)
+    return max(
+      8, layered ? (h - 8 * CGFloat(pictureRows.count - 1)) / CGFloat(pictureRows.count) : h)
   }
   func top(_ i: Int) -> CGFloat {
-    ruler + (layered && i % 2 == 1 ? imageH + 8 : 0)
+    ruler + (layered ? CGFloat(independent ? i : i % 2) * (imageH + 8) : 0)
   }
   func top(_ s: ShotSpan) -> CGFloat {
-    top(independent ? 1 - s.clip.layer : s.index)
+    independent ? rect(.video, s.clip.layer).minY : top(s.index)
   }
   func layer(at y: CGFloat) -> Int? {
-    guard layered, y >= ruler, y < top(1) + imageH else { return nil }
-    return y < top(1) - 4 ? 1 : 0
+    guard layered, y >= ruler, y < videoEnd else { return nil }
+    let i = min(pictureRows.count - 1, Int((y - ruler + 4) / (imageH + 8)))
+    return pictureRows[pictureRows.count - 1 - i]
   }
   var minimum: CGFloat {
     min(phone ? 71 : 115, max(phone ? 43 : 54, imageH * (layered ? 1.5 : 1.12)))
@@ -620,17 +638,24 @@ struct TrackHeaders: View {
         RoundedRectangle(cornerRadius: 6).fill(color.opacity(sound ? 0.095 : 0.065))
         Image(systemName: "chevron.right").font(.system(size: 8, weight: .bold))
           .rotationEffect(.degrees(expanded ? 90 : 0)).padding(.leading, w > 32 ? 6 : 3)
-        ForEach(0..<(expanded ? 2 : 1), id: \.self) { layer in
-          Text(expanded ? label + String(layer + 1) : label)
-            .font(.system(size: w > 32 ? 11 : 10, weight: .semibold, design: .monospaced))
-            .position(x: w * 0.65, y: layout.rect(kind, layer).midY - start)
+        ForEach(expanded ? (sound ? layout.soundRows : layout.pictureRows) : [0], id: \.self) {
+          layer in
+          Text(
+            expanded
+              ? (layout.lockedRows.contains(layer) ? "•" : "") + label + String(layer + 1) : label
+          )
+          .lineLimit(1).minimumScaleFactor(0.65)
+          .font(.system(size: w > 32 ? 11 : 10, weight: .semibold, design: .monospaced))
+          .position(x: w * 0.65, y: layout.rect(kind, layer).midY - start)
         }
       }
       .foregroundStyle(color.opacity(0.92)).frame(width: w, height: h)
       .contentShape(.rect)
     }.buttonStyle(.plain).offset(y: start)
       .help(title).accessibilityLabel(title)
-      .accessibilityValue(expanded ? "Two rows" : "One row")
+      .accessibilityValue(
+        expanded ? "\(sound ? layout.soundRows.count : layout.pictureRows.count) rows" : "One row"
+      )
       .keyboardShortcut(sound ? nil : KeyboardShortcut("l", modifiers: []))
   }
 }
@@ -701,23 +726,24 @@ private struct RangeHighlight: View {
 /// Geometry depends on the cut, viewport and lens. Playback changes none
 /// of those until the viewport follows the playhead across its edge.
 private final class RailProjection {
-  private var previous: (UUID, UInt64, UInt64, TimelineMap, Bool)?
+  private var previous: (UUID, UInt64, UInt64, TimelineMap, Bool, [Int])?
   private(set) var video: [ShotSpan] = []
   private(set) var audio: [ShotSpan] = []
   private(set) var lanes: [[ShotSpan]] = [[], []]
   private(set) var ramps: [AudioRamp] = []
 
-  func update(_ studio: Studio, _ map: TimelineMap, layered: Bool) -> RailProjection {
-    let key = (studio.projectID, studio.revision, studio.mediaGeneration, map, layered)
+  func update(_ studio: Studio, _ map: TimelineMap, layered: Bool, rows: [Int]) -> RailProjection {
+    let key = (studio.projectID, studio.revision, studio.mediaGeneration, map, layered, rows)
     if let previous, previous == key { return self }
     previous = key
     let all = map.spans(studio.clips)
     let pictures =
       studio.independent && !layered
       ? map.spans(studio.clips, program: studio.program) : all
-    video = pictures.filter { $0.clip.hasVideo }
+    video = pictures.filter { $0.clip.hasVideo && (!layered || rows.contains($0.clip.layer)) }
     audio = all.filter { $0.clip.hasAudio }
-    lanes = [audio.filter { $0.clip.layer == 0 }, audio.filter { $0.clip.layer == 1 }]
+    lanes = [[ShotSpan]](repeating: [], count: 32)
+    for span in audio { lanes[span.clip.layer].append(span) }
     ramps = AudioRamp.visible(in: studio, map: map)
     return self
   }
@@ -732,7 +758,7 @@ struct FrameRail: View {
   let map: TimelineMap
   let preview: ReelFrame?
   var body: some View {
-    let tracks = projection.update(studio, map, layered: layout.layered)
+    let tracks = projection.update(studio, map, layered: layout.layered, rows: layout.pictureRows)
     let spans = tracks.video
     let w = layout.width
     let h = layout.height
@@ -740,16 +766,16 @@ struct FrameRail: View {
     ZStack(alignment: .topLeading) {
       Ticks(map: map, d: d, head: head).frame(width: w, height: layout.ruler)
       if layout.layered {
-        ForEach(0..<2, id: \.self) { lane in
+        ForEach(layout.pictureRows, id: \.self) { lane in
           let highlighted =
             skim.drag.map {
-              $0.drop?.layer == 1 - lane && studio.clips.indices.contains($0.origin)
+              $0.drop?.layer == lane && studio.clips.indices.contains($0.origin)
                 && studio.clips[$0.origin].hasVideo
             } ?? false
           RoundedRectangle(cornerRadius: 6).fill(
             highlighted ? d.focus.opacity(0.15) : d.ink.opacity(0.05)
           )
-          .frame(width: w, height: layout.imageH).offset(y: layout.top(lane))
+          .frame(width: w, height: layout.imageH).offset(y: layout.rect(.video, lane).minY)
         }
 
       }
@@ -772,7 +798,7 @@ struct FrameRail: View {
       if layout.drawsAudio {
         let audio = tracks.audio
         if layout.splitAudio {
-          ForEach(0..<2, id: \.self) { layer in
+          ForEach(layout.soundRows, id: \.self) { layer in
             let row = layout.audioRect(layer)
             SoundLane(map: map, d: d, shots: tracks.lanes[layer]).equatable()
               .frame(width: w, height: row.height).offset(y: row.minY)
@@ -786,11 +812,13 @@ struct FrameRail: View {
       if !tracks.ramps.isEmpty && layout.drawsAudio {
         let ramps = tracks.ramps
         Canvas { context, _ in
-          for ramp in ramps {
+          for ramp in ramps where !layout.splitAudio || layout.soundRows.contains(ramp.layer) {
             let area = layout.audioRect(ramp.layer).insetBy(dx: 0, dy: 2)
-            let rect = CGRect(x: ramp.start, y: area.minY, width: ramp.end - ramp.start, height: area.height)
+            let rect = CGRect(
+              x: ramp.start, y: area.minY, width: ramp.end - ramp.start, height: area.height)
             context.fill(Path(rect), with: .color(d.surface.opacity(0.54)))
-            context.stroke(AudioRamp.path(in: rect, rising: ramp.rising, cross: ramp.cross),
+            context.stroke(
+              AudioRamp.path(in: rect, rising: ramp.rising, cross: ramp.cross),
               with: .color(d.focus), lineWidth: 1.7)
           }
         }.allowsHitTesting(false).accessibilityHidden(true)
@@ -837,7 +865,8 @@ struct FrameRail: View {
             guard let row = layout.row(at: point.y),
               let i = row.target(at: map.frame(at: point.x), in: studio.clips)
             else { return false }
-            return row.kind == .video || !studio.clips[i].hasVideo
+            return studio.unlocked(studio.clips[i].layer)
+              && (row.kind == .video || !studio.clips[i].hasVideo)
           }
         ) {
           event in
@@ -870,7 +899,7 @@ struct FrameRail: View {
               studio.move(-1)
             }
             Button(studio.independent ? "Nudge one frame later" : "Move later") { studio.move(1) }
-            if studio.independent {
+            if studio.independent && clip.layer < 2 {
               Button("Move to \(clip.hasVideo ? "V" : "A")\(2 - clip.layer)") {
                 if !studio.place(id: clip.id, layer: 1 - clip.layer, at: clip.position) {
                   studio.announce("The other layer is occupied")

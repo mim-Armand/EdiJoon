@@ -67,7 +67,8 @@ extension Array where Element == Clip {
   /// before publishing it. Undo and redo retain their own effective values.
   mutating func constrainFades(in timeline: OpaquePointer) {
     let revision = EJCutRevision(timeline)
-    var starts = [[Int: Int](), [Int: Int]()]
+    var starts = [[Int: Int]](repeating: [:], count: 32)
+    var indexed = false
     for i in indices {
       var clip = self[i]
       guard clip.fadeIn > 0 || clip.fadeOut > 0 || clip.crossfade > 0 else { continue }
@@ -75,7 +76,8 @@ extension Array where Element == Clip {
       clip.fadeIn = Swift.min(duration, clip.fadeIn)
       clip.fadeOut = Swift.min(duration - clip.fadeIn, clip.fadeOut)
       if clip.crossfade > 0 {
-        if starts[0].isEmpty && starts[1].isEmpty {
+        if !indexed {
+          indexed = true
           for j in indices { starts[self[j].layer][self[j].position] = j }
         }
         // Core already reserves time between neighboring joins. A clip
@@ -127,7 +129,8 @@ extension Studio {
 
   @discardableResult
   func setFade(id: Int, kind: FadeKind, frames: Int) -> Bool {
-    guard let index = clips.firstIndex(where: { $0.id == id }), clips[index].hasAudio,
+    guard let index = clips.firstIndex(where: { $0.id == id }), unlocked(clips[index].layer),
+      clips[index].hasAudio,
       frames >= 0, frames <= fadeLimit(index: index, kind: kind)
     else { return false }
     var settings = clips[index].audioFades

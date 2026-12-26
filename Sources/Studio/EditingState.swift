@@ -1,0 +1,303 @@
+import CutCore
+import Foundation
+
+enum TrackContent: String, Codable, CaseIterable, Sendable {
+  case linked = "Picture and sound"
+  case picture = "Picture"
+  case sound = "Sound"
+}
+
+struct EditTrack: Identifiable, Codable, Equatable, Sendable {
+  var id: Int { layer }
+  var layer: Int
+  var name: String
+  var content: TrackContent = .linked
+  var gain = 1.0
+  var pan = 0.0
+  var mute = false
+  var solo = false
+  var hidden = false
+  var locked = false
+  static let initial = [EditTrack(layer: 0, name: "Main"), EditTrack(layer: 1, name: "Second")]
+}
+
+struct ClipOptions: Codable, Equatable, Sendable {
+  var content: TrackContent = .linked
+  var picture = PictureSettings()
+  var group: UUID?
+  var sync: UUID?
+}
+
+/// Only editing decisions are serialized. Decoders and scoped URLs stay in
+/// the existing registry. A library entry can outlive its last timeline use.
+struct EditingState: Codable, Equatable, Sendable {
+  var tracks = EditTrack.initial
+  var items: [Int: ClipOptions] = [:]
+  var overlays: [TextOverlay] = []
+  var library: [Int] = []
+  var selection: Range<Int>?
+  var masterGain = 1.0
+  var customCanvas = false
+  var keepsProject = false
+  var hasChanges: Bool { self != EditingState() }
+
+  func validate(clips: [Clip], rate: FrameRate) throws {
+    let ids = Set(clips.map(\.id))
+    try validateMetadata(ids: ids, rate: rate)
+    guard ids.count == clips.count,
+      clips.allSatisfy({ clip in
+        accepts(
+          id: clip.id, layer: clip.layer, video: clip.media?.hasVideo ?? true,
+          audio: clip.media?.hasAudio ?? true,
+          requiresAudio: clip.fadeIn != 0 || clip.fadeOut != 0 || clip.crossfade != 0)
+      })
+    else { throw CocoaError(.fileReadCorruptFile) }
+  }
+
+  // The archive can validate these decisions without resolving any media.
+  func accepts(id: Int, layer: Int, video: Bool, audio: Bool, requiresAudio: Bool) -> Bool {
+    guard tracks.indices.contains(layer) else { return false }
+    let part = items[id]?.content ?? .linked
+    let picture = video && part != .sound
+    let sound = audio && part != .picture
+    let track = tracks[layer]
+    return (picture || sound) && !(track.content == .picture && sound)
+      && !(track.content == .sound && picture) && (sound || !requiresAudio)
+  }
+
+  func validateMetadata(ids: Set<Int>, rate: FrameRate) throws {
+    guard (2...32).contains(tracks.count), (0...2).contains(masterGain),
+      tracks.enumerated().allSatisfy({ i, t in
+        i == t.layer && !t.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+          && t.name.count <= 80 && (0...2).contains(t.gain) && (-1...1).contains(t.pan)
+      }), items.count <= ids.count,
+      items.allSatisfy({ ids.contains($0.key) && $0.value.picture.isValid }),
+      library.count <= 4096, Set(library).count == library.count,
+      library.allSatisfy({ (Studio.reel.count...Int(Int32.max)).contains($0) }),
+      overlays.count <= 10000, Set(overlays.map(\.id)).count == overlays.count,
+      overlays.allSatisfy({ $0.isValid && $0.start >= 0 && $0.end <= rate.frameLimit }),
+      selection.map({ !$0.isEmpty && $0.lowerBound >= 0 && $0.upperBound <= rate.frameLimit })
+        ?? true
+    else { throw CocoaError(.fileReadCorruptFile) }
+  }
+
+  mutating func rescale(from old: FrameRate, to new: FrameRate) {
+    guard old != new else { return }
+    for id in items.keys { items[id]?.picture.rescale(from: old, to: new) }
+    for i in overlays.indices { overlays[i].rescale(from: old, to: new) }
+    if let range = selection {
+      let a = Int((Double(range.lowerBound) * new.fps / old.fps).rounded())
+      let b = Int((Double(range.upperBound) * new.fps / old.fps).rounded())
+      selection = a < b ? a..<b : nil
+    }
+  }
+}
+
+extension Studio {
+  var overlays: [TextOverlay] { editing.overlays }
+  var library: [Int: MediaSource] {
+    let keys = Set(editing.library).union(clips.map(\.art))
+    return sources.filter { keys.contains($0.key) }
+  }
+
+  func unlocked(_ layer: Int) -> Bool {
+    editing.tracks.indices.contains(layer) && !editing.tracks[layer].locked
+  }
+
+  func accepts(_ layer: Int, video: Bool, audio: Bool) -> Bool {
+    guard unlocked(layer) else { return false }
+    switch editing.tracks[layer].content {
+    case .linked: return true
+    case .picture: return video && !audio
+    case .sound: return audio && !video
+    }
+  }
+
+  func projectClips(_ raw: inout [Clip]) {
+    let solo = editing.tracks.contains(where: \.solo)
+    for i in raw.indices {
+      let id = raw[i].id
+      let track = editing.tracks[raw[i].layer]
+      let item = editing.items[id] ?? ClipOptions()
+      raw[i].content = item.content
+      raw[i].picture = item.picture
+      raw[i].trackHidden = track.hidden
+      raw[i].trackMuted = track.mute || (solo && !track.solo)
+      raw[i].mixScale = track.gain * editing.masterGain
+      raw[i].pan = track.pan
+    }
+    syncOffsets.removeAll(keepingCapacity: true)
+    var pairs = [UUID: Int]()
+    for i in raw.indices {
+      guard let sync = editing.items[raw[i].id]?.sync else { continue }
+      guard let other = pairs[sync] else {
+        pairs[sync] = i
+        continue
+      }
+      let video = raw[i].hasVideo ? raw[i] : raw[other]
+      let audio = raw[i].hasVideo ? raw[other] : raw[i]
+      let delta = audio.position - audio.sourceOffset - video.position + video.sourceOffset
+      if delta != 0 {
+        syncOffsets[video.id] = delta
+        syncOffsets[audio.id] = delta
+      }
+    }
+    if !raw.isEmpty { raw[0].overlays = editing.overlays }
+  }
+
+  // Metadata and CutCore use the same snapshot token. Dropping redo or
+  // evicting a snapshot also drops its metadata and unused file grants.
+  func reload(_ proposal: EditingState? = nil, opening: Bool = false) {
+    let token = EJCutSnapshotToken(timeline)
+    var result = Self.read(timeline, motion: motion, sources: sources)
+    if opening {
+      states = [:]
+      sceneClipboard = nil
+    }
+    if let saved = states[token], !opening {
+      editing = saved
+    } else {
+      var next = proposal ?? editing
+      if proposal == nil {
+        next.rescale(from: rate, to: VideoFormat.read(timeline)?.rate ?? .standard)
+        if !next.items.isEmpty {
+          let prior = next.items
+          for i in result.indices where prior[result[i].id] == nil {
+            if var inherited = prior[Int(EJCutParent(timeline, i))] {
+              inherited.sync = nil
+              next.items[result[i].id] = inherited
+            }
+          }
+        }
+      }
+      if !opening && result.first?.media != nil || (!opening && result.isEmpty) {
+        let present = Set(result.map(\.art))
+        let removed = Set(clips.compactMap { $0.media == nil ? nil : $0.art }).subtracting(present)
+        if !removed.isEmpty { next.library = Array(Set(next.library).union(removed)).sorted() }
+      }
+      if !next.items.isEmpty {
+        let ids = Set(result.map(\.id))
+        next.items = next.items.filter { ids.contains($0.key) && $0.value != ClipOptions() }
+      }
+      if let range = next.selection {
+        let last = result.map(\.end).max() ?? 0
+        next.selection =
+          range.lowerBound < last ? range.lowerBound..<min(last, range.upperBound) : nil
+      }
+      editing = next
+      states[token] = next
+    }
+    if states.count > 129 || hasAbandonedRedo {
+      states = states.filter { EJCutHasSnapshot(timeline, $0.key) }
+    }
+    hasAbandonedRedo = canRedo
+    projectClips(&result)
+    clips = result
+  }
+
+  @discardableResult
+  func publish(
+    _ proposed: [Clip], state: EditingState, canvas: VideoFormat?, opening: Bool = false,
+    gains: [Double]? = nil
+  ) -> Bool {
+    guard independent, proposed.count <= 4096, canvas?.isValid != false,
+      gains == nil || gains?.count == proposed.count
+    else { return false }
+    let clock = canvas?.rate ?? .standard
+    var state = state
+    let ids = Set(proposed.map(\.id))
+    state.items = state.items.filter { ids.contains($0.key) && $0.value != ClipOptions() }
+    if !opening && proposed.isEmpty { state.keepsProject = true }
+    guard (try? state.validate(clips: proposed, rate: clock)) != nil else { return false }
+    var unmute = [Int: Double]()
+    if !opening {
+      for i in clips.indices { unmute[clips[i].id] = unmuteGain(at: i) }
+    }
+    var records = [EJPlacement]()
+    var ramps = [EJAudioFades]()
+    for (i, c) in proposed.enumerated() {
+      guard c.id > 0, c.id <= Int(UInt32.max), (0...Int(Int32.max)).contains(c.art),
+        c.rate == clock, c.duration.isFinite, c.duration > 0, c.duration <= 86400 + 1 / clock.fps,
+        c.sourceStart.isFinite, (0...86400).contains(c.sourceStart),
+        c.position >= 0, c.position <= clock.frameLimit - c.frames
+      else { return false }
+      let segment = EJSegment(
+        id: UInt64(c.id), source: Int32(c.art), sourceFrames: c.sourceFrames,
+        start: Int64(c.sourceOffset), frames: Int64(c.frames), gain: c.gain)
+      records.append(
+        EJPlacement(
+          segment: segment, position: Int64(c.position), layer: Int32(c.layer),
+          effect: c.look.rawValue,
+          unmuteGain: gains?[i] ?? unmute[c.id] ?? (c.gain > 0 ? c.gain : 1)))
+      ramps.append(c.audioFades)
+    }
+    let success = records.withUnsafeBufferPointer { p in
+      ramps.withUnsafeBufferPointer { f in
+        EJCutPublish(
+          timeline, revision, p.baseAddress, p.count, canvas?.core ?? EJFormat(),
+          Int64(clock.frameLimit), f.baseAddress, Int32(state.tracks.count), opening)
+      }
+    }
+    guard success else { return false }
+    playing = false
+    if opening {
+      for i in proposed.indices where proposed[i].id > Int(UInt32.max) - 4096 {
+        var segment = EJSegment()
+        if EJCutRead(timeline, i, &segment), Int(segment.id) != proposed[i].id {
+          state.items[Int(segment.id)] = state.items.removeValue(forKey: proposed[i].id)
+        }
+      }
+    }
+    let parked = time
+    let target = selectedClip?.id
+    reload(state, opening: opening)
+    seek(parked, preferring: clips.firstIndex { $0.id == target })
+    return true
+  }
+
+  @discardableResult func setState(_ state: EditingState) -> Bool {
+    state != editing && publish(clips, state: state, canvas: format)
+  }
+  @discardableResult func setOverlays(_ values: [TextOverlay]) -> Bool {
+    var state = editing
+    state.overlays = values
+    return setState(state)
+  }
+  @discardableResult func setPicture(_ value: PictureSettings, index: Int) -> Bool {
+    guard clips.indices.contains(index), clips[index].hasVideo, unlocked(clips[index].layer) else {
+      return false
+    }
+    var state = editing
+    state.items[clips[index].id, default: ClipOptions()].picture = value
+    return setState(state)
+  }
+  @discardableResult func updateTrack(_ track: EditTrack) -> Bool {
+    guard editing.tracks.indices.contains(track.layer) else { return false }
+    var state = editing
+    state.tracks[track.layer] = track
+    return setState(state)
+  }
+  @discardableResult func setMasterGain(_ gain: Double) -> Bool {
+    var state = editing
+    state.masterGain = gain
+    return setState(state)
+  }
+  func relink(_ replacements: [Int: MediaSource]) throws {
+    var changed = sources
+    for (art, source) in replacements {
+      guard let old = sources[art], old.isOffline, !source.isOffline,
+        old.hasVideo == source.hasVideo,
+        old.hasAudio == source.hasAudio, old.isStill == source.isStill,
+        old.frameCount(at: rate) == source.frameCount(at: rate)
+      else { throw CocoaError(.fileReadCorruptFile) }
+      changed[art] = source
+    }
+    guard !replacements.isEmpty else { return }
+    let old = sources
+    sources = changed
+    guard publish(clips, state: editing, canvas: format) else {
+      sources = old
+      throw CocoaError(.fileReadCorruptFile)
+    }
+  }
+}

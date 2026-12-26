@@ -340,9 +340,13 @@ struct LayerDrop: Equatable {
     } else {
       let target = skim.snappedPlacement(
         at: desired, length: clip.frames, layer: lane, map: scale, studio: studio,
-        excluding: [clip.id], cursor: cursor)
+        excluding: studio.sceneIDs(containing: clip.id), cursor: cursor)
       position = target.position
-      allowed = target.allowed
+      allowed =
+        target.allowed && studio.unlocked(clip.layer)
+        && studio.accepts(lane, video: clip.hasVideo, audio: clip.hasAudio)
+        && (studio.editing.items[clip.id]?.group == nil
+          || studio.canPlace(id: clip.id, layer: lane, at: target.position))
       guide = target.guide
     }
   }

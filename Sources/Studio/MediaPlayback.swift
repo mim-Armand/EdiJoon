@@ -49,7 +49,7 @@ import SwiftUI
 
   func prepare(_ studio: Studio, selection: () -> ClipRange?) async {
     reset()
-    guard studio.imported else { return }
+    guard studio.imported, !studio.clips.isEmpty else { return }
     let version = studio.revision
     let request = generation
     preparing = true
