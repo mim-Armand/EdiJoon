@@ -33,8 +33,6 @@
   }
 
   @MainActor private final class ScreenDouble: MacRecording.Screen {
-    let waiting = AsyncStream<Void>.makeStream()
-    var pending: CheckedContinuation<Void, Error>?
     var microphone: String?
     var finish: (() -> Void)?
 
@@ -43,23 +41,14 @@
       completion: @escaping MacRecording.Completion
     ) async throws {
       self.microphone = microphone
-      if display == 43 {
-        try await withCheckedThrowingContinuation {
-          pending = $0
-          waiting.continuation.yield()
-        }
-      } else if display == 44 {
+      if display == 44 {
         completion(.success(url))
       } else {
         finish = { completion(.success(url)) }
       }
     }
 
-    func stop() {
-      pending?.resume(throwing: CancellationError())
-      pending = nil
-      finish?()
-    }
+    func stop() { finish?() }
   }
 
   @MainActor private final class VoiceDouble: MacRecording.Voice {
@@ -113,18 +102,30 @@
 
   @Suite(.timeLimit(.minutes(1))) @MainActor struct MacRecorderTests {
     @Test func dismissalStopsPendingScreenAccessBeforeItCanRecord() async throws {
-      try await withRecorder { recorder, session in
+      try await withRecorder { _, session in
+        let waiting = AsyncStream<RecordingScreen.DiscoveryReply>.makeStream()
+        let screen = RecordingScreen { reply in waiting.continuation.yield(reply) }
+        let recorder = MacRecorder(media: session.media, makeScreen: { screen })
         let file = try session.file("Screen.mp4")
         let task = Task {
           try await recorder.screen(to: file, display: 43, microphone: nil) { _ in
             Issue.record("Unexpected take after dismissal")
           }
         }
-        for await _ in session.screen.waiting.stream { break }
+        var replies = waiting.stream.makeAsyncIterator()
+        let callback = await replies.next()
+        let reply = try #require(callback)
         #expect(MacRecorder.isCapturing)
+        // Fail promptly if cancellation ever starts waiting for discovery again.
+        let fallback = Task {
+          try await Task.sleep(for: .seconds(2))
+          Issue.record("Cancellation waited for display discovery")
+          reply(nil, CocoaError(.fileReadUnknown))
+        }
+        defer { fallback.cancel() }
         task.cancel()
         await #expect(throws: CancellationError.self) { try await task.value }
-        #expect(session.screen.pending == nil)
+        reply(nil, CocoaError(.fileReadUnknown))
         #expect(!FileManager.default.fileExists(atPath: file.path))
       }
     }

@@ -48,9 +48,9 @@ The Photos picker shares only the images and videos you select. EdiJoon stores a
 
 Files and Finder imports stay in place. Keep those source files available for linked projects and local drafts. Compatibility depends on the tracks and codecs AVFoundation can play and compose. Try H.264/AAC in MP4, MOV, or a PCM WAV file.
 
-On Mac, open files through Finder or the file picker to grant EdiJoon access. Absolute paths passed to `--import` work only for files the app can already read.
+On Mac, drop media from Finder or choose **Import Media** to grant EdiJoon access. Open project files through Finder or the file picker. Absolute paths passed to `--import` work only for files the app can already read.
 
-If you’re moving from a local build that predates App Sandbox, choose **Save a Copy with Media…** in the older build first. Open that copy in the TestFlight app. The new app stores drafts and recordings in its container. Older drafts, takes and linked files outside the container may need to be opened or relinked.
+If you’re moving from a local build that predates App Sandbox, choose **Save a Copy with Media…** in the older build first. Open that copy in the TestFlight app. The new app stores drafts and recordings in its container. For older drafts, unused takes and queued renders, check `~/Library/Application Support/com.github.mim-Armand.EdiJoon/` in Finder. Open projects or import the media you want to keep and relink missing sources.
 
 ## Editing tools
 
@@ -108,7 +108,7 @@ On Mac, EdiJoon requests microphone access when you choose **Record after 3 seco
 
 Playback follows your Mac’s current sound output, including interfaces with both inputs and outputs. On some combined USB interfaces macOS can show a microphone prompt when it first opens the output for playback. Playback uses only the output. Recording runs inside **EdiJoon.app**. The app no longer installs, launches or needs a separate recorder.
 
-Choose **Allow** when **EdiJoon** first asks for microphone access. If you previously granted access to **EdiJoon Recorder**, macOS may ask once for EdiJoon itself. macOS remembers that choice for voiceover, camera and screen takes across relaunches and updates signed with the same identity. If you previously denied access, change it in **System Settings → Privacy & Security → Microphone**. Camera and screen access have separate controls. If macOS asks you to reopen EdiJoon after granting screen access, relaunch it and start the take again.
+Choose **Allow** if you want to record audio in **EdiJoon**. If you previously granted access to **EdiJoon Recorder**, macOS may ask once for EdiJoon itself. macOS remembers that choice for voiceover, camera and screen takes across relaunches and updates signed with the same identity. If you previously denied access, change it in **System Settings → Privacy & Security → Microphone**. Camera and screen access have separate controls. If macOS asks you to reopen EdiJoon after granting screen access, relaunch it and start the take again.
 
 Place the playhead where the narration should start. In **Voice & sound → Record voiceover**, connect headphones if you want to hear yourself. Start the three-second countdown, watch the input meter, then stop and listen. You can discard a take and try again. Add the take before leaving the panel to keep it on a new audio track. Undo removes that edit in one step.
 

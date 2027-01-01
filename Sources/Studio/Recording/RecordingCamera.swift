@@ -10,6 +10,7 @@
     private let movie = AVCaptureMovieFileOutput()
     private let preview = AVCaptureVideoDataOutput()
     private var coordinator: AVCaptureDevice.RotationCoordinator?
+    private var previewRotation: NSKeyValueObservation?
     private var audioInput: AVCaptureDeviceInput?
     private var started: (@MainActor () -> Void)?
     private var completion: MacRecording.Completion?
@@ -82,12 +83,19 @@
     private func configurePreview(_ device: AVCaptureDevice) throws {
       let rotation = AVCaptureDevice.RotationCoordinator(device: device, previewLayer: previewLayer)
       coordinator = rotation
-      let angle = rotation.videoRotationAngleForHorizonLevelCapture
       guard let link = previewLayer.connection, link.isEnabled else {
         throw CocoaError(.featureUnsupported)
       }
-      if link.isVideoRotationAngleSupported(angle) {
-        link.videoRotationAngle = angle
+      // The preview angle updates as the layer joins the view hierarchy
+      // and can differ from the movie output's capture angle.
+      previewRotation = rotation.observe(
+        \.videoRotationAngleForHorizonLevelPreview, options: [.initial, .new]
+      ) { [weak link] _, change in
+        guard let angle = change.newValue else { return }
+        DispatchQueue.main.async {
+          guard let link, link.isVideoRotationAngleSupported(angle) else { return }
+          link.videoRotationAngle = angle
+        }
       }
     }
 

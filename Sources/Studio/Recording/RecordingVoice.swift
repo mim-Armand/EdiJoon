@@ -95,6 +95,14 @@
       self.writer = writer
       self.engine = engine
       destination = url
+      configurationObserver = NotificationCenter.default.addObserver(
+        forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil
+      ) { [weak self] _ in
+        Task { @MainActor in
+          guard self?.writer === writer else { return }
+          self?.stop(interrupted: true)
+        }
+      }
       engine.prepare()
       do {
         try engine.start()
@@ -103,14 +111,6 @@
         throw error
       }
       self.completion = completion
-      configurationObserver = NotificationCenter.default.addObserver(
-        forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main
-      ) { [weak self] _ in
-        Task { @MainActor in
-          guard self?.writer === writer else { return }
-          self?.stop(interrupted: true)
-        }
-      }
       sampling = Task { [weak self] in
         var progress = MacRecording.VoiceProgress()
         while !Task.isCancelled {

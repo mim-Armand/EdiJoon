@@ -66,7 +66,7 @@
       previewWatch?.cancel()
       timeout?.cancel()
       if let activity { ProcessInfo.processInfo.endActivity(activity) }
-      if !closed, camera != nil || screenCapture != nil || voiceCapture != nil {
+      if !closed {
         Task { @MainActor [camera, screenCapture, voiceCapture] in
           camera?.stop(close: true)
           screenCapture?.stop()
@@ -142,7 +142,7 @@
         throw Failure(
           message: String(
             localized:
-              "Allow EdiJoon in Privacy & Security → Screen & System Audio Recording to preview your display."
+                "Allow EdiJoon in Privacy & Security → Screen & System Audio Recording, then reopen EdiJoon to preview your display."
           ))
       }
     }
@@ -234,7 +234,7 @@
           throw Failure(
             message: String(
               localized:
-                "Allow EdiJoon in Privacy & Security → Screen & System Audio Recording, then try again."
+                "Allow EdiJoon in Privacy & Security → Screen & System Audio Recording, then reopen EdiJoon and try again."
             ))
         }
         throw error

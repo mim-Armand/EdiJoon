@@ -1,5 +1,5 @@
 "NSCameraUsageDescription" = "ویدیو را پیش‌نمایش دهید و در کتابخانهٔ ادی‌جون ضبط کنید.";
-"NSMicrophoneUsageDescription" = "گفتار و صدای ویدیوهایتان را ضبط کنید.";
+"NSMicrophoneUsageDescription" = "برای ضبط گفتار و صدای فیلم دوربین یا نمایشگر از میکروفون استفاده کنید. دسترسی به میکروفون برای پخش اختیاری است.";
 "NSSpeechRecognitionUsageDescription" = "صدای ضبط‌شدهٔ انتخابی را به زیرنویس قابل ویرایش تبدیل کنید.";
 "NSScreenCaptureUsageDescription" = "از نمایشگر انتخابی فیلم بگیرید و آن را در کتابخانه ذخیره کنید.";
 "NSPhotoLibraryAddUsageDescription" = "فیلم‌های خروجی را در کتابخانهٔ عکس‌ها ذخیره کنید.";

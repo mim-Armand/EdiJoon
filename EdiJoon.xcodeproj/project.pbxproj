@@ -1122,7 +1122,7 @@
 				INFOPLIST_KEY_CFBundleDisplayName = EdiJoon;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.video";
 				INFOPLIST_KEY_NSCameraUsageDescription = "Preview and record video into your EdiJoon media library.";
-				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Record voiceovers and sound for the clips you capture.";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Record voiceovers and sound for camera or screen recordings. Microphone access is optional for playback.";
 				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "Transcribe a selected recording into editable captions.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
@@ -1157,7 +1157,7 @@
 				INFOPLIST_FILE = Resources/ProjectTypes.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = EdiJoon;
 				INFOPLIST_KEY_NSCameraUsageDescription = "Preview and record video into your EdiJoon media library.";
-				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Record voiceovers and sound for the clips you capture.";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Record voiceovers and sound for camera or screen recordings. Microphone access is optional for playback.";
 				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "Save your exported movies to your Photos library.";
 				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "Transcribe a selected recording into editable captions.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
@@ -1193,7 +1193,7 @@
 				INFOPLIST_FILE = Resources/ProjectTypes.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = EdiJoon;
 				INFOPLIST_KEY_NSCameraUsageDescription = "Preview and record video into your EdiJoon media library.";
-				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Record voiceovers and sound for the clips you capture.";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Record voiceovers and sound for camera or screen recordings. Microphone access is optional for playback.";
 				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "Save your exported movies to your Photos library.";
 				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "Transcribe a selected recording into editable captions.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
@@ -1296,7 +1296,7 @@
 				INFOPLIST_KEY_CFBundleDisplayName = EdiJoon;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.video";
 				INFOPLIST_KEY_NSCameraUsageDescription = "Preview and record video into your EdiJoon media library.";
-				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Record voiceovers and sound for the clips you capture.";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Record voiceovers and sound for camera or screen recordings. Microphone access is optional for playback.";
 				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "Transcribe a selected recording into editable captions.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;

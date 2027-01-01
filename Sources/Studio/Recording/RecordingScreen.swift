@@ -3,6 +3,9 @@
   @preconcurrency import ScreenCaptureKit
 
   @MainActor final class RecordingScreen: NSObject, MacRecording.Screen {
+    typealias DiscoveryReply = @MainActor (SCShareableContent?, Error?) -> Void
+    private let discover: (@escaping DiscoveryReply) -> Void
+    private var discovering: DiscoveryReply?
     private var destination: URL?
     private var stream: SCStream?
     private var output: SCRecordingOutput?
@@ -13,6 +16,37 @@
     private var starting: CheckedContinuation<Void, Error>?
     private var completion: (@MainActor (Result<URL, Error>) -> Void)?
 
+    init(
+      discover: @escaping (@escaping DiscoveryReply) -> Void = { reply in
+        SCShareableContent.getExcludingDesktopWindows(false, onScreenWindowsOnly: true) {
+          content, error in
+          Task { @MainActor in reply(content, error) }
+        }
+      }
+    ) {
+      self.discover = discover
+    }
+
+    // ScreenCaptureKit can't cancel discovery. Give each request its own
+    // reply so Stop can release the editor and any late callback is harmless.
+    private func shareableContent() async throws -> SCShareableContent {
+      defer { discovering = nil }
+      return try await withCheckedThrowingContinuation { continuation in
+        var pending: CheckedContinuation<SCShareableContent, Error>? = continuation
+        let reply: DiscoveryReply = { content, error in
+          guard let current = pending else { return }
+          pending = nil
+          if let content {
+            current.resume(returning: content)
+          } else {
+            current.resume(throwing: error ?? CocoaError(.fileReadUnknown))
+          }
+        }
+        discovering = reply
+        discover(reply)
+      }
+    }
+
     func start(
       to url: URL, display: UInt32, microphone: String?,
       completion: @escaping @MainActor (Result<URL, Error>) -> Void
@@ -21,8 +55,7 @@
       destination = url
       do {
         try Task.checkCancellation()
-        let content = try await SCShareableContent.excludingDesktopWindows(
-          false, onScreenWindowsOnly: true)
+        let content = try await shareableContent()
         try Task.checkCancellation()
         guard !stopRequested else { throw CancellationError() }
         guard let target = content.displays.first(where: { $0.displayID == display }) else {
@@ -94,6 +127,10 @@
     func stop() {
       guard destination != nil, !stopRequested else { return }
       stopRequested = true
+      if let discovering {
+        discovering(nil, CancellationError())
+        return
+      }
       waitForOutput()
       // A request during startCapture must wait for the stream to be running.
       if starting == nil { stopCapture() }

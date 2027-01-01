@@ -37,7 +37,7 @@ targetTemplates:
         MARKETING_VERSION: "0.1"
         CURRENT_PROJECT_VERSION: 7
         INFOPLIST_KEY_NSCameraUsageDescription: "Preview and record video into your EdiJoon media library."
-        INFOPLIST_KEY_NSMicrophoneUsageDescription: "Record voiceovers and sound for the clips you capture."
+        INFOPLIST_KEY_NSMicrophoneUsageDescription: "Record voiceovers and sound for camera or screen recordings. Microphone access is optional for playback."
         INFOPLIST_KEY_NSSpeechRecognitionUsageDescription: "Transcribe a selected recording into editable captions."
         ENABLE_HARDENED_RUNTIME: YES
 targets:
