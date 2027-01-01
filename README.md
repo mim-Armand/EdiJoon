@@ -1,6 +1,8 @@
 # EdiJoon
 
-EdiJoon is an open-source video and audio editor prototype for Mac, iPad and iPhone. The **Tandem** workspace pairs a large playhead view and reference monitor with OUT and IN previews, a layered timeline and a picture overview.
+EdiJoon is an open-source video and audio editor for Mac, iPad and iPhone. The **Tandem** workspace pairs a large playhead view and reference monitor with OUT and IN previews, a layered timeline and a picture overview.
+
+[Support](Docs/Support.md) · [Privacy Policy](Docs/Privacy.md)
 
 [Watch the selection demo](Design/TandemSelection.mp4) · [Video range on iPhone](Design/portrait/iphone-picture.png) · [Audio range on iPhone](Design/portrait/iphone-sound.png)
 
@@ -216,7 +218,7 @@ Projects that use audio fades need a version of EdiJoon that supports them. Keep
 | P, I | Pin reference, inspect the cut |
 | ⌘J | Open Joon |
 
-## Prototype scope
+## Sample project and editing limits
 
 *Passages* is the silent 23-second example with illustrated waveforms. Imported media uses decoded pictures and sound. The editor starts with the first picture and audio tracks of each source. The sample and audio-only projects start at 30 fps. The first two tracks accept linked clips. Projects support up to 32 tracks and 4,096 clips. The example can be saved and reopened. Export requires imported media. There is no hosted AI.
 
@@ -277,7 +279,9 @@ DEVELOPMENT_TEAM[sdk=iphoneos*] = YOUR_TEAM_ID
 
 If your team does not own EdiJoon’s registered bundle ID, add `PRODUCT_BUNDLE_IDENTIFIER[sdk=iphoneos*] = com.example.MyEdiJoon` to the same local file, using a unique identifier for your team.
 
-Open `EdiJoon.xcodeproj`, select `EdiJoon_iOS` and choose a connected device to run the app. To prepare a TestFlight build, increase `CURRENT_PROJECT_VERSION` in `project.yml` for each subsequent upload, regenerate with `xcodegen generate`, select Any iOS Device and choose Product → Archive. In Organizer, choose Distribute App → TestFlight Internal Only. Signing certificates and keys stay in your keychain.
+Open `EdiJoon.xcodeproj`, select `EdiJoon_iOS` and choose a connected device to run the app. For each subsequent upload, increase the platform’s `CURRENT_PROJECT_VERSION` in `project.yml`, regenerate with `xcodegen generate`, select Any iOS Device and choose Product → Archive.
+
+For a release candidate, choose Distribute App → App Store Connect in Organizer. Preserve the project’s build number and leave TestFlight Internal Only off so the same build can go through TestFlight and App Review. Use TestFlight Internal Only for builds intended exclusively for internal testing. Signing certificates and keys stay in your keychain. Verify the processed build and version in App Store Connect before selecting it for review.
 
 ### App icon artwork
 

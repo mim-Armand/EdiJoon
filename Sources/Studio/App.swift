@@ -66,6 +66,10 @@ extension FocusedValues {
         Button("Settings…") { monitor?.project(.settings) }.keyboardShortcut(",")
           .disabled(monitor == nil)
       }
+      CommandGroup(replacing: .help) {
+        Button("Support") { NSWorkspace.shared.open(EdiJoonLinks.support) }
+        Button("Privacy Policy") { NSWorkspace.shared.open(EdiJoonLinks.privacyPolicy) }
+      }
       // Route the standard editing shortcuts to the timeline only while its
       // window is focused. Text editors in sheets keep the system pasteboard.
       if let monitor, monitor.screen == .timeline {

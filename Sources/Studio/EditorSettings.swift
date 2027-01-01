@@ -1,5 +1,11 @@
 import SwiftUI
 
+enum EdiJoonLinks {
+  private static let docs = URL(string: "https://github.com/mim-Armand/EdiJoon/blob/main/Docs/")!
+  static let privacyPolicy = docs.appendingPathComponent("Privacy.md")
+  static let support = docs.appendingPathComponent("Support.md")
+}
+
 struct EditorSettings: View {
   @Environment(\.dismiss) private var dismiss
   @Environment(\.accessibilityReduceMotion) private var reducedMotion
@@ -72,6 +78,18 @@ struct EditorSettings: View {
           }
           .buttonStyle(.plain).foregroundStyle(design.focus)
           .disabled(enabled && intensity == 1).opacity(enabled && intensity == 1 ? 0.45 : 1)
+          VStack(alignment: .leading, spacing: 0) {
+            pageLink("Privacy Policy", destination: EdiJoonLinks.privacyPolicy)
+            Divider()
+            pageLink("Support", destination: EdiJoonLinks.support)
+            Text("These pages open on GitHub in English.")
+              .font(.callout).foregroundStyle(.secondary).fixedSize(
+                horizontal: false, vertical: true
+              )
+              .padding(.bottom, 12)
+          }
+          .padding(.horizontal, 16).padding(.top, 4)
+          .background(design.ink.opacity(0.055), in: .rect(cornerRadius: 16))
         }
         .animation(reducedMotion ? nil : .smooth(duration: 0.16), value: enabled)
         .padding(.horizontal, 22).padding(.bottom, 20)
@@ -85,6 +103,20 @@ struct EditorSettings: View {
       .presentationDetents([.height(760), .large])
       .presentationDragIndicator(.visible)
     #endif
+  }
+
+  private func pageLink(_ title: LocalizedStringKey, destination: URL) -> some View {
+    Link(destination: destination) {
+      HStack {
+        Text(title).fixedSize(horizontal: false, vertical: true)
+        Spacer()
+        Image(systemName: "arrow.up.forward.square").accessibilityHidden(true)
+      }
+      .font(.body.weight(.medium)).foregroundStyle(design.focus)
+      .frame(minHeight: 44).contentShape(.rect)
+    }
+    .buttonStyle(.plain)
+    .accessibilityHint("Opens in your browser")
   }
 }
 
