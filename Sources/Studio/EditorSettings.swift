@@ -116,6 +116,7 @@ struct EditorSettings: View {
       .frame(minHeight: 44).contentShape(.rect)
     }
     .buttonStyle(.plain)
+    .accessibilityHint("Opens in your browser")
   }
 }
 

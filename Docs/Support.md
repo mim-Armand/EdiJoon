@@ -10,13 +10,13 @@ The **Passages** sample uses illustrated waveforms. You can practice selecting, 
 2. Choose a recording with sound and press **Play**. If the timeline is silent, open **Tracks & sync** and check mute and solo settings. Check the levels in **Mixer**.
 3. Choose **Export**, check the range and audio settings, then save the file. On iPhone and iPad, choose **Files** if you prefer to skip Photos access.
 
-To find a tool mentioned below, open the grid next to Import and choose **Find a command**.
+Open **Editing tools** in an empty project or use the grid beside the import button on the timeline. Choose **Find a command** to look up a tool.
 
 ## Playback and recording
 
 **Using an audio interface on Mac?** EdiJoon follows your current sound output, even if the same interface has inputs. Playback and export work without microphone permission. If the meters move but you hear nothing, check the interface’s headphones, output level and monitor routing.
 
-**Recording a voiceover?** Move the playhead to the start of your narration. Choose **Voice & sound → Record voiceover → Record after 3 seconds**. Allow microphone access, record a short take and listen back. Add the take before leaving the panel.
+**Recording a voiceover?** Start with an empty project or your own imported media. The sample does not support voiceovers. Move the playhead to the start of your narration. Choose **Voice & sound → Record voiceover → Record after 3 seconds**. Allow microphone access, record a short take and listen back. Add the take before leaving the panel.
 
 **Recording video?** Open **Capture & proxies → Record to library**. Choose **Camera** or **Screen**. Turn on **Include microphone** only if you want microphone audio. On Mac, clear private windows and notifications from the selected display. The recording excludes system audio. On iPhone and iPad, screen recording covers EdiJoon and its sound.
 
