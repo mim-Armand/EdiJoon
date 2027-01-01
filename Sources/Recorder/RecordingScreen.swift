@@ -6,6 +6,7 @@ import ScreenCaptureKit
   private var stream: SCStream?
   private var output: SCRecordingOutput?
   private var stopRequested = false
+  private var stoppedBySystem = false
   private var completion: (@MainActor (Result<URL, Error>) -> Void)?
   private var earlyResult: Result<URL, Error>?
 
@@ -84,14 +85,14 @@ import ScreenCaptureKit
   }
 
   private func stopCapture() {
-    guard let stream else { return }
+    guard let stream, !stoppedBySystem else { return }
     stopRequested = true
     Task {
       do {
         try await stream.stopCapture()
         // The output delegate signals when the MP4 has finished writing.
       } catch {
-        if self.stream === stream { finish(.failure(error)) }
+        if self.stream === stream && !stoppedBySystem { finish(.failure(error)) }
       }
     }
   }
@@ -112,6 +113,7 @@ import ScreenCaptureKit
     output = nil
     destination = nil
     stopRequested = false
+    stoppedBySystem = false
     completion = nil
     earlyResult = nil
   }
@@ -137,9 +139,14 @@ extension RecordingScreen: SCStreamDelegate, SCRecordingOutputDelegate {
   nonisolated func stream(_ stream: SCStream, didStopWithError error: Error) {
     // Stopping from the menu bar is a normal finish. The MP4 can still
     // be flushing, so wait for the recording output delegate.
-    if (error as? SCStreamError)?.code == .userStopped { return }
     Task { @MainActor in
-      if self.stream === stream { finish(.failure(error)) }
+      guard self.stream === stream else { return }
+      if (error as? SCStreamError)?.code == .userStopped {
+        stoppedBySystem = true
+        stopRequested = true
+      } else {
+        finish(.failure(error))
+      }
     }
   }
 }
