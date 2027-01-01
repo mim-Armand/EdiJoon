@@ -50,41 +50,10 @@ targets:
   EdiJoon_macOS:
     templates: [Editor]
     platform: macOS
-    dependencies:
-      - target: Recorder
-        embed: true
-        link: false
-        codeSign: true
-        copy:
-          destination: wrapper
-          subpath: Contents/Helpers
     settings:
       base:
-        CURRENT_PROJECT_VERSION: &macBuild 11
+        CURRENT_PROJECT_VERSION: 12
+        INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.video
         CODE_SIGN_ENTITLEMENTS: Resources/EdiJoon-macOS.entitlements
+        ENABLE_APP_SANDBOX: YES
         ENABLE_DEBUG_DYLIB: NO
-  Recorder:
-    productName: EdiJoon Recorder
-    type: application
-    platform: macOS
-    configFiles:
-      Debug: Resources/Signing.xcconfig
-      Release: Resources/Signing.xcconfig
-    sources:
-      - Sources/Recorder
-      - Sources/Studio/MacRecordingProtocol.swift
-      - Sources/Studio/RecorderChannel.swift
-      - Sources/Studio/RecorderFrame.swift
-      - Sources/Studio/RecorderSocket.swift
-    settings:
-      base:
-        PRODUCT_NAME: EdiJoon Recorder
-        INFOPLIST_FILE: Resources/Recorder.plist
-        CODE_SIGN_ENTITLEMENTS: Resources/Recorder.entitlements
-        PRODUCT_BUNDLE_IDENTIFIER: com.github.mim-Armand.EdiJoon.Recorder
-        ENABLE_HARDENED_RUNTIME: YES
-        ENABLE_DEBUG_DYLIB: NO
-        SKIP_INSTALL: YES
-        SWIFT_VERSION: "5.0"
-        MARKETING_VERSION: "0.1"
-        CURRENT_PROJECT_VERSION: *macBuild

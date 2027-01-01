@@ -48,11 +48,9 @@ The Photos picker shares only the images and videos you select. EdiJoon stores a
 
 Files and Finder imports stay in place. Keep those source files available for linked projects and local drafts. Compatibility depends on the tracks and codecs AVFoundation can play and compose. Try H.264/AAC in MP4, MOV, or a PCM WAV file.
 
-Mac automation can start a fresh process with absolute paths.
+On Mac, open files through Finder or the file picker to grant EdiJoon access. Absolute paths passed to `--import` work only for files the app can already read.
 
-```sh
-./EdiJoon.app/Contents/MacOS/EdiJoon --import "$HOME/Movies/take.mov" "$HOME/Music/voice.wav"
-```
+If you’re moving from a local build that predates App Sandbox, choose **Save a Copy with Media…** in the older build first. Open that copy in the TestFlight app. The new app stores drafts and recordings in its container. Older drafts, takes and linked files outside the container may need to be opened or relinked.
 
 ## Editing tools
 
@@ -106,11 +104,11 @@ Refresh when you reconnect. If versions diverge, open a shared copy or deliberat
 
 ## Voice, sound and subtitles
 
-On Mac, only **Record after 3 seconds**, **Record camera** or **Record screen** can request the microphone. Camera and screen takes require **Include microphone**. Previewing the camera, enabling the toggle or opening Voiceover leaves the microphone off.
+On Mac, EdiJoon requests microphone access when you choose **Record after 3 seconds**, **Record camera** or **Record screen**. Camera and screen takes require **Include microphone**. Previewing the camera, enabling the toggle or opening Voiceover leaves the microphone off.
 
-Playback follows your Mac’s current sound output, including interfaces with both inputs and outputs. You can listen, view meters, process audio and export with sound without granting microphone access or switching devices. Install or move just **EdiJoon.app**. EdiJoon includes its recorder and starts it automatically for capture. If you used the previous two-app build, the new editor ignores the old standalone recorder.
+Playback follows your Mac’s current sound output, including interfaces with both inputs and outputs. On some combined USB interfaces macOS can show a microphone prompt when it first opens the output for playback. Playback uses only the output. Recording runs inside **EdiJoon.app**. The app no longer installs, launches or needs a separate recorder.
 
-Choose **Allow** when **EdiJoon Recorder** first asks for microphone access. macOS remembers that choice for voiceover, camera and screen takes across relaunches and updates signed with the same identity. If you previously denied access, change it in **System Settings → Privacy & Security → Microphone**. Camera and screen access have separate controls. If macOS asks you to reopen the recorder after granting screen access, return to EdiJoon and start the take again.
+Choose **Allow** when **EdiJoon** first asks for microphone access. If you previously granted access to **EdiJoon Recorder**, macOS may ask once for EdiJoon itself. macOS remembers that choice for voiceover, camera and screen takes across relaunches and updates signed with the same identity. If you previously denied access, change it in **System Settings → Privacy & Security → Microphone**. Camera and screen access have separate controls. If macOS asks you to reopen EdiJoon after granting screen access, relaunch it and start the take again.
 
 Place the playhead where the narration should start. In **Voice & sound → Record voiceover**, connect headphones if you want to hear yourself. Start the three-second countdown, watch the input meter, then stop and listen. You can discard a take and try again. Add the take before leaving the panel to keep it on a new audio track. Undo removes that edit in one step.
 
@@ -259,11 +257,13 @@ Scripts/build.sh render
 
 Set `EDIJOON_SCRATCH` to a reusable absolute build directory if desired. The bundle command produces one locally signed **EdiJoon.app**. Set `EDIJOON_BUNDLE_DIR` to publish it to another folder. The iOS command builds for Simulator. The render command writes Tandem screenshots to Design/Tandem. Local checks do not use GitHub Actions.
 
-For Mac playback and recording tests, use the Xcode app target or `Scripts/build.sh bundle`. The editor and its built-in recorder require hardened runtime and the same Apple signing team. Only the recorder has the audio input entitlement. The script selects a unique Apple Development identity. Set `EDIJOON_MAC_SIGN_IDENTITY` to a particular identity hash if necessary. Without a certificate, ad hoc builds support playback only. For Xcode, select the same development team and Apple Development certificate for both targets. The SwiftPM executable supports tests and rendering.
+### Mac signing and TestFlight
 
-The local Mac build embeds the signed recorder in `Contents/Helpers`. Running it directly there makes macOS check the editor’s microphone entitlement. To keep playback independent, EdiJoon runs a verified copy from its per-user cache on demand. It recreates that copy when needed and checks both processes against the signed build. No login item or manual setup is required.
+For Mac playback and recording tests, use the signed Xcode app target or `Scripts/build.sh bundle`. The script selects a unique Apple Development identity and verifies hardened runtime, sandbox, recording and file permissions. Set `EDIJOON_MAC_SIGN_IDENTITY` to a specific identity hash if necessary. Use the same team and bundle ID for each update. The SwiftPM executable supports tests and rendering.
 
-For live recording tests, copy only EdiJoon.app to an empty folder. Explicitly start a voiceover, grant microphone access and confirm the saved file contains audio. Relaunch and repeat with a camera and screen take, then replace EdiJoon.app with a new build signed with the same identity. Confirm no second microphone prompt. Verify that disabling **Include microphone** produces silent movies. To verify on a combined interface, start a fresh test build with microphone permission undecided. Play a movie to the end, measure levels and export with sound. Confirm that the output device stays selected and that microphone permission remains undecided. Camera preview and the microphone toggle should also leave permission undecided.
+To prepare a Mac TestFlight build, increment the Mac build number in `project.yml`, run `xcodegen generate`, select the EdiJoon_macOS scheme and archive for Any Mac. Validate the signed Mac App Store package before uploading it to the existing EdiJoon record. Keep the signing team in `Resources/Signing.local.xcconfig` with `DEVELOPMENT_TEAM[sdk=macosx*]` or select it locally in Xcode.
+
+For live recording tests, copy only EdiJoon.app to an empty folder. Explicitly start a voiceover, grant microphone access and confirm the saved file contains audio. Relaunch and repeat with a camera and screen take, then replace EdiJoon.app with a new build signed with the same identity. Confirm no second microphone prompt. Verify that disabling **Include microphone** produces silent movies. To verify on a combined interface, start a fresh test build with microphone permission undecided. Play a movie to the end, measure levels and export with sound. Confirm that the output device stays selected, check for a macOS prompt and verify that playback uses no input. Camera preview and the microphone toggle should also leave permission undecided.
 
 ### iPhone and iPad signing
 

@@ -424,10 +424,13 @@ struct VoiceoverPanel: View {
         Button("Discard and retake", role: .destructive) { take.discard() }
       }
       .onChange(of: phase) { _, new in if new == .background { take.stop() } }
-      .onReceive(NotificationCenter.default.publisher(for: .AVAudioEngineConfigurationChange)) {
-        _ in
-        if take.recording { take.stop() }
-      }
+      #if os(iOS)
+        // Mac RecordingVoice observes configuration changes on its own engine.
+        .onReceive(NotificationCenter.default.publisher(for: .AVAudioEngineConfigurationChange)) {
+          _ in
+          if take.recording { take.stop() }
+        }
+      #endif
       .onDisappear { take.discard() }
   }
   private var available: Bool {
