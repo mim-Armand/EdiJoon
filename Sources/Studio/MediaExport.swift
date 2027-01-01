@@ -217,6 +217,9 @@ private actor ExportWorker {
       if reader.status == .reading { reader.cancelReading() }
       if writer.status == .writing { writer.cancelWriting() }
     }
+    #if os(macOS)
+      if cut.audioMix != nil { try MacPreviewOutput.checkProcessing() }
+    #endif
     guard writer.startWriting() else { throw writer.error ?? ExportFailure.encoding }
     writer.startSession(atSourceTime: interval.start)
     guard reader.startReading() else { throw reader.error ?? ExportFailure.encoding }

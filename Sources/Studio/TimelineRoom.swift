@@ -465,7 +465,7 @@ struct TimelineRoom: View {
           return
         }
         if studio.imported {
-          if playback.player.currentItem == nil && !playback.preparing {
+          if !playback.hasPreparedMedia && !playback.preparing {
             await playback.prepare(studio) { skim.selection.value }
           } else {
             playback.play(studio, selection: skim.selection.value)
@@ -973,6 +973,9 @@ struct TimelineRoom: View {
       ) { toggle() }.keyboardShortcut(.space, modifiers: [])
       IconKey("forward.frame.fill", "Next frame", size: 14, hit: 35) { step(1) }.keyboardShortcut(
         .rightArrow, modifiers: [])
+      #if os(macOS)
+        if studio.imported { PreviewOutputMenu().padding(.leading, 6) }
+      #endif
     }
   }
   func step(_ by: Int) {

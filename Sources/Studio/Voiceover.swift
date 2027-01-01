@@ -124,17 +124,24 @@ private final class VoiceTakeWriter: Sendable {
     problem = nil
     countdown = 3
     work = Task {
-      guard await AVCaptureDevice.requestAccess(for: .audio) else {
-        countdown = nil
-        problem = VoiceoverFailure.permission.localizedDescription
-        return
-      }
       do {
+        #if os(macOS)
+          _ = try await RecordingMicrophone.authorize("")
+        #else
+          guard await AVCaptureDevice.requestAccess(for: .audio) else {
+            countdown = nil
+            problem = VoiceoverFailure.permission.localizedDescription
+            return
+          }
+        #endif
         for number in [3, 2, 1] {
           try Task.checkCancellation()
           countdown = number
           try await Task.sleep(for: .seconds(1))
         }
+        #if os(macOS)
+          try Task.checkCancellation()
+        #endif
         countdown = nil
         #if os(iOS)
           let session = AVAudioSession.sharedInstance()

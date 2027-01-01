@@ -52,4 +52,5 @@ targets:
     platform: macOS
     settings:
       base:
+        CURRENT_PROJECT_VERSION: 8
         CODE_SIGN_ENTITLEMENTS: Resources/EdiJoon-macOS.entitlements

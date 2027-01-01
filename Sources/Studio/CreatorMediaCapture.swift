@@ -38,10 +38,18 @@ struct CaptureStopBadge: View {
 }
 
 private enum CaptureFailure: LocalizedError {
-  case access, unavailable, interrupted, changed
+  case access, microphone, combinedCamera, unavailable, interrupted, changed
   var errorDescription: String? {
     switch self {
     case .access: String(localized: "Allow access in Privacy & Security to use this input.")
+    case .microphone:
+      String(
+        localized: "Allow microphone access for EdiJoon in Privacy & Security to record a take.")
+    case .combinedCamera:
+      String(
+        localized:
+          "This camera cannot preview video separately from its microphone. Choose a different camera."
+      )
     case .changed:
       String(localized: "Project changed. Open Record to library to recover this take.")
     case .unavailable:
@@ -50,6 +58,44 @@ private enum CaptureFailure: LocalizedError {
       String(localized: "Recording was interrupted. Check available storage and try again.")
     }
   }
+}
+
+/// A recording can carry an authorized microphone. Preview never needs one.
+/// nil means no microphone, while an empty device ID selects the system default.
+struct RecordingMicrophone: Sendable {
+  let deviceID: String
+  private init(_ deviceID: String) { self.deviceID = deviceID }
+
+  #if os(macOS)
+    @MainActor static func authorize(
+      _ selection: String?,
+      status: () -> AVAuthorizationStatus = { AVCaptureDevice.authorizationStatus(for: .audio) },
+      request: @MainActor () async -> Bool = { await AVCaptureDevice.requestAccess(for: .audio) }
+    ) async throws -> Self? {
+      try Task.checkCancellation()
+      guard let selection else { return nil }
+      switch status() {
+      case .authorized: break
+      case .notDetermined:
+        let allowed = await request()
+        try Task.checkCancellation()
+        guard allowed else { throw CaptureFailure.microphone }
+      default: throw CaptureFailure.microphone
+      }
+      return Self(selection)
+    }
+
+    /// Device names are only useful after opt-in and an existing grant. This
+    /// path must never prompt or construct a live capture input.
+    static func choices(
+      enabled: Bool,
+      status: () -> AVAuthorizationStatus = { AVCaptureDevice.authorizationStatus(for: .audio) },
+      discover: () -> [String: String]
+    ) -> [String: String] {
+      guard enabled, status() == .authorized else { return [:] }
+      return discover()
+    }
+  #endif
 }
 
 /// Only the UUID of a completed take is stored. Do not search the rest of the
@@ -177,11 +223,16 @@ private enum MediaInputs {
       deviceTypes: types, mediaType: .video, position: .unspecified
     ).devices
   }
-  static var microphones: [AVCaptureDevice] {
-    AVCaptureDevice.DiscoverySession(
-      deviceTypes: [.microphone, .external], mediaType: .audio, position: .unspecified
-    ).devices
-  }
+  #if os(macOS)
+    static func microphoneNames() -> [String: String] {
+      let devices = AVCaptureDevice.DiscoverySession(
+        deviceTypes: [.microphone, .external], mediaType: .audio, position: .unspecified
+      ).devices
+      var names: [String: String] = [:]
+      for device in devices { names[device.uniqueID] = device.localizedName }
+      return names
+    }
+  #endif
   #if os(iOS)
     static func setMic(_ id: String?) throws {
       guard let id else { return }
@@ -217,6 +268,7 @@ private enum MediaInputs {
   #if os(macOS)
     private var stream: SCStream?
     private var output: SCRecordingOutput?
+    private(set) var includesMicrophone = false
   #endif
 
   func begin(studio: Studio, microphone: String?, display: UInt32) async throws {
@@ -228,11 +280,14 @@ private enum MediaInputs {
     message = nil
     url = destination
     do {
-      if microphone != nil { try await MediaInputs.permission(.audio) }
-      try Task.checkCancellation()
       #if os(macOS)
+        let input = try await RecordingMicrophone.authorize(microphone)
+        try Task.checkCancellation()
+        guard studio.projectID == project else { throw CancellationError() }
         let content = try await SCShareableContent.excludingDesktopWindows(
           false, onScreenWindowsOnly: true)
+        try Task.checkCancellation()
+        guard studio.projectID == project else { throw CancellationError() }
         guard let target = content.displays.first(where: { $0.displayID == display }) else {
           throw CaptureFailure.unavailable
         }
@@ -244,8 +299,8 @@ private enum MediaInputs {
         config.height = max(2, Int(Double(target.height) * scale / 2) * 2)
         config.minimumFrameInterval = CMTime(value: 1, timescale: 30)
         config.capturesAudio = false
-        config.captureMicrophone = microphone != nil
-        if let microphone, !microphone.isEmpty { config.microphoneCaptureDeviceID = microphone }
+        config.captureMicrophone = input != nil
+        if let input, !input.deviceID.isEmpty { config.microphoneCaptureDeviceID = input.deviceID }
         let source = SCStream(filter: filter, configuration: config, delegate: self)
         let settings = SCRecordingOutputConfiguration()
         guard settings.availableOutputFileTypes.contains(.mp4) else {
@@ -257,9 +312,12 @@ private enum MediaInputs {
         try source.addRecordingOutput(output)
         self.output = output
         self.stream = source
+        includesMicrophone = input != nil
         try Task.checkCancellation()
         try await source.startCapture()
       #else
+        if microphone != nil { try await MediaInputs.permission(.audio) }
+        try Task.checkCancellation()
         let recorder = RPScreenRecorder.shared()
         guard recorder.isAvailable, !recorder.isRecording else { throw CaptureFailure.unavailable }
         try MediaInputs.setMic(microphone)
@@ -327,6 +385,7 @@ private enum MediaInputs {
     #if os(macOS)
       stream = nil
       output = nil
+      includesMicrophone = false
     #else
       if RPScreenRecorder.shared().delegate === self {
         RPScreenRecorder.shared().delegate = nil
@@ -380,9 +439,41 @@ private final class CameraFeed: NSObject, AVCaptureFileOutputRecordingDelegate, 
   private var coordinator: AVCaptureDevice.RotationCoordinator?
   private var completion: (@MainActor (Result<URL, Error>) -> Void)?
 
-  func prepare(camera: String, mic: String?) async throws {
+  #if os(macOS)
+    // Only mutate these properties on the camera queue. Keep the video input
+    // and preview layer running across takes, even if microphone setup fails.
+    private var audioInput: AVCaptureDeviceInput?
+    private var stopRequested = false
+
+    private func attach(_ microphone: RecordingMicrophone) throws {
+      let id = microphone.deviceID
+      let device = id.isEmpty ? AVCaptureDevice.default(for: .audio) : AVCaptureDevice(uniqueID: id)
+      guard let device, device.hasMediaType(.audio) else { throw CaptureFailure.unavailable }
+      let input = try AVCaptureDeviceInput(device: device)
+      guard session.canAddInput(input) else { throw CaptureFailure.unavailable }
+      session.beginConfiguration()
+      session.addInput(input)
+      audioInput = input
+      session.commitConfiguration()
+      guard output.connection(with: .audio)?.isEnabled == true else {
+        throw CaptureFailure.unavailable
+      }
+    }
+
+    private func detachMicrophone() {
+      guard let audioInput else { return }
+      session.beginConfiguration()
+      session.removeInput(audioInput)
+      self.audioInput = nil
+      session.commitConfiguration()
+    }
+  #endif
+
+  func prepare(camera: String, mic: String? = nil) async throws {
     try await MediaInputs.permission(.video)
-    if mic != nil { try await MediaInputs.permission(.audio) }
+    #if os(iOS)
+      if mic != nil { try await MediaInputs.permission(.audio) }
+    #endif
     try Task.checkCancellation()
     try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, Error>) in
       queue.async { [self] in
@@ -390,19 +481,19 @@ private final class CameraFeed: NSObject, AVCaptureFileOutputRecordingDelegate, 
           guard let camera = AVCaptureDevice(uniqueID: camera) else {
             throw CaptureFailure.unavailable
           }
-          let video = try AVCaptureDeviceInput(device: camera)
-          var inputs = [video]
-          if let mic {
-            #if os(macOS)
-              let device =
-                mic.isEmpty ? AVCaptureDevice.default(for: .audio) : AVCaptureDevice(uniqueID: mic)
-            #else
+          #if os(macOS)
+            // A combined input must not open an audio port in video preview.
+            guard !camera.hasMediaType(.audio) else { throw CaptureFailure.combinedCamera }
+            let inputs = [try AVCaptureDeviceInput(device: camera)]
+          #else
+            var inputs = [try AVCaptureDeviceInput(device: camera)]
+            if let mic {
               try MediaInputs.setMic(mic)
               let device = AVCaptureDevice.default(for: .audio)
-            #endif
-            guard let device else { throw CaptureFailure.unavailable }
-            inputs.append(try AVCaptureDeviceInput(device: device))
-          }
+              guard let device else { throw CaptureFailure.unavailable }
+              inputs.append(try AVCaptureDeviceInput(device: device))
+            }
+          #endif
           session.beginConfiguration()
           #if os(iOS)
             session.automaticallyConfiguresApplicationAudioSession = false
@@ -432,12 +523,30 @@ private final class CameraFeed: NSObject, AVCaptureFileOutputRecordingDelegate, 
     }
   }
 
-  func start(to url: URL, completion: @escaping @MainActor (Result<URL, Error>) -> Void) {
+  func start(
+    to url: URL, microphone: RecordingMicrophone? = nil,
+    completion: @escaping @MainActor (Result<URL, Error>) -> Void
+  ) {
     queue.async { [self] in
       guard session.isRunning, !output.isRecording else {
         Task { @MainActor in completion(.failure(CaptureFailure.unavailable)) }
         return
       }
+      #if os(macOS)
+        guard self.completion == nil else {
+          Task { @MainActor in completion(.failure(CaptureFailure.unavailable)) }
+          return
+        }
+        do {
+          if let microphone { try attach(microphone) }
+          guard session.isRunning else { throw CaptureFailure.unavailable }
+        } catch {
+          detachMicrophone()
+          Task { @MainActor in completion(.failure(error)) }
+          return
+        }
+        stopRequested = false
+      #endif
       self.completion = completion
       if let angle = coordinator?.videoRotationAngleForHorizonLevelCapture,
         let link = output.connection(with: .video),
@@ -451,21 +560,41 @@ private final class CameraFeed: NSObject, AVCaptureFileOutputRecordingDelegate, 
 
   func stop(close: Bool = false) {
     queue.async { [self] in
+      #if os(macOS)
+        stopRequested = true
+      #endif
       if output.isRecording { output.stopRecording() }
       if close {
         session.stopRunning()
         #if os(iOS)
           MediaInputs.releaseMic()
+        #else
+          detachMicrophone()
         #endif
       }
     }
   }
+
+  #if os(macOS)
+    // Stop may arrive before AVCaptureMovieFileOutput reports isRecording.
+    func fileOutput(
+      _ output: AVCaptureFileOutput, didStartRecordingTo fileURL: URL,
+      from connections: [AVCaptureConnection]
+    ) {
+      queue.async { [self] in
+        if stopRequested && self.output.isRecording { self.output.stopRecording() }
+      }
+    }
+  #endif
 
   func fileOutput(
     _ output: AVCaptureFileOutput, didFinishRecordingTo url: URL,
     from connections: [AVCaptureConnection], error: Error?
   ) {
     queue.async { [self] in
+      #if os(macOS)
+        detachMicrophone()
+      #endif
       let done = completion
       completion = nil
       let saved = (error as NSError?)?.userInfo[AVErrorRecordingSuccessfullyFinishedKey] as? Bool
@@ -531,28 +660,28 @@ struct MediaCapturePanel: View {
         Picker("Capture", selection: $mode) {
           Text("Camera").tag(0)
           Text("Screen").tag(1)
-        }.pickerStyle(.segmented)
+        }.pickerStyle(.segmented).disabled(feed != nil)
         if mode == 0 {
           Picker("Camera", selection: $camera) {
             if cameras.isEmpty { Text("No camera").tag("") }
             ForEach(cameras.keys.sorted(), id: \.self) { Text(cameras[$0] ?? "").tag($0) }
-          }
-        }
-        Toggle("Include microphone", isOn: $microphoneEnabled)
-        if microphoneEnabled {
-          Picker("Microphone", selection: $mic) {
-            Text("System default").tag("")
-            ForEach(microphones.keys.sorted(), id: \.self) { Text(microphones[$0] ?? "").tag($0) }
-          }
+          }.disabled(feed != nil)
         }
         #if os(macOS)
-          if mode == 1 {
-            Picker("Display", selection: $display) {
-              ForEach(displays.keys.sorted(), id: \.self) { Text(displays[$0] ?? "").tag($0) }
+          if mode == 1 && screen.recording {
+            LabeledContent("Microphone") { Text(screen.includesMicrophone ? "On" : "Off") }
+          } else {
+            microphoneOptions
+            if mode == 1 {
+              Picker("Display", selection: $display) {
+                ForEach(displays.keys.sorted(), id: \.self) { Text(displays[$0] ?? "").tag($0) }
+              }
             }
           }
+        #else
+          microphoneOptions.disabled(feed != nil)
         #endif
-      }.disabled(preparing != nil || feed != nil || recording || saving || screen.recording)
+      }.disabled(preparing != nil || recording || saving || screen.recording)
       if studio.clips.first?.media == nil && !studio.clips.isEmpty {
         Text("Saving your first take replaces the sample reel. Undo returns to the sample.")
           .foregroundStyle(.secondary)
@@ -586,7 +715,6 @@ struct MediaCapturePanel: View {
         camera =
           current.flatMap { cameras[$0] == nil ? nil : $0 } ?? cameras.keys.sorted().first ?? ""
         #if os(macOS)
-          for c in MediaInputs.microphones { microphones[c.uniqueID] = c.localizedName }
           for device in NSScreen.screens {
             if let id = device.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")]
               as? UInt32
@@ -599,7 +727,9 @@ struct MediaCapturePanel: View {
         if screen.recording { mode = 1 }
       }
       .onChange(of: microphoneEnabled) {
-        #if os(iOS)
+        #if os(macOS)
+          updateMicrophoneOptions()
+        #else
           if microphoneEnabled {
             do {
               let audio = AVAudioSession.sharedInstance()
@@ -626,6 +756,26 @@ struct MediaCapturePanel: View {
       }
   }
 
+  @ViewBuilder private var microphoneOptions: some View {
+    Toggle("Include microphone", isOn: $microphoneEnabled)
+      .accessibilityIdentifier("includeMicrophone")
+    if microphoneEnabled {
+      Picker("Microphone", selection: $mic) {
+        Text("System default").tag("")
+        ForEach(microphones.keys.sorted(), id: \.self) { Text(microphones[$0] ?? "").tag($0) }
+      }
+    }
+  }
+
+  #if os(macOS)
+    private func updateMicrophoneOptions() {
+      microphones = RecordingMicrophone.choices(
+        enabled: microphoneEnabled, discover: MediaInputs.microphoneNames)
+      guard microphoneEnabled else { return }
+      if microphones[mic] == nil { mic = "" }
+    }
+  #endif
+
   @ViewBuilder private var cameraControls: some View {
     Section {
       if let feed {
@@ -638,10 +788,11 @@ struct MediaCapturePanel: View {
           }.disabled(saving)
         } else {
           Button("Record camera", systemImage: "record.circle") { record() }
+            .disabled(preparing != nil)
           Button("Change inputs") {
             feed.stop(close: true)
             self.feed = nil
-          }
+          }.disabled(preparing != nil)
         }
       } else {
         Button("Preview input", systemImage: "video") {
@@ -651,7 +802,11 @@ struct MediaCapturePanel: View {
             let next = await Task.detached(priority: .userInitiated) { CameraFeed() }.value
             guard !Task.isCancelled else { return }
             do {
-              try await next.prepare(camera: camera, mic: microphoneEnabled ? mic : nil)
+              #if os(macOS)
+                try await next.prepare(camera: camera)
+              #else
+                try await next.prepare(camera: camera, mic: microphoneEnabled ? mic : nil)
+              #endif
               guard !Task.isCancelled else {
                 next.stop(close: true)
                 return
@@ -685,6 +840,8 @@ struct MediaCapturePanel: View {
                 throw CaptureFailure.unavailable
               }
               let config = SCStreamConfiguration()
+              config.capturesAudio = false
+              config.captureMicrophone = false
               config.width = 720
               config.height = 720 * target.height / max(1, target.width)
               preview = try await SCScreenshotManager.captureImage(
@@ -710,6 +867,9 @@ struct MediaCapturePanel: View {
             do {
               try await screen.begin(
                 studio: studio, microphone: microphoneEnabled ? mic : nil, display: display)
+              #if os(macOS)
+                if !Task.isCancelled { updateMicrophoneOptions() }
+              #endif
             } catch { message = error.localizedDescription }
           }
         }.disabled(preparing != nil)
@@ -723,13 +883,37 @@ struct MediaCapturePanel: View {
 
   private func record() {
     guard let feed else { return }
+    #if os(macOS)
+      guard preparing == nil, !recording, !saving else { return }
+      let project = studio.projectID
+      let selection = microphoneEnabled ? mic : nil
+      message = ""
+      preparing = Task {
+        defer { preparing = nil }
+        do {
+          let microphone = try await RecordingMicrophone.authorize(selection)
+          try Task.checkCancellation()
+          guard self.feed === feed, project == studio.projectID else { return }
+          startRecording(feed, microphone: microphone)
+          if microphone != nil { updateMicrophoneOptions() }
+        } catch is CancellationError {
+        } catch {
+          message = error.localizedDescription
+        }
+      }
+    #else
+      startRecording(feed)
+    #endif
+  }
+
+  private func startRecording(_ feed: CameraFeed, microphone: RecordingMicrophone? = nil) {
     do {
       let file = try CreatorFiles.newFile(
         ext: "mov", stem: "Camera \(Date.now.formatted(date:.abbreviated,time:.shortened))")
       let project = studio.projectID
       recording = true
       message = ""
-      feed.start(to: file) { result in
+      feed.start(to: file, microphone: microphone) { result in
         Task { @MainActor in
           defer {
             recording = false

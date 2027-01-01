@@ -32,7 +32,10 @@ private struct ProgramFeed: View {
         let feed = AVPlayerItem(asset: item.asset)
         feed.videoComposition = item.videoComposition
         monitor.isMuted = true
-        monitor.replaceCurrentItem(with: feed)
+        do { try PreviewOutput.attach(feed, to: monitor) } catch {
+          reset()
+          return
+        }
         defer { if monitor.currentItem === feed { reset() } }
         while !Task.isCancelled && playback.player.currentItem === item {
           if feed.status == .failed { return }

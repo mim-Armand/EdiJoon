@@ -6,7 +6,8 @@ struct MixerPanel: View {
   @State private var reader = MeterReader()
   @State private var window: MeterWindow?
   @State private var hold: [Int: AudioPeak] = [:]
-  @State private var unavailable = false
+  @State private var measurementIssue: String?
+  @State private var retry = 0
   @State private var lastBin: Int?
   @State private var error: String?
 
@@ -14,8 +15,9 @@ struct MixerPanel: View {
   private struct Key: Equatable {
     let playback: Studio.PlaybackKey
     let block: Int
+    let retry: Int
   }
-  private var key: Key { Key(playback: studio.playbackKey, block: bin / 60) }
+  private var key: Key { Key(playback: studio.playbackKey, block: bin / 60, retry: retry) }
 
   var body: some View {
     let levels = window?.key == studio.playbackKey ? window?.levels(at: bin) ?? [:] : [:]
@@ -34,8 +36,9 @@ struct MixerPanel: View {
       Form {
         if !studio.imported {
           Text("Import a recording to monitor audio. The sample reel is silent.")
-        } else if unavailable {
-          Label("Couldn’t measure these recordings.", systemImage: "exclamationmark.triangle")
+        } else if let measurementIssue {
+          Label(measurementIssue, systemImage: "exclamationmark.triangle")
+          Button("Retry") { retry &+= 1 }
         } else if window?.key != studio.playbackKey {
           ProgressView("Measuring levels")
         }
@@ -98,10 +101,17 @@ struct MixerPanel: View {
           studio.clips, key: request.playback, start: request.block * 60)
         guard !Task.isCancelled, key == request else { return }
         window = result
-        unavailable = false
+        measurementIssue = nil
         measure(result)
       } catch {
-        if !Task.isCancelled { unavailable = true }
+        guard !Task.isCancelled, key == request else { return }
+        window = nil
+        measurementIssue = String(localized: "Couldn’t measure these recordings.")
+        #if os(macOS)
+          if let issue = error as? AudioProcessingUnavailable {
+            measurementIssue = issue.localizedDescription
+          }
+        #endif
       }
     }
     .onChange(of: bin) {
