@@ -6,22 +6,28 @@
   /// One short-lived Unix socket per recorder launch. The UUID locates the
   /// socket. Only the kernel's peer identity authorizes either end to use it.
   enum RecorderSocket {
-    private static let editorID = "com.github.mim-Armand.EdiJoon"
+    static let editorID = "com.github.mim-Armand.EdiJoon"
     private static let helperID = editorID + ".Recorder"
 
-    /// The adjacent recorder is outside the editor's signed bundle. Check its
-    /// signature and sealed resources before handing its URL to Launch Services.
-    static func validateHelper(_ url: URL) throws {
+    static func embedded(in editor: URL) -> URL {
+      editor.appendingPathComponent("Contents/Helpers/EdiJoon Recorder.app", isDirectory: true)
+    }
+
+    /// Validate both the bundled source and the exact runtime copy. Read
+    /// the sealed plist directly so repairing a cache cannot reuse old metadata.
+    static func validateHelper(_ url: URL) throws -> Data {
       let helper = try hardenedBinary(url)
       let identity = try requirement(helperID)
       let flags = SecCSFlags(
         rawValue: kSecCSStrictValidate | kSecCSCheckAllArchitectures | kSecCSCheckNestedCode)
+      var info: CFDictionary?
       guard SecStaticCodeCheckValidity(helper.code, flags, identity) == errSecSuccess,
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String,
-        Bundle(url: url)?.object(forInfoDictionaryKey: "CFBundleVersion") as? String == version
-      else {
-        throw CocoaError(.fileReadNoPermission)
-      }
+        SecCodeCopySigningInformation(helper.code, [], &info) == errSecSuccess,
+        let plist = (info as? [String: Any])?[kSecCodeInfoPList as String] as? [String: Any],
+        plist["CFBundleVersion"] as? String == version
+      else { throw CocoaError(.fileReadNoPermission) }
+      return helper.hash
     }
 
     static func listen(id: UUID) throws -> Int32 {
@@ -44,7 +50,7 @@
       if let name = try? path(id) { unlink(name) }
     }
 
-    static func accept(_ listener: Int32, from helper: URL, pid: pid_t) throws -> Int32 {
+    static func accept(_ listener: Int32, from helperHash: Data, pid: pid_t) throws -> Int32 {
       let deadline = DispatchTime.now() + .seconds(6)
       while try readable(listener, until: deadline) {
         let fd = Darwin.accept(listener, nil, nil)
@@ -54,11 +60,16 @@
         }
         do {
           try configure(fd)
-          try verify(fd, pid: pid, bundle: helper, identifier: helperID)
+          try verify(fd, pid: pid, hash: helperHash, identifier: helperID)
           // Ensure the helper observes the accepted socket's owner even if
           // it connected before NSWorkspace's launch callback ran.
           var ready: UInt8 = 1
-          guard Darwin.send(fd, &ready, 1, 0) == 1 else { throw CocoaError(.fileWriteUnknown) }
+          // Wait for the recorder to authenticate this editor as well. If
+          // the app has been replaced since launch, fail before sending a command.
+          guard Darwin.send(fd, &ready, 1, 0) == 1,
+            try readable(fd, until: deadline),
+            Darwin.recv(fd, &ready, 1, 0) == 1, ready == 1
+          else { throw CocoaError(.fileReadNoPermission) }
           return fd
         } catch {
           Darwin.close(fd)
@@ -76,7 +87,17 @@
         guard result == 0, try readable(fd, until: .now() + .seconds(10)),
           Darwin.recv(fd, &ready, 1, 0) == 1, ready == 1
         else { throw CocoaError(.fileReadUnknown) }
-        try verify(fd, pid: pid, bundle: editor, identifier: editorID)
+        let expected = try hardenedBinary(editor)
+        try verify(fd, pid: pid, hash: expected.hash, identifier: editorID)
+        // Only serve an authenticated editor that embeds this exact recorder.
+        // A path or build number alone cannot establish that relationship.
+        let hash = try validateHelper(embedded(in: editor))
+        let identity = try requirement(helperID, hash: hash)
+        var own: SecCode?
+        guard SecCodeCopySelf([], &own) == errSecSuccess, let own,
+          SecCodeCheckValidity(own, [], identity) == errSecSuccess
+        else { throw CocoaError(.fileReadNoPermission) }
+        guard Darwin.send(fd, &ready, 1, 0) == 1 else { throw CocoaError(.fileWriteUnknown) }
         return fd
       } catch {
         Darwin.close(fd)
@@ -145,7 +166,7 @@
       }
     }
 
-    private static func verify(_ fd: Int32, pid: pid_t, bundle: URL, identifier: String) throws {
+    private static func verify(_ fd: Int32, pid: pid_t, hash: Data, identifier: String) throws {
       var uid: uid_t = 0
       var gid: gid_t = 0
       var peerPID: pid_t = 0
@@ -159,10 +180,9 @@
         tokenSize == MemoryLayout.size(ofValue: token)
       else { throw CocoaError(.fileReadNoPermission) }
 
-      // Recheck the live process, including its exact signed binary. The
-      // neighboring app may have changed since the prelaunch check.
-      let expected = try hardenedBinary(bundle)
-      let identity = try requirement(identifier, hash: expected.hash)
+      // Pin the live process to the expected binary, never to a fresh
+      // lookup of the mutable cache path after launch.
+      let identity = try requirement(identifier, hash: hash)
       var peer: SecCode?
       let audit = withUnsafeBytes(of: token) { Data($0) }
       let attributes = [kSecGuestAttributeAudit as String: audit] as CFDictionary
