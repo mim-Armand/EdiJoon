@@ -23,7 +23,7 @@ enum MediaExport {
   static func write(
     _ sourceClips: [Clip], format: VideoFormat?, to url: URL,
     options requested: ExportOptions? = nil, range: Range<Int>? = nil,
-    master: MasterProfile? = nil, graphicsOnly: Bool = false,
+    master: MasterProfile? = nil, graphicsOnly: Bool = false, compactAudioRange: CMTimeRange? = nil,
     progress: @escaping @Sendable (Double) async -> Void
   ) async throws {
     try Task.checkCancellation()
@@ -68,7 +68,8 @@ enum MediaExport {
       video.colorPrimaries = AVVideoColorPrimaries_ITU_R_709_2
       video.colorTransferFunction = AVVideoTransferFunction_ITU_R_709_2
       video.colorYCbCrMatrix = AVVideoYCbCrMatrix_ITU_R_709_2
-      cut = MediaComposition(asset: cut.asset, videoComposition: video, audioMix: cut.audioMix)
+      cut = MediaComposition(
+        asset: cut.asset, videoComposition: video, audioMix: cut.audioMix, audioPlan: cut.audioPlan)
     }
     guard movie == (cut.videoComposition != nil) else { throw ExportFailure.format }
     let rate = format?.rate ?? clips.first?.rate ?? .standard
@@ -85,7 +86,8 @@ enum MediaExport {
         throw ExportFailure.format
       }
       video.frameDuration = options.cadence.rate(rate).frameDuration
-      cut = MediaComposition(asset: cut.asset, videoComposition: video, audioMix: cut.audioMix)
+      cut = MediaComposition(
+        asset: cut.asset, videoComposition: video, audioMix: cut.audioMix, audioPlan: cut.audioPlan)
     }
     let times = range.map {
       CMTimeRange(start: rate.time($0.lowerBound), end: rate.time($0.upperBound))
@@ -94,7 +96,8 @@ enum MediaExport {
       try await PNGSequence.write(cut, to: temporary, times: times, progress: progress)
     } else {
       try await ExportWorker().encode(
-        cut, to: temporary, options: options, times: times, master: master, progress: progress)
+        cut, to: temporary, options: options, times: times, master: master,
+        compactAudioRange: compactAudioRange, progress: progress)
       try Task.checkCancellation()
       try await verify(temporary, against: cut, times: times, options: options, master: master)
     }
@@ -155,20 +158,18 @@ private actor ExportWorker {
   nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
 
   private struct Stream {
-    let output: AVAssetReaderOutput
+    let output: CompositionSamples
     let input: AVAssetWriterInput
     var finished = false
   }
 
   func encode(
     _ cut: MediaComposition, to url: URL, options: ExportOptions, times: CMTimeRange?,
-    master: MasterProfile?,
+    master: MasterProfile?, compactAudioRange: CMTimeRange?,
     progress: @escaping @Sendable (Double) async -> Void
   ) async throws {
     let full = try await cut.asset.load(.duration)
     let interval = times ?? CMTimeRange(start: .zero, duration: full)
-    let reader = try AVAssetReader(asset: cut.asset)
-    reader.timeRange = interval
     let writer = try AVAssetWriter(outputURL: url, fileType: options.container.fileType)
     writer.directoryForTemporaryFiles = url.deletingLastPathComponent()
     var streams: [Stream] = []
@@ -183,49 +184,49 @@ private actor ExportWorker {
       output.videoComposition = video
       let input = try videoInput(for: video, writer: writer, options: options, master: master)
       writer.movieTimeScale = input.mediaTimeScale
-      streams.append(Stream(output: output, input: input))
+      streams.append(Stream(output: .native(output), input: input))
     }
-    if let mix = cut.audioMix {
+    if cut.audioMix != nil {
       let tracks = try await cut.asset.loadTracks(withMediaType: .audio)
-      // Leave the mix at its native rate. The writer performs the final
-      // conversion, including the converter tail at the range boundary.
-      let output = AVAssetReaderAudioMixOutput(
-        audioTracks: tracks,
-        audioSettings: [
-          AVFormatIDKey: kAudioFormatLinearPCM,
-          AVNumberOfChannelsKey: 2, AVLinearPCMBitDepthKey: 32, AVLinearPCMIsFloatKey: true,
-          AVLinearPCMIsBigEndianKey: false, AVLinearPCMIsNonInterleaved: false,
-        ])
-      output.audioMix = mix
+      // A compact copy already selected file decoding. Keep its narrower
+      // source bounds even if the output device changes during preparation.
+      let compact: CompositionSamples?
+      #if os(macOS)
+        compact = try compactAudioRange.map { .offline(try OfflineAudio(mix: cut, range: $0)) }
+      #else
+        compact = nil
+      #endif
+      // The writer converts native-rate mixes or 48 kHz file mixes to the
+      // requested rate, including the converter tail at the range boundary.
+      let output = try compact ?? CompositionSamples.audio(
+        cut, tracks: tracks, range: interval, sampleRate: nil)
       let settings = options.audioSettings(master: master)
       guard writer.canApply(outputSettings: settings, forMediaType: .audio)
       else { throw ExportFailure.format }
       let input = AVAssetWriterInput(mediaType: .audio, outputSettings: settings)
       streams.append(Stream(output: output, input: input))
     }
+    let reader = try CompositionSamples.reader(
+      for: streams.map(\.output), asset: cut.asset, range: interval, failure: ExportFailure.format)
     for stream in streams {
-      guard reader.canAdd(stream.output), writer.canAdd(stream.input) else {
-        throw ExportFailure.format
-      }
-      stream.output.alwaysCopiesSampleData = false
-      reader.add(stream.output)
+      guard writer.canAdd(stream.input) else { throw ExportFailure.format }
       writer.add(stream.input)
     }
 
     try Task.checkCancellation()
     defer {
-      if reader.status == .reading { reader.cancelReading() }
+      if let reader, reader.status == .reading { reader.cancelReading() }
       if writer.status == .writing { writer.cancelWriting() }
     }
     guard writer.startWriting() else { throw writer.error ?? ExportFailure.encoding }
     writer.startSession(atSourceTime: interval.start)
-    guard reader.startReading() else { throw reader.error ?? ExportFailure.encoding }
+    if let reader, !reader.startReading() { throw reader.error ?? ExportFailure.encoding }
 
     var lastReport = ContinuousClock.now
     var lastSample = 0.0
     while !streams.allSatisfy(\.finished) {
       try Task.checkCancellation()
-      if reader.status == .failed { throw reader.error ?? ExportFailure.encoding }
+      if let reader, reader.status == .failed { throw reader.error ?? ExportFailure.encoding }
       guard writer.status == .writing else { throw writer.error ?? ExportFailure.encoding }
       var advanced = false
       for i in streams.indices
@@ -233,8 +234,8 @@ private actor ExportWorker {
         advanced = true
         let stream = streams[i]
         try autoreleasepool {
-          guard let sample = stream.output.copyNextSampleBuffer() else {
-            if let error = reader.error { throw error }
+          guard let sample = try stream.output.next() else {
+            if let error = reader?.error { throw error }
             stream.input.markAsFinished()
             streams[i].finished = true
             return
@@ -250,7 +251,7 @@ private actor ExportWorker {
       if !advanced { try await Task.sleep(for: .milliseconds(2)) }
     }
     try Task.checkCancellation()
-    guard reader.status == .completed else { throw reader.error ?? ExportFailure.encoding }
+    if let reader, reader.status != .completed { throw reader.error ?? ExportFailure.encoding }
     writer.endSession(atSourceTime: interval.end)
     await writer.finishWriting()
     guard writer.status == .completed else { throw writer.error ?? ExportFailure.encoding }

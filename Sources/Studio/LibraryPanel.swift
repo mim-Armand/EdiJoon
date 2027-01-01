@@ -385,10 +385,13 @@ private struct SourcePanel: View {
     }
     let item = AVPlayerItem(asset: source.asset)
     item.forwardPlaybackEndTime = studio.rate.time(last + 1)
-    let next = AVPlayer(playerItem: item)
-    next.seek(to: studio.rate.time(first), toleranceBefore: .zero, toleranceAfter: .zero)
-    player = next
-    next.play()
+    do {
+      let next = try PreviewOutput.player(for: item, hasAudio: source.hasAudio)
+      problem = ""
+      next.seek(to: studio.rate.time(first), toleranceBefore: .zero, toleranceAfter: .zero)
+      player = next
+      next.play()
+    } catch { problem = error.localizedDescription }
   }
 }
 

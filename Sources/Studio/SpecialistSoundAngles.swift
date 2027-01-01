@@ -534,7 +534,9 @@ private struct AngleSwitcher: View {
         guard !Task.isCancelled else { return }
         player.play()
         while !Task.isCancelled {
-          if player.status == .failed || player.currentItem?.status == .failed {
+          if player.currentItem == nil || player.status == .failed
+            || player.currentItem?.status == .failed
+          {
             issue = "Couldn’t play the sound source."
             stop()
             break
@@ -553,17 +555,17 @@ private struct AngleSwitcher: View {
 
   private func play() {
     guard let sound = assembly.sources[assembly.sound] else { return }
-    #if os(iOS)
-      do { try AVAudioSession.sharedInstance().prepareEditorPlayback() } catch {
-        issue = error.localizedDescription
-        return
-      }
-    #endif
-    if cursor >= last { cursor = 0 }
-    preview = nil
-    let item = AVPlayerItem(asset: sound.asset)
-    item.forwardPlaybackEndTime = assembly.rate.time(assembly.interval.upperBound)
-    player = AVPlayer(playerItem: item)
+    do {
+      #if os(iOS)
+        try AVAudioSession.sharedInstance().prepareEditorPlayback()
+      #endif
+      let item = AVPlayerItem(asset: sound.asset)
+      item.forwardPlaybackEndTime = assembly.rate.time(assembly.interval.upperBound)
+      player = try PreviewOutput.player(for: item, hasAudio: sound.hasAudio)
+      if cursor >= last { cursor = 0 }
+      preview = nil
+      issue = ""
+    } catch { issue = error.localizedDescription }
   }
 
   private func stop() {

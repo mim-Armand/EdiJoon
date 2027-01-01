@@ -75,29 +75,20 @@ actor MeterReader {
     let duration = try await mix.asset.load(.duration)
     guard start < duration else { return [] }
     try Task.checkCancellation()
-    let reader = try AVAssetReader(asset: mix.asset)
-    reader.timeRange = CMTimeRange(
+    let interval = CMTimeRange(
       start: start, end: min(duration, start + CMTime(value: 3, timescale: 1)))
-    let output = AVAssetReaderAudioMixOutput(
-      audioTracks: tracks,
-      audioSettings: [
-        AVFormatIDKey: kAudioFormatLinearPCM, AVNumberOfChannelsKey: 2, AVSampleRateKey: 48_000,
-        AVLinearPCMBitDepthKey: 32, AVLinearPCMIsFloatKey: true,
-        AVLinearPCMIsBigEndianKey: false, AVLinearPCMIsNonInterleaved: false,
-      ])
-    output.audioMix = mix.audioMix
-    output.alwaysCopiesSampleData = false
-    guard reader.canAdd(output) else { throw CocoaError(.fileReadCorruptFile) }
-    reader.add(output)
-    guard reader.startReading() else { throw reader.error ?? CocoaError(.fileReadCorruptFile) }
-    defer { if reader.status == .reading { reader.cancelReading() } }
+    let output = try CompositionSamples.audio(mix, tracks: tracks, range: interval)
+    let reader = try CompositionSamples.reader(
+      for: [output], asset: mix.asset, range: interval, failure: CocoaError(.fileReadCorruptFile))
+    if let reader, !reader.startReading() { throw reader.error ?? CocoaError(.fileReadCorruptFile) }
+    defer { if let reader, reader.status == .reading { reader.cancelReading() } }
 
     var bins = [AudioPeak](repeating: .init(), count: 3 * MeterWindow.binsPerSecond)
     let stride = 48_000 / MeterWindow.binsPerSecond
     while true {
       try Task.checkCancellation()
       let more = try autoreleasepool {
-        guard let sample = output.copyNextSampleBuffer() else { return false }
+        guard let sample = try output.next() else { return false }
         let pts = sample.presentationTimeStamp - start
         guard pts.isNumeric else { throw CocoaError(.fileReadCorruptFile) }
         let offset = Int(pts.convertScale(48_000, method: .roundHalfAwayFromZero).value)
@@ -124,7 +115,7 @@ actor MeterReader {
       }
       if !more { break }
     }
-    guard reader.status == .completed else {
+    if let reader, reader.status != .completed {
       throw reader.error ?? CocoaError(.fileReadCorruptFile)
     }
     return bins

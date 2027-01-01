@@ -84,6 +84,65 @@ struct MixAnalyzerState {
   }
 }
 
+/// Video and native mixes share one AVAssetReader. The file mixer produces
+/// timeline-stamped PCM itself, including when there is no video to read.
+enum CompositionSamples {
+  case native(AVAssetReaderOutput)
+  #if os(macOS)
+    case offline(OfflineAudio)
+  #endif
+
+  static func audio(
+    _ mix: MediaComposition, tracks: [AVAssetTrack], range: CMTimeRange, sampleRate: Int? = 48_000
+  ) throws -> Self {
+    #if os(macOS)
+      if PreviewOutput.requiresOfflineAudio {
+        return .offline(try OfflineAudio(mix: mix, range: range))
+      }
+    #endif
+    var settings: [String: Any] = [
+      AVFormatIDKey: kAudioFormatLinearPCM, AVNumberOfChannelsKey: 2,
+      AVLinearPCMBitDepthKey: 32, AVLinearPCMIsFloatKey: true, AVLinearPCMIsBigEndianKey: false,
+      AVLinearPCMIsNonInterleaved: false,
+    ]
+    if let sampleRate { settings[AVSampleRateKey] = sampleRate }
+    let output = AVAssetReaderAudioMixOutput(audioTracks: tracks, audioSettings: settings)
+    output.audioMix = mix.audioMix
+    return .native(output)
+  }
+
+  static func reader(
+    for sources: [Self], asset: AVAsset, range: CMTimeRange, failure: Error
+  ) throws -> AVAssetReader? {
+    let outputs = sources.compactMap { source -> AVAssetReaderOutput? in
+      switch source {
+      case .native(let output): return output
+      #if os(macOS)
+        case .offline: return nil
+      #endif
+      }
+    }
+    guard !outputs.isEmpty else { return nil }
+    let reader = try AVAssetReader(asset: asset)
+    reader.timeRange = range
+    for output in outputs {
+      guard reader.canAdd(output) else { throw failure }
+      output.alwaysCopiesSampleData = false
+      reader.add(output)
+    }
+    return reader
+  }
+
+  func next() throws -> CMSampleBuffer? {
+    switch self {
+    case .native(let output): return output.copyNextSampleBuffer()
+    #if os(macOS)
+      case .offline(let audio): return try audio.next()
+    #endif
+    }
+  }
+}
+
 actor MixAnalyzer {
   private nonisolated let queue = DispatchSerialQueue(
     label: "EdiJoon.mix.analysis", qos: .userInitiated)
@@ -100,28 +159,19 @@ actor MixAnalyzer {
     let end = min(
       total, CMTime(seconds: range?.upperBound ?? total.seconds, preferredTimescale: 48000))
     guard end > start else { throw CocoaError(.fileReadCorruptFile) }
-    let reader = try AVAssetReader(asset: built.asset)
-    reader.timeRange = CMTimeRange(start: start, end: end)
-    let output = AVAssetReaderAudioMixOutput(
-      audioTracks: tracks,
-      audioSettings: [
-        AVFormatIDKey: kAudioFormatLinearPCM, AVNumberOfChannelsKey: 2, AVSampleRateKey: 48000,
-        AVLinearPCMBitDepthKey: 32, AVLinearPCMIsFloatKey: true, AVLinearPCMIsBigEndianKey: false,
-        AVLinearPCMIsNonInterleaved: false,
-      ])
-    output.audioMix = built.audioMix
-    output.alwaysCopiesSampleData = false
-    guard reader.canAdd(output) else { throw CocoaError(.fileReadUnknown) }
-    reader.add(output)
-    guard reader.startReading() else { throw reader.error ?? CocoaError(.fileReadUnknown) }
-    defer { if reader.status == .reading { reader.cancelReading() } }
+    let interval = CMTimeRange(start: start, end: end)
+    let output = try CompositionSamples.audio(built, tracks: tracks, range: interval)
+    let reader = try CompositionSamples.reader(
+      for: [output], asset: built.asset, range: interval, failure: CocoaError(.fileReadUnknown))
+    if let reader, !reader.startReading() { throw reader.error ?? CocoaError(.fileReadUnknown) }
+    defer { if let reader, reader.status == .reading { reader.cancelReading() } }
     var state = MixAnalyzerState()
     var completed = 0
     var last = ContinuousClock.now
     while true {
       try Task.checkCancellation()
       let more = try autoreleasepool {
-        guard let sample = output.copyNextSampleBuffer() else { return false }
+        guard let sample = try output.next() else { return false }
         let pts = sample.presentationTimeStamp
         guard pts.isNumeric else { throw CocoaError(.fileReadCorruptFile) }
         let offset = Int(((pts - start).seconds * 48000).rounded())
@@ -151,7 +201,7 @@ actor MixAnalyzer {
         last = .now
       }
     }
-    guard reader.status == .completed else { throw reader.error ?? CocoaError(.fileReadUnknown) }
+    if let reader, reader.status != .completed { throw reader.error ?? CocoaError(.fileReadUnknown) }
     return state.finish()
   }
 }

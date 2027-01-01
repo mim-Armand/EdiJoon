@@ -1,6 +1,7 @@
 #if os(macOS)
   import AVFoundation
   import Foundation
+  import ScreenCaptureKit
   import Testing
   @testable import StudioApp
 
@@ -37,10 +38,10 @@
     var finish: (() -> Void)?
 
     func start(
-      to url: URL, display: UInt32, microphone: String?,
+      to url: URL, display: UInt32, authorizeMicrophone: MacRecording.AuthorizeMicrophone,
       completion: @escaping MacRecording.Completion
     ) async throws {
-      self.microphone = microphone
+      microphone = try await authorizeMicrophone()?.deviceID
       if display == 44 {
         completion(.success(url))
       } else {
@@ -101,6 +102,62 @@
   }
 
   @Suite(.timeLimit(.minutes(1))) @MainActor struct MacRecorderTests {
+    @Test(arguments: [true, false])
+    func deniedOrMissingDisplaySkipsMicrophoneAndAllowsRetry(denied: Bool) async throws {
+      try await withRecorder { _, session in
+        let screen = RecordingScreen { reply in
+          if denied {
+            let error = NSError(
+              domain: SCStreamError.errorDomain, code: SCStreamError.Code.userDeclined.rawValue)
+            reply(nil, error)
+          } else {
+            reply([], nil)
+          }
+        }
+        var firstAttempt = true
+        let recorder = MacRecorder(
+          media: session.media,
+          makeScreen: {
+            if !firstAttempt { return session.screen }
+            firstAttempt = false
+            return screen
+          })
+        let file = try session.file("Screen.mp4")
+        var requests = 0
+        let authorize: MacRecording.AuthorizeMicrophone = {
+          requests += 1
+          return try await RecordingMicrophone.authorize(
+            "selected", status: { .notDetermined }, request: { true })
+        }
+        do {
+          try await recorder.screen(to: file, display: 44, authorizeMicrophone: authorize) { _ in
+            Issue.record("Unexpected completion after failed display discovery")
+          }
+          Issue.record("Unexpected start without a display")
+        } catch {
+          if denied {
+            #expect(
+              error.localizedDescription
+                == String(
+                  localized:
+                    "Allow EdiJoon in Privacy & Security → Screen & System Audio Recording, then reopen EdiJoon and try again."
+                ))
+          } else {
+            #expect(error is RecordingScreen.DisplayUnavailable)
+          }
+        }
+        #expect(requests == 0)
+        #expect(!FileManager.default.fileExists(atPath: file.path))
+        var result: Result<URL, Error>?
+        try await recorder.screen(to: file, display: 44, authorizeMicrophone: authorize) {
+          result = $0
+        }
+        #expect(requests == 1)
+        #expect(session.screen.microphone == "selected")
+        #expect(try result?.get() == file)
+      }
+    }
+
     @Test func dismissalStopsPendingScreenAccessBeforeItCanRecord() async throws {
       try await withRecorder { _, session in
         let waiting = AsyncStream<RecordingScreen.DiscoveryReply>.makeStream()
@@ -108,7 +165,13 @@
         let recorder = MacRecorder(media: session.media, makeScreen: { screen })
         let file = try session.file("Screen.mp4")
         let task = Task {
-          try await recorder.screen(to: file, display: 43, microphone: nil) { _ in
+          try await recorder.screen(
+            to: file, display: 43,
+            authorizeMicrophone: {
+              Issue.record("Requested microphone access before discovery finished")
+              return nil
+            }
+          ) { _ in
             Issue.record("Unexpected take after dismissal")
           }
         }

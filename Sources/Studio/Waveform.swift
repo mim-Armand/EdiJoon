@@ -117,9 +117,22 @@ actor WaveformReader {
         try await readFile(url, track: track, rate: rate, peaks: &peaks)
       } catch {
         try Task.checkCancellation()
-        // Discard partial peaks before retrying movie codecs that require the asset reader.
+        // Discard partial peaks before retrying. Avoid a duplex queue if the
+        // container needs to be unpacked while permission is undecided.
         peaks = [Float](repeating: 0, count: count)
-        try readTrack(asset, track: track, rate: rate, peaks: &peaks)
+        if PreviewOutput.requiresOfflineAudio {
+          let file = FileManager.default.temporaryDirectory.appendingPathComponent(
+            UUID().uuidString + ".mov")
+          defer { try? FileManager.default.removeItem(at: file) }
+          try await OfflineAudio.isolate(track, to: file)
+          let audio = AVURLAsset(url: file, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
+          guard let isolated = try await audio.loadTracks(withMediaType: .audio).first else {
+            throw Failure.noAudio
+          }
+          try await readFile(file, track: isolated, rate: rate, peaks: &peaks)
+        } else {
+          try readTrack(asset, track: track, rate: rate, peaks: &peaks)
+        }
       }
     #else
       try readTrack(asset, track: track, rate: rate, peaks: &peaks)

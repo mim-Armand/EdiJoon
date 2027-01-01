@@ -3,6 +3,7 @@
 
   enum MacRecording {
     typealias Completion = @MainActor (Result<URL, Error>) -> Void
+    typealias AuthorizeMicrophone = @MainActor () async throws -> RecordingMicrophone?
 
     @MainActor protocol Camera: AnyObject {
       var previewLayer: AVCaptureVideoPreviewLayer { get }
@@ -17,7 +18,8 @@
 
     @MainActor protocol Screen: AnyObject {
       func start(
-        to url: URL, display: UInt32, microphone: String?, completion: @escaping Completion
+        to url: URL, display: UInt32, authorizeMicrophone: AuthorizeMicrophone,
+        completion: @escaping Completion
       ) async throws
       func stop()
     }

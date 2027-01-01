@@ -175,6 +175,37 @@ private func toneFrequency(_ source: MediaSource) async throws -> Double {
   }
 }
 
+@Test func retimeRoundedFourTimesSpeedKeepsAudioOnTheShortenedClock() async throws {
+  let studio = Studio(independent: true)
+  try studio.importMedia([try await MediaFixtures.movie()])
+  var trimmed = studio.clip
+  trimmed.duration = trimmed.rate.time(29).seconds
+  let plan = PictureRetime(speed: 4, preservePitch: false)
+  let url = generatedURL()
+  defer { try? FileManager.default.removeItem(at: url) }
+  let result = try await PictureRetimer().write(trimmed, plan: plan, to: url) { _ in }
+  #expect(result.hasAudio)
+  #expect(abs(result.duration - trimmed.rate.time(7).seconds) < 0.002)
+}
+
+@Test func retimeRampCoversBothVarispeedLimits() async throws {
+  let studio = Studio(independent: true)
+  try studio.importMedia([try await MediaFixtures.movie()])
+  let plan = PictureRetime(
+    preservePitch: false,
+    ramp: SpeedRamp(points: [
+      .init(x: 0, speed: 0.25), .init(x: 0.2, speed: 0.25),
+      .init(x: 0.5, speed: 4), .init(x: 1, speed: 4),
+    ]))
+  let url = generatedURL()
+  defer { try? FileManager.default.removeItem(at: url) }
+  let result = try await PictureRetimer().write(studio.clip, plan: plan, to: url) { _ in }
+  #expect(result.hasAudio)
+  #expect(
+    abs(result.duration - studio.clip.rate.time(plan.outputFrames(for: studio.clip)).seconds)
+      < 0.002)
+}
+
 @Test func retimeHonorsTrimAndFractionalClock() async throws {
   let rate = FrameRate(numerator: 30000, denominator: 1001)
   let media = try await MediaFixtures.movie()

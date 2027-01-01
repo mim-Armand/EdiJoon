@@ -46,7 +46,7 @@ import SwiftUI
   func reset() {
     generation &+= 1
     pause()
-    player.replaceCurrentItem(with: nil)
+    PreviewOutput.detach(player)
     pendingItem = nil
     preview = nil
     revision = nil
@@ -119,7 +119,12 @@ import SwiftUI
       studio.revision == revision
     else { return }
     if let pendingItem {
-      player.replaceCurrentItem(with: pendingItem)
+      do {
+        try PreviewOutput.attach(pendingItem, to: player)
+      } catch {
+        fail(studio, error.localizedDescription)
+        return
+      }
       self.pendingItem = nil
     }
     guard let item = player.currentItem else { return }

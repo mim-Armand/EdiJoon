@@ -139,8 +139,8 @@ struct ComparePanel: View {
   }
   private func open() {
     stop()
-    first.replaceCurrentItem(with: nil)
-    second.replaceCurrentItem(with: nil)
+    PreviewOutput.detach(first)
+    PreviewOutput.detach(second)
     comparison = nil
     version = nil
     guard let id = choice else { return }
@@ -166,9 +166,9 @@ struct ComparePanel: View {
           let a = try await CreatorRender.item(for: studio.clips, format: studio.format)
           let b = try await CreatorRender.item(for: pair.right.clips, format: pair.right.format)
           try Task.checkCancellation()
-          first.replaceCurrentItem(with: a)
-          second.replaceCurrentItem(with: b)
           second.isMuted = true
+          try PreviewOutput.attach(a, to: first)
+          try PreviewOutput.attach(b, to: second)
           first.automaticallyWaitsToMinimizeStalling = false
           second.automaticallyWaitsToMinimizeStalling = false
         }

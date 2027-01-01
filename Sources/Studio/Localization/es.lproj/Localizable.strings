@@ -1307,3 +1307,7 @@
 
 "This camera cannot preview video separately from its microphone. Choose a different camera." = "Esta cámara no permite ver una vista previa sin activar su micrófono. Elige otra cámara.";
 "The first take uses the system microphone. You can choose another after allowing access when you record." = "La primera toma usa el micrófono del sistema. Podrás elegir otro tras permitir el acceso al grabar.";
+"The audio output is unavailable. Reconnect the device and try playback again." = "La salida de audio no está disponible. Vuelve a conectar el dispositivo e intenta reproducir de nuevo.";
+"Couldn’t decode this audio offline. Convert it to WAV or AIFF and try again." = "No se pudo decodificar este audio sin conexión. Convierte el archivo a WAV o AIFF y vuelve a intentarlo.";
+"The audio file ended before the edit finished." = "El archivo de audio terminó antes de que finalizara la edición.";
+"The selected display is unavailable. Unlock your Mac or choose another display and try again." = "La pantalla seleccionada no está disponible. Desbloquea el Mac o elige otra pantalla y vuelve a intentarlo.";

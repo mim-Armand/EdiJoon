@@ -397,7 +397,7 @@ private struct PracticeEdit: View {
           #if os(iOS)
             try AVAudioSession.sharedInstance().prepareEditorPlayback()
           #endif
-          player = AVPlayer(playerItem: item)
+          player = try PreviewOutput.player(for: item)
           player?.play()
         } catch { if !Task.isCancelled { problem = error.localizedDescription } }
       }

@@ -32,8 +32,14 @@ private struct ProgramFeed: View {
         let feed = AVPlayerItem(asset: item.asset)
         feed.videoComposition = item.videoComposition
         monitor.isMuted = true
-        monitor.replaceCurrentItem(with: feed)
-        defer { if monitor.currentItem === feed { reset() } }
+        do {
+          try PreviewOutput.attach(feed, to: monitor)
+        } catch {
+          reset()
+          playback.problem = error.localizedDescription
+          return
+        }
+        defer { if monitor.currentItem === feed || monitor.currentItem == nil { reset() } }
         while !Task.isCancelled && playback.player.currentItem === item {
           if feed.status == .failed { return }
           if feed.status == .readyToPlay {
@@ -52,7 +58,7 @@ private struct ProgramFeed: View {
   }
   private func reset() {
     monitor.pause()
-    monitor.replaceCurrentItem(with: nil)
+    PreviewOutput.detach(monitor)
     ready = false
   }
 }

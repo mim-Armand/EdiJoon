@@ -64,7 +64,8 @@ enum SpecialistHDR {
     video.colorPrimaries = AVVideoColorPrimaries_ITU_R_2020
     video.colorTransferFunction = AVVideoTransferFunction_ITU_R_2100_HLG
     video.colorYCbCrMatrix = AVVideoYCbCrMatrix_ITU_R_2020
-    return MediaComposition(asset: cut.asset, videoComposition: video, audioMix: cut.audioMix)
+    return MediaComposition(
+      asset: cut.asset, videoComposition: video, audioMix: cut.audioMix, audioPlan: cut.audioPlan)
   }
 
   static func tag(_ pixel: CVPixelBuffer) {

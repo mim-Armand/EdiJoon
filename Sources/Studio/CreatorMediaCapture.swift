@@ -310,12 +310,17 @@ private enum MediaInputs {
     do {
       #if os(macOS)
         let session = MacRecorder()
-        let input = try await RecordingMicrophone.authorize(microphone, using: session)
-        try Task.checkCancellation()
-        guard studio.projectID == project else { throw CancellationError() }
         recorder = session
-        includesMicrophone = input != nil
-        try await session.screen(to: destination, display: display, microphone: input) {
+        @MainActor func authorizedInput() async throws -> RecordingMicrophone? {
+          guard studio.projectID == project else { throw CancellationError() }
+          let input = try await RecordingMicrophone.authorize(microphone, using: session)
+          guard studio.projectID == project else { throw CancellationError() }
+          includesMicrophone = input != nil
+          return input
+        }
+        try await session.screen(
+          to: destination, display: display, authorizeMicrophone: authorizedInput
+        ) {
           [weak self] result in
           guard let self, self.url == destination else { return }
           switch result {
@@ -807,12 +812,14 @@ struct MediaCapturePanel: View {
           screen.finishing)
       } else {
         Button("Record screen", systemImage: "record.circle") {
+          let selection = microphoneEnabled ? mic : nil
+          let selectedDisplay = display
           preparing = Task {
             defer { preparing = nil }
             message = ""
             do {
               try await screen.begin(
-                studio: studio, microphone: microphoneEnabled ? mic : nil, display: display)
+                studio: studio, microphone: selection, display: selectedDisplay)
               #if os(macOS)
                 if !Task.isCancelled && microphoneStatus != .authorized {
                   await updateMicrophoneOptions()
