@@ -151,7 +151,7 @@ enum SpeechCaptioning {
     let clock = clip.rate
     let block = max(1, Int(50 * clock.fps))
     var result = [TextOverlay]()
-    let sound = solo.timedAudioFrames
+    let sound = solo.audioFrames
     for offset in stride(from: sound.lowerBound, to: sound.upperBound, by: block) {
       try Task.checkCancellation()
       let end = min(sound.upperBound, offset + block)
@@ -216,7 +216,7 @@ struct SpeechCaptionPanel: View {
   @State private var error: String?
   private var clips: [Clip] {
     studio.clips.filter {
-      $0.hasAudio && $0.media?.isOffline == false && !$0.timedAudioFrames.isEmpty
+      $0.hasAudio && $0.media?.isOffline == false && !$0.audioFrames.isEmpty
     }
   }
   private var selected: Clip? { clips.first { $0.id == id } }

@@ -137,6 +137,7 @@ extension Studio {
   func projectClips(_ raw: inout [Clip]) {
     let stale = Set(editing.workshop.links.filter(\.stale).map(\.art))
     let solo = editing.tracks.contains(where: \.solo)
+    var hasFades = false
     for i in raw.indices {
       let id = raw[i].id
       let track = editing.tracks[raw[i].layer]
@@ -149,7 +150,11 @@ extension Studio {
       raw[i].trackMuted = track.mute || (solo && !track.solo)
       raw[i].mixScale = track.gain * editing.masterGain * item.audio.busGain
       raw[i].pan = track.pan
+      if raw[i].fadeIn > 0 || raw[i].fadeOut > 0 || raw[i].crossfade > 0 { hasFades = true }
     }
+    // Apply timing from this snapshot before checking handles. A sync
+    // adjustment can change available audio without a picture edit.
+    if hasFades { raw.constrainFades(in: timeline) }
     syncOffsets.removeAll(keepingCapacity: true)
     var pairs = [UUID: Int]()
     for i in raw.indices {
@@ -372,11 +377,23 @@ extension Studio {
       changed[art] = source
     }
     guard !replacements.isEmpty else { return }
+    for cut in editing.sequences ?? [] {
+      let clock = cut.format?.rate ?? .standard
+      for part in cut.clips {
+        if let source = replacements[part.art], let old = sources[part.art],
+          part.offset + part.length > source.frameCount(at: clock)
+        {
+          throw MissingMedia(id: part.art, name: old.name, rejected: source.name)
+        }
+      }
+    }
+    var state = editing
+    state.invalidateSceneSources(Set(replacements.keys), active: clips)
     let old = sources
     let previous = currentLinks
     currentLinks.merge(replacements) { _, new in new }
     sources = changed
-    guard publish(clips, state: editing, canvas: format) else {
+    guard publish(clips, state: state, canvas: format) else {
       sources = old
       currentLinks = previous
       throw CocoaError(.fileReadCorruptFile)

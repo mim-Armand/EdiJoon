@@ -130,8 +130,8 @@ actor MediaComposer {
     let pan: Float
     let processing: SoundSection?
     let mono: Bool
-    let fadeIn: CMTime
-    let fadeOut: CMTime
+    let fadeIn: CMTimeRange?
+    let fadeOut: CMTimeRange?
     var target: CMTimeRange { segment.timeMapping.target }
 
     init?(
@@ -165,41 +165,53 @@ actor MediaComposer {
           settings: clip.audio.active ? clip.audio : CreatorAudioSettings(),
           boost: clip.audio.active ? Double(max(gain, 1)) : 1) : nil
       mono = track.mono
-      // Match the displayed frame boundaries, clipping just the outermost
-      // samples of partial frames. Never rescale a crossfade because a ramp
-      // on the opposite end starts late or finishes early.
+      // Ramps live on the timeline. Keep their inner boundaries on the
+      // displayed frame grid and clip the outer edges to the first and
+      // last audible samples, even when the tap trims part of the segment.
       if fadeIn == 0 && fadeOut == 0 {
-        self.fadeIn = .zero
-        self.fadeOut = .zero
+        self.fadeIn = nil
+        self.fadeOut = nil
       } else {
         let audio = clip.availableAudio().clamped(to: offset..<(offset + frames.count))
-        let firstEnd = clip.rate.time(audio.lowerBound + fadeIn)
-        let lastStart = clip.rate.time(audio.upperBound - fadeOut)
-        self.fadeIn = min(available.duration, max(.zero, firstEnd - available.start))
-        self.fadeOut = min(available.duration - self.fadeIn, max(.zero, available.end - lastStart))
+        let base = clip.position - clip.sourceOffset
+        var first = destination
+        var last = destination + available.duration
+        if let timing = clip.audio.precision {
+          let origin = destination - available.start
+          if let lower = timing.lower {
+            first = max(first, origin + CMTime(seconds: lower, preferredTimescale: 1_000_000_000))
+          }
+          if let upper = timing.upper {
+            last = min(last, origin + CMTime(seconds: upper, preferredTimescale: 1_000_000_000))
+          }
+        }
+        let firstEnd = min(last, clip.rate.time(base + audio.lowerBound + fadeIn))
+        let lastStart = max(first, clip.rate.time(base + audio.upperBound - fadeOut))
+        self.fadeIn =
+          fadeIn > 0 && firstEnd > first ? CMTimeRange(start: first, end: firstEnd) : nil
+        self.fadeOut =
+          fadeOut > 0 && lastStart < last ? CMTimeRange(start: lastStart, end: last) : nil
       }
     }
 
     func mix(into input: AVMutableAudioMixInputParameters, bus: Int, balance: Float) {
       let volume = min(1, gain - Float(bus)) * balance
-      if fadeIn > .zero {
+      if let fadeIn {
         input.setVolumeRamp(
-          fromStartVolume: 0, toEndVolume: volume,
-          timeRange: CMTimeRange(start: target.start, duration: fadeIn))
+          fromStartVolume: 0, toEndVolume: volume, timeRange: fadeIn)
       }
       // Explicitly hold the gain between ramps. A single volume point can
       // interpolate toward the next clip's fade-in through this whole shot.
-      let holdStart = target.start + fadeIn
-      let holdEnd = target.end - fadeOut
+      let holdStart = fadeIn?.end ?? target.start
+      let holdEnd = fadeOut?.start ?? target.end
       if holdStart < holdEnd {
         input.setVolumeRamp(
           fromStartVolume: volume, toEndVolume: volume,
           timeRange: CMTimeRange(start: holdStart, end: holdEnd))
       }
-      if fadeOut > .zero {
+      if let fadeOut {
         input.setVolumeRamp(
-          fromStartVolume: volume, toEndVolume: 0,
-          timeRange: CMTimeRange(start: target.end - fadeOut, duration: fadeOut))
+          fromStartVolume: volume, toEndVolume: 0, timeRange: fadeOut)
       }
     }
   }
@@ -214,11 +226,16 @@ actor MediaComposer {
     guard let rate = format?.rate ?? clips.first?.rate, rate.isValid, format?.isValid != false,
       clips.allSatisfy({ $0.rate == rate })
     else { throw CompositionError.invalidTimeline }
+    // Also protect callers that supply their own preview URLs.
+    var proxies = exporting || audioOnly ? [:] : previews
+    if !proxies.isEmpty {
+      for id in PreviewPlan.originalIDs(clips) { proxies.removeValue(forKey: id) }
+    }
     var sources: [UUID: Tracks] = [:]
     for clip in clips where !audioOnly || clip.hasAudio {
       guard let media = clip.media else { throw CompositionError.invalidTimeline }
       if sources[media.id] != nil { continue }
-      let proxy = exporting || audioOnly ? nil : previews[media.id]
+      let proxy = proxies[media.id]
       if let previous = cache[media.id], previous.video?.proxy == proxy {
         sources[media.id] = previous
       } else {
@@ -307,7 +324,7 @@ actor MediaComposer {
             // its initial samples can't inherit the previous clip's gain.
             let discontinuous =
               previous.target.end == edit.target.start
-              && ((previous.fadeOut > .zero) != (edit.fadeIn > .zero))
+              && ((previous.fadeOut != nil) != (edit.fadeIn != nil))
             if previous.target.end > edit.target.start
               || (discontinuous
                 && (sound[layer + 32]?.last?.target.end ?? .zero) <= edit.target.start)
@@ -460,7 +477,7 @@ actor MediaComposer {
       for edit in portion {
         // The mixer may start a buffer before the first ramp. Prime the
         // preceding silence at zero to avoid a full-volume onset spike.
-        if edit.fadeIn > .zero && cursor < edit.target.start {
+        if let fadeIn = edit.fadeIn, cursor < fadeIn.start {
           input.setVolume(0, at: cursor)
         }
         edit.mix(into: input, bus: bus, balance: balance)

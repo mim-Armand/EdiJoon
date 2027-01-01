@@ -3,6 +3,137 @@ import Testing
 
 @testable import StudioApp
 
+@Test func rippleClearsCrossfadesAndDissolvesAtTheEditedJoinOnEitherSide() async throws {
+  let studio = Studio(independent: true, empty: true)
+  try studio.importMedia([try await MediaFixtures.movie()])
+  studio.seek(1)
+  studio.split()
+  let picture = PictureSettings(scale: 1.2, transition: .dissolve, transitionFrames: 6)
+  try #require(studio.setPicture(picture, index: 0))
+  try #require(studio.setFade(id: studio.clips[0].id, kind: .crossfade, frames: 6))
+  for allLayers in [false, true] {
+    for (index, frames) in [(0, 24..<30), (1, 30..<36)] {
+      let range = try #require(
+        ClipRange(index: index, frames: frames, kind: .video, studio: studio))
+      try #require(studio.ripple(range, allLayers: allLayers))
+      #expect(studio.clips[0].picture.transition == .cut)
+      #expect(studio.clips[0].picture.scale == 1.2)
+      #expect(studio.clips[0].crossfade == 0)
+      studio.undo()
+      #expect(studio.clips[0].picture == picture)
+      #expect(studio.clips[0].crossfade == 6)
+    }
+  }
+}
+
+@Test func allTrackRippleRetainsCuesAndMarkersBeyondTheLastShot() async throws {
+  let studio = Studio(independent: true, empty: true)
+  try studio.importMedia([try await MediaFixtures.movie()])
+  var state = studio.editing
+  state.overlays = [
+    TextOverlay.make(.caption, from: 50, to: 80, text: "Across the end"),
+    TextOverlay.make(.caption, from: 85, to: 90, text: "Later"),
+  ]
+  state.notes = [EditNote(kind: .timeline, title: "Next", detail: "", frame: 99)]
+  state.items[studio.clips[0].id] = ClipOptions(
+    picture: PictureSettings(transition: .fade, transitionFrames: 4))
+  try #require(studio.setState(state))
+  let range = try #require(ClipRange(index: 0, frames: 5..<10, kind: .video, studio: studio))
+  try #require(studio.ripple(range, allLayers: true))
+  #expect(studio.lookup.end == 55)
+  #expect(studio.overlays.map { $0.start..<$0.end } == [45..<75, 80..<85])
+  #expect(studio.orderedNotes.map(\.frame) == [94])
+  #expect(studio.clips.last?.picture.transition == .fade)
+  studio.undo()
+  #expect(studio.editing == state)
+}
+
+@Test func rippleAndTranscriptKeepTheUnchangedCrossfadeAfterASplit() async throws {
+  let studio = Studio(independent: true, empty: true)
+  try studio.importMedia([try await MediaFixtures.movie()])
+  studio.seek(1)
+  studio.split()
+  try #require(studio.setFade(id: studio.clips[0].id, kind: .crossfade, frames: 4))
+  let cue = TextOverlay.make(.caption, from: 3, to: 23, text: "One cue")
+  try #require(studio.setOverlays([cue]))
+  let draft = try #require(studio.transcriptDraft(keeping: [0..<10, 15..<60]))
+  #expect(draft.overlays.map(\.id) == [cue.id])
+  #expect(draft.overlays.first?.end == 18)
+  #expect(draft.clips.map(\.crossfade) == [0, 4, 0])
+  let range = try #require(ClipRange(index: 0, frames: 10..<15, kind: .video, studio: studio))
+  try #require(studio.ripple(range, allLayers: true))
+  #expect(studio.clips == draft.clips)
+  #expect(studio.editing == draft.editing)
+}
+
+@Test func allTrackRippleKeepsCaptionsNotesAndDetachedPairsWithTheirFootage() async throws {
+  let studio = Studio(independent: true, empty: true)
+  try studio.importMedia([try await MediaFixtures.movie()])
+  try #require(studio.detachSound(index: 0))
+  let pair = try #require(studio.pair(for: 0))
+  let original = studio.clips[0].id
+  let sound = studio.clips[pair.audio].id
+  var state = studio.editing
+  let title = TextOverlay.make(.title, from: 3, to: 57, text: "Credit")
+  var later = TextOverlay.make(.caption, from: 31, to: 44, text: "Hola")
+  later.language = "es"
+  state.overlays = [later, TextOverlay.make(.caption, from: 22, to: 28, text: "Cut"), title]
+  state.notes = [
+    EditNote(kind: .timeline, title: "Before", detail: "", frame: 7),
+    EditNote(kind: .timeline, title: "Cut", detail: "", frame: 20),
+    EditNote(kind: .chapter, title: "After", detail: "", frame: 30),
+    EditNote(kind: .clip, title: "Later", detail: "", frame: 40, clipID: original, sourceFrame: 40),
+  ]
+  state.selection = 15..<52
+  var audio = try #require(state.items[sound]?.audio)
+  let redacted = audio.redact(1.1..<1.4)
+  try #require(redacted)
+  audio.precision = SampleTiming(delay: 4)
+  state.items[sound]?.audio = audio
+  try #require(studio.setState(state))
+  try #require(studio.comment("Keep", by: "", version: "1", ink: [], at: 44))
+  let before = studio.editing
+  let range = try #require(ClipRange(index: 0, frames: 20..<30, kind: .video, studio: studio))
+  try #require(studio.ripple(range, allLayers: true))
+  #expect(studio.overlays.map(\.id) == [later.id, title.id])
+  #expect(studio.overlays.map { $0.start..<$0.end } == [21..<34, 3..<47])
+  #expect(studio.overlays.first?.language == "es")
+  #expect(studio.orderedNotes.map(\.frame) == [7, 20, 30])
+  #expect(studio.editing.selection == 15..<42)
+  #expect(studio.editing.workshop.feedback == before.workshop.feedback)
+  let right = try #require(studio.lookup.hit(30, in: studio.clips, layer: 0))
+  let tail = try #require(studio.pair(for: right))
+  #expect(studio.clips[tail.audio].audio == audio)
+  #expect(studio.clips[tail.audio].position == 20)
+  #expect(studio.orderedNotes.last?.clipID == studio.clips[right].id)
+  #expect(studio.pair(for: 0)?.audio != tail.audio)
+  let after = studio.editing
+  studio.undo()
+  #expect(studio.editing == before)
+  studio.redo()
+  #expect(studio.editing == after)
+}
+
+@Test func rippleOnOneTrackLeavesProjectTimingAloneAndAllTracksCanClearIt() async throws {
+  let studio = Studio(independent: true, empty: true)
+  try studio.importMedia([try await MediaFixtures.movie()])
+  var state = studio.editing
+  state.overlays = [TextOverlay.make(.caption, from: 10, to: 32, text: "Speech")]
+  state.notes = [EditNote(kind: .chapter, title: "Part one", detail: "", frame: 12)]
+  state.selection = 10..<32
+  try #require(studio.setState(state))
+  let part = try #require(ClipRange(index: 0, frames: 10..<20, kind: .video, studio: studio))
+  try #require(studio.ripple(part, allLayers: false))
+  #expect(studio.editing == state)
+  studio.undo()
+  let full = try #require(ClipRange(index: 0, frames: 0..<60, kind: .video, studio: studio))
+  try #require(studio.ripple(full, allLayers: true))
+  #expect(studio.clips.isEmpty && studio.overlays.isEmpty)
+  #expect(studio.orderedNotes.isEmpty && studio.editing.selection == nil)
+  studio.undo()
+  #expect(studio.editing == state)
+}
+
 @Test @MainActor func precisionStaysOnTheCutDuringLoopsAndRejectsOtherProjects() throws {
   let studio = Studio(motion: true, independent: true)
   let other = Studio(motion: true, independent: true)

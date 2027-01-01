@@ -52,6 +52,54 @@ private func withHistory(
   }
 }
 
+@Test @MainActor func savingOnePortableDraftInvalidatesOnlyItsOwnCovers() async throws {
+  try await withHistory { history, _, folder in
+    let first = folder.appendingPathComponent("First.edijoonbundle", isDirectory: true)
+    let other = folder.appendingPathComponent("Other.edijoonbundle", isDirectory: true)
+    for url in [first, other] {
+      try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false)
+      await history.record(url, draft: true)
+    }
+    let drafts = try await LocalDraft.list(in: folder)
+    let draft = ProjectItem.draft(try #require(drafts.first { $0.url == first }))
+    let untouched = ProjectItem.draft(try #require(drafts.first { $0.url == other }))
+    let recent = ProjectItem.recent(try #require(history.entries.last))
+    let initial = history.coverVersion(draft)
+    let unchanged = history.coverVersion(untouched)
+    #expect(initial == history.coverVersion(recent) && initial > 0)
+    await history.record(first, draft: true)
+    #expect(history.coverVersion(draft) > initial)
+    #expect(history.coverVersion(recent) == history.coverVersion(draft))
+    #expect(history.coverVersion(untouched) == unchanged)
+  }
+}
+
+@Test @MainActor func choosingThumbnailRefreshesAPortableDraftEvenAfterForgettingIt() async throws {
+  try await withHistory { history, _, folder in
+    let url = folder.appendingPathComponent("Draft.edijoonbundle", isDirectory: true)
+    let studio = Studio(motion: true, independent: true)
+    try await ProjectFile.savePortable(studio.snapshotForSaving(), to: url, updating: false)
+    await history.record(url, draft: true)
+    // Reuse the same directory metadata, as a provider may do after a manifest-only save.
+    let draft = ProjectItem.draft(try #require(try await LocalDraft.list(in: folder).first))
+    for frame in [8, 19] {
+      if frame == 19 { history.clear() }
+      let oldVersion = history.coverVersion(draft)
+      let file = try await ProjectFiles.inspect(url)
+      let session = try await ProjectFile.thumbnailSession(url, manifest: file.manifest)
+      try await ProjectOperation(draft, .thumbnail)
+        .apply(to: file, in: history, session: session, frame: frame)
+      #expect(history.coverVersion(draft) > oldVersion)
+      if frame == 8 {
+        let entry = try #require(history.entries.first)
+        #expect(history.coverVersion(.recent(entry)) == history.coverVersion(draft))
+      } else {
+        #expect(history.entries.isEmpty)
+      }
+    }
+  }
+}
+
 @Test @MainActor func recentsHandleRenamesAndDisconnectedProjects() async throws {
   try await withHistory { history, defaults, folder in
     let file = folder.appendingPathComponent("Original.edijoon")

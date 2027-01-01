@@ -48,36 +48,49 @@ extension Clip {
   }
 }
 
+/// All members translate by the same amount, so they cannot collide with
+/// one another. Build the stationary intervals once for drag and menu checks.
+struct GroupPlacement {
+  let id: UUID
+  private(set) var members = [Int]()
+  private var fixed: [[Range<Int>]]
+
+  init(_ id: UUID, in studio: Studio) {
+    self.id = id
+    fixed = Array(repeating: [], count: studio.editing.tracks.count)
+    for (i, clip) in studio.clips.enumerated() {
+      if studio.editing.items[clip.id]?.group == id {
+        members.append(i)
+      } else {
+        fixed[clip.layer].append(clip.interval)
+      }
+    }
+    for i in fixed.indices { fixed[i].sort { $0.lowerBound < $1.lowerBound } }
+  }
+
+  func fits(in studio: Studio, layers: Int, frames: Int) -> Bool {
+    for i in members {
+      let clip = studio.clips[i]
+      let destination = clip.layer + layers
+      let start = clip.position + frames
+      guard studio.unlocked(clip.layer),
+        studio.accepts(destination, video: clip.hasVideo, audio: clip.hasAudio),
+        start >= 0, start <= studio.rate.frameLimit - clip.frames
+      else { return false }
+      let lane = fixed[destination]
+      let next = lane.firstIndexAtOrAbove(start + 1) { $0.upperBound }
+      if next < lane.count && lane[next].lowerBound < start + clip.frames { return false }
+    }
+    return !members.isEmpty
+  }
+}
+
 extension Studio {
   var nextClipID: Int { Int(EJCutSerial(timeline)) + 1 }
 
   func sceneIDs(containing id: Int) -> Set<Int> {
     guard let group = editing.items[id]?.group else { return [id] }
     return Set(editing.items.compactMap { $0.value.group == group ? $0.key : nil })
-  }
-
-  func translatedGroup(_ clip: Clip, layer: Int, position: Int) -> [Clip]? {
-    let ids = sceneIDs(containing: clip.id)
-    var result = clips
-    var spans = [[Range<Int>]](repeating: [], count: editing.tracks.count)
-    for i in result.indices {
-      let c = result[i]
-      if ids.contains(c.id) {
-        let destination = c.layer + layer - clip.layer
-        let start = c.position + position - clip.position
-        guard unlocked(c.layer), accepts(destination, video: c.hasVideo, audio: c.hasAudio),
-          start >= 0, start <= rate.frameLimit - c.frames
-        else { return nil }
-        result[i].layer = destination
-        result[i].position = start
-      }
-      spans[result[i].layer].append(result[i].interval)
-    }
-    for track in spans where track.count > 1 {
-      let ordered = track.sorted { $0.lowerBound < $1.lowerBound }
-      for i in ordered.indices.dropFirst() where ordered[i - 1].overlaps(ordered[i]) { return nil }
-    }
-    return result
   }
 
   /// A batch either commits every clip and track option or leaves the old

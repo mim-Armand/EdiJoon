@@ -170,6 +170,23 @@ private func ramps(_ head: Int64 = 0, _ tail: Int64 = 0, cross: Int64 = 0) -> EJ
   #expect(EJCutFades(cut, 1).crossfade == 4)
 }
 
+@Test func rippleCannotBorrowDeletedIncomingAudioAndLeavesOtherTracksAlone() throws {
+  let cut = try precisionCut([
+    placed(1, 0), placed(2, 20), placed(3, 0, layer: 1), placed(4, 20, layer: 1),
+  ])
+  defer { EJCutDestroy(cut) }
+  #expect(EJCutSetFades(cut, 1, 1, ramps(cross: 6)))
+  #expect(EJCutSetFades(cut, 2, 3, ramps(cross: 6)))
+  #expect(EJCutRipple(cut, 3, 2, 0, 5, false))
+  #expect(EJCutFades(cut, 0).crossfade == 0)
+  #expect(EJCutFades(cut, 2).crossfade == 6)
+  #expect(EJCutUndo(cut, 4))
+  #expect(EJCutFades(cut, 0).crossfade == 6)
+  #expect(EJCutRipple(cut, 5, 2, 0, 5, true))
+  #expect(EJCutFades(cut, 0).crossfade == 0)
+  #expect(EJCutFades(cut, 2).crossfade == 0)
+}
+
 @Test func restorationValidatesTransitionHandlesAndPreservesTheCurrentProjectOnFailure() throws {
   let cut = try precisionCut()
   defer { EJCutDestroy(cut) }

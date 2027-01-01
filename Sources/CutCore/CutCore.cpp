@@ -402,6 +402,12 @@ bool EJCutRipple(EJCut *cut, uint64_t rev, uint64_t id, int64_t offset, int64_t 
             const auto stop = clip.position + clip.frames;
             if ((!allLayers && clip.layer != layer) || stop <= start) {
                 next.push_back(clip);
+                // A shortened incoming shot can keep its ID, but its old head
+                // is now deleted material. Do not borrow it for the new join.
+                if ((allLayers || clip.layer == layer) && stop == start && clip.fades.crossfade) {
+                    next.back().fades.crossfade = 0;
+                    next.back().crossfadePartner = 0;
+                }
             } else if (clip.position >= end) {
                 next.push_back(clip);
                 next.back().position -= frames;

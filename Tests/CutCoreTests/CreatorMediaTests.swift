@@ -178,6 +178,18 @@ private func mediaWorkArea() throws -> URL {
   #expect(try await url(preview.asset, .video) == proxy.file)
   #expect(try await url(preview.asset, .audio) == source.url)
   #expect(try await url(movie.asset, .video) == source.url)
+  studio.seek(1)
+  studio.split()
+  var parts = studio.clips
+  try #require(parts.count == 2)
+  parts[1].picture.specialist = SpecialistPicture(input: .hlg)
+  let plan = try await PreviewPlan.make(
+    clips: parts, format: studio.format, stalled: true, cache: cache)
+  #expect(plan.leases.isEmpty)
+  let graded = try await composer.build(parts, format: studio.format, previews: selection)
+  #expect(try await url(graded.asset, .video) == source.url)
+  let restored = try await composer.build(studio.clips, format: studio.format, previews: selection)
+  #expect(try await url(restored.asset, .video) == proxy.file)
   #expect(
     PreviewPlan.canvas(studio.format, underLoad: true)?.size == CGSize(width: 960, height: 540))
   let active = await cache.clear()

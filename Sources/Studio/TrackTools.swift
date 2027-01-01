@@ -1,12 +1,47 @@
 import SwiftUI
 
 extension Studio {
+  func nearestFreeTrack(for clip: Clip) -> Int? {
+    for distance in 1..<max(1, editing.tracks.count) {
+      for layer in [clip.layer - distance, clip.layer + distance]
+      where canPlace(id: clip.id, layer: layer, at: clip.position) {
+        return layer
+      }
+    }
+    return nil
+  }
+
   func railRows(_ content: TrackContent, anchor: Int, count: Int) -> [Int] {
     var all = editing.tracks.filter { $0.content == .linked || $0.content == content }.map(\.layer)
     if all.isEmpty { all = [0] }
     let slot = all.firstIndex(of: anchor) ?? 0
     let first = min(max(0, all.count - count), slot / count * count)
     return Array(all.dropFirst(first).prefix(count))
+  }
+}
+
+struct TrackMoveMenu: View {
+  let studio: Studio
+  let clip: Clip
+  let move: (Int) -> Void
+  var body: some View {
+    if studio.editing.tracks.count == 2,
+      let other = studio.editing.tracks.first(where: {
+        $0.layer != clip.layer
+      })
+    {
+      Button("Move to track \(other.layer + 1) · \(other.name)") { move(other.layer) }
+        .disabled(!studio.canPlace(id: clip.id, layer: other.layer, at: clip.position))
+    } else {
+      Menu("Move to track") {
+        ForEach(studio.editing.tracks) { track in
+          if track.layer != clip.layer {
+            Button("\(track.layer + 1) · \(track.name)") { move(track.layer) }
+              .disabled(!studio.canPlace(id: clip.id, layer: track.layer, at: clip.position))
+          }
+        }
+      }
+    }
   }
 }
 
@@ -69,14 +104,10 @@ struct TracksPanel: View {
             }
             .disabled(!studio.unlocked(c.layer))
           }
-          Menu("Move to track") {
-            ForEach(studio.editing.tracks) { t in
-              Button(t.name) {
-                report(studio.place(id: c.id, layer: t.layer, at: c.position))
-                focusLayer = t.layer
-              }
-              .disabled(!studio.canPlace(id: c.id, layer: t.layer, at: c.position))
-            }
+          TrackMoveMenu(studio: studio, clip: c) { track in
+            let moved = studio.place(id: c.id, layer: track, at: c.position)
+            report(moved)
+            if moved { focusLayer = track }
           }
         }
       }

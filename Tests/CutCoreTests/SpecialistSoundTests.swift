@@ -156,6 +156,7 @@ private func renderSamples(_ studio: Studio, master: MasterProfile? = nil) async
     TextOverlay.make(.caption, from: 10, to: 20, text: "B"),
     TextOverlay.make(.caption, from: 30, to: 40, text: "C"),
     TextOverlay.make(.title, from: 5, to: 25, text: "Lower third"),
+    TextOverlay.make(.credits, from: 0, to: 60, text: "Full length"),
   ]
   state.overlays = captions
   state.notes = [
@@ -169,7 +170,11 @@ private func renderSamples(_ studio: Studio, master: MasterProfile? = nil) async
   #expect(moved.lookup.end == 60)
   #expect(moved.overlays.first { $0.text == "B" }?.start == 30)
   #expect(moved.overlays.first { $0.text == "C" }?.start == 20)
-  #expect(moved.overlays.filter { $0.kind == .title }.count == 3)
+  let titles = moved.overlays.filter { $0.kind == .title }
+  #expect(titles.map { $0.start..<$0.end } == [5..<15, 30..<40])
+  #expect(titles.first?.id == captions[3].id)
+  #expect(moved.overlays.filter { $0.kind == .credits } == [captions[4]])
+  #expect(moved.overlays.last == captions[4])
   let note = try #require(moved.editing.notes?.first)
   #expect(note.at(moved.clips) == 37)
   #expect(moved.clips.contains { $0.position == 30 && $0.sourceOffset == 10 && $0.hasVideo })
@@ -229,6 +234,38 @@ private func renderSamples(_ studio: Studio, master: MasterProfile? = nil) async
   let windows = studio.audibleWindows()
   #expect(windows[left.id] == 0..<34)
   #expect(windows[right.id] == 26..<60)
+}
+
+@Test func privacyBatchSilencesShiftedCrossfadeHandlesAndPreservesOtherSamples() async throws {
+  let studio = Studio(independent: true, empty: true)
+  try studio.importMedia([try await MediaFixtures.movie()])
+  studio.seek(1)
+  studio.split()
+  let first = studio.clips[0].id
+  try #require(studio.setFade(id: first, kind: .crossfade, frames: 12))
+  var mix = studio.clips[0].audio
+  mix.precision = SampleTiming(delay: 4800, lower: 0, upper: 1)
+  mix.redact(0.1..<0.2)
+  try #require(studio.setSound(mix, id: first))
+  // Overlapping captions across languages and duplicate review findings
+  // must yield one mute on each side of the join, including both handles.
+  let spans = [21..<24, 23..<27, 27..<31, 31..<33]
+  let findings = (0..<10_000).map { i in
+    PrivacyFinding(reason: "Private", range: spans[i % spans.count])
+  }
+  let draft = try studio.privacyDraft(findings)
+  #expect(draft.clips[0].audio.redactedRanges.count == 2)
+  #expect(draft.clips[1].audio.redactedRanges.count == 1)
+  let samples = try await renderSamples(draft)
+  try #require(samples.count == 96000)
+  #expect(samples[(21 * 1600)..<(33 * 1600)].allSatisfy { abs($0) < 0.0001 })
+  #expect(samples[(20 * 1600)..<(21 * 1600)].contains { abs($0) > 0.05 })
+  #expect(samples[(33 * 1600)..<(34 * 1600)].contains { abs($0) > 0.05 })
+  #expect(studio.clips[0].audio.redactedRanges == [0.1..<0.2])
+  let missing = PrivacyFinding(
+    reason: "Face", range: 0..<10, clipID: studio.nextClipID,
+    rect: CGRect(x: 0, y: 0, width: 1, height: 1))
+  #expect(throws: WorkshopError.self) { try studio.privacyDraft([missing]) }
 }
 
 @Test func specialistTranscriptSelectionSurvivesAChangedCueListWithoutRetargeting() async throws {

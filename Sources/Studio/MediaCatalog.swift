@@ -140,6 +140,16 @@ struct MediaCatalog: Codable, Equatable, Sendable {
   }
 }
 
+extension EditingState {
+  func sourceUseCounts(in active: [Clip]) -> [Int: Int] {
+    var counts = active.reduce(into: [Int: Int]()) { $0[$1.art, default: 0] += 1 }
+    for cut in sequences ?? [] {
+      for part in cut.clips { counts[part.art, default: 0] += 1 }
+    }
+    return counts
+  }
+}
+
 extension Studio {
   struct MatchedSource: Hashable {
     var art: Int
@@ -156,11 +166,7 @@ extension Studio {
   }
 
   func sourceUseCounts() -> [Int: Int] {
-    var counts = clips.reduce(into: [Int: Int]()) { $0[$1.art, default: 0] += 1 }
-    for cut in editing.sequences ?? [] {
-      for part in cut.clips { counts[part.art, default: 0] += 1 }
-    }
-    return counts
+    editing.sourceUseCounts(in: clips)
   }
 
   func sourceUses(_ art: Int) -> [Int] {

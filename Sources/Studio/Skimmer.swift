@@ -108,10 +108,20 @@ struct ShotSpan: Identifiable, Equatable {
 }
 
 extension TimelineMap {
+  // Include both touching clips at a boundary. The final pixel test excludes
+  // fully hidden shots and retains fractional frames at high zoom.
+  var visibleFrames: ClosedRange<Int> {
+    let first = Int(floor(Double(frames) * viewport.offset))
+    let last = Int(ceil(Double(frames) * (viewport.offset + 1 / viewport.zoom)))
+    return first...last
+  }
+
   /// A collapsed view shows just what plays. Keep the actual clip index so
   /// moving or selecting a visible fragment still addresses the whole shot.
   func spans(_ clips: [Clip], program: [ProgramSpan]) -> [ShotSpan] {
-    program.compactMap { run in
+    let range = visibleFrames
+    let first = program.firstIndexAtOrAbove(range.lowerBound) { $0.end }
+    return program[first...].prefix(while: { $0.start <= range.upperBound }).compactMap { run in
       guard let i = run.index else { return nil }
       let left = x(Double(run.start))
       let right = x(Double(run.end))
@@ -127,7 +137,12 @@ extension TimelineMap {
   }
 
   func spans(_ clips: [Clip]) -> [ShotSpan] {
-    return clips.enumerated().compactMap { i, c in
+    spans(clips, indices: clips.indices)
+  }
+
+  func spans(_ clips: [Clip], indices: some Sequence<Int>) -> [ShotSpan] {
+    indices.compactMap { i in
+      let c = clips[i]
       let start = c.position
       let l = x(Double(start))
       let r = x(Double(start + c.frames))
@@ -161,14 +176,8 @@ struct TrackRow: Equatable {
 
   // A muted upper shot must not mask the only audible contributor in a mix.
   // Explicit rows remain addressable even when muted.
-  func target(at frame: Int, in clips: [Clip]) -> Int? {
-    guard let i = clips.shot(at: frame, layer: layer, kind: kind) else { return nil }
-    if kind == .audio, layer == nil, clips[i].mixGain == 0 {
-      return clips.indices.filter {
-        clips[$0].contains(frame) && clips[$0].mixGain > 0
-      }.max { clips[$0].layer < clips[$1].layer } ?? i
-    }
-    return i
+  func target(at frame: Int, in clips: [Clip], lookup: TimelineIndex? = nil) -> Int? {
+    (lookup ?? TimelineIndex(clips)).target(self, at: frame, in: clips)
   }
 }
 
@@ -228,7 +237,7 @@ struct ClipRange: Equatable {
       return nil
     }
     let frame = map.frame(at: point.x)
-    guard let i = row.target(at: frame, in: studio.clips) else { return nil }
+    guard let i = studio.lookup.target(row, at: frame, in: studio.clips) else { return nil }
     let clip = studio.clips[i]
     projectID = studio.projectID
     index = i
@@ -643,7 +652,7 @@ struct LayerDrop: Equatable {
       if skimKind != row?.kind { skimKind = row?.kind }
       var layer = row?.layer
       if let row, row.kind == .audio, layer == nil,
-        let target = row.target(at: scale.frame(at: px), in: studio.clips)
+        let target = studio.lookup.target(row, at: scale.frame(at: px), in: studio.clips)
       {
         layer = studio.clips[target].layer
       }
@@ -689,7 +698,7 @@ struct LayerDrop: Equatable {
       let row = studio.independent ? layout.row(at: pt.y) : nil
       let target =
         row?.layer != nil || row?.kind == .audio
-        ? row?.target(at: frame, in: studio.clips) : nil
+        ? row?.target(at: frame, in: studio.clips, lookup: studio.lookup) : nil
       staged = (frame, studio.revision, target)
     case .unstage:
       staged = nil
@@ -747,12 +756,13 @@ struct LayerDrop: Equatable {
       let frame = scale.frame(at: pt.x)
       let i: Int
       if studio.independent {
-        guard let row = layout.row(at: pt.y), let target = row.target(at: frame, in: studio.clips),
+        guard let row = layout.row(at: pt.y),
+          let target = studio.lookup.target(row, at: frame, in: studio.clips),
           row.kind == .video || !studio.clips[target].hasVideo
         else { return }
         i = target
       } else {
-        guard let target = studio.clips.shot(at: frame) else { return }
+        guard let target = studio.lookup.shot(frame, in: studio.clips) else { return }
         i = target
       }
       clearRange()

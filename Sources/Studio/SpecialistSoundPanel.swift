@@ -39,7 +39,8 @@ struct SpecialistSoundPanel: View {
             }
           } label: {
             Label(
-              working ? "Preparing stems…" : "Queue WAV stems", systemImage: "square.and.arrow.up")
+              LocalizedStringKey(working ? "Preparing stems…" : "Queue WAV stems"),
+              systemImage: "square.and.arrow.up")
           }
           .disabled(working || !studio.imported || sounds.contains { $0.media?.isOffline == true })
           if !queued.isEmpty { Text(queued).font(.footnote) }
@@ -47,8 +48,8 @@ struct SpecialistSoundPanel: View {
           Text("Buses")
         } footer: {
           Text(
-            "Each occupied bus including direct sound gets a 24-bit WAV from frame zero to the end. Track solos, mutes and levels stay in the mix."
-          )
+            "Each bus with audio gets a full-length 24-bit WAV. Stems keep track levels, solos and mutes."
+          ).lineLimit(nil).fixedSize(horizontal: false, vertical: true)
         }
         Section("Timing and routing") {
           if let clip = studio.selectedClip, clip.hasAudio, search.isEmpty {

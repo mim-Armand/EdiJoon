@@ -188,7 +188,19 @@ struct PreviewPlan: Sendable {
     return VideoFormat(
       rate: original.rate, size: CGSize(width: scaled(size.width), height: scaled(size.height)))
   }
-  static func make(clips: [Clip], format: VideoFormat?, stalled: Bool) async throws -> PreviewPlan {
+  // Resolve all uses before acquiring leases. A later split can require
+  // the original profile and highlight data for a shared source.
+  static func originalIDs(_ clips: [Clip]) -> Set<UUID> {
+    var ids = Set<UUID>()
+    for clip in clips where clip.hasVideo && clip.picture.specialist?.needsWideInput == true {
+      if let id = clip.media?.id { ids.insert(id) }
+    }
+    return ids
+  }
+
+  static func make(
+    clips: [Clip], format: VideoFormat?, stalled: Bool, cache: MediaPreviewCache = .shared
+  ) async throws -> PreviewPlan {
     let policy =
       MediaPreviewCache.Policy(
         rawValue: UserDefaults.standard.string(forKey: MediaPreviewCache.playbackPreference) ?? "")
@@ -197,13 +209,13 @@ struct PreviewPlan: Sendable {
     let heat = ProcessInfo.processInfo.thermalState
     let underLoad = stalled || heat == .serious || heat == .critical
     var plan = PreviewPlan(format: canvas(format, underLoad: underLoad))
-    var visited = Set<UUID>()
+    var visited = originalIDs(clips)
     for clip in clips where clip.hasVideo {
       guard let media = clip.media, visited.insert(media.id).inserted,
         let key = media.previewID, media.proxyCandidate || underLoad || policy == .proxies
       else { continue }
       try Task.checkCancellation()
-      if let lease = await MediaPreviewCache.shared.proxy(key) { plan.leases[media.id] = lease }
+      if let lease = await cache.proxy(key) { plan.leases[media.id] = lease }
     }
     return plan
   }

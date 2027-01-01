@@ -58,6 +58,8 @@ Mac automation can start a fresh process with absolute paths.
 
 Open the mint grid next to Import or press **⇧⌘T**. On a hardware keyboard, **⌥⌘1** through **⌥⌘8** open the panels in order. Turn on **Larger editing controls** in the grid for more space around controls.
 
+Choose **Find a command** or press **⌘F** in the grid to search Edit, Create and Studio together. Try **detach sound**, **voiceover** or **blur faces**. Press Return to open a single available match. **All tools** takes you to the group that contains the open tool.
+
 1. **Media library** keeps sources available after their last clip is removed. Add media without placing it, search by filename, then compare an excerpt with the playhead. Set **In** and **Out** with I and O. Both endpoints are included. For stills, choose a duration. Append, insert, overwrite or replace the selected clip while keeping its length.
 2. **Scene & range** selects whole clips across tracks or the portions between marked frames. Group, copy, move or delete the selection, or save the interval for export. Undo restores deleted clips even after the timeline is cleared.
 3. **Tracks & sync** adds, renames, reorders and locks tracks. Choose **Show on timeline** to reveal a track. Hide picture, mute audio or solo one or more tracks. Detach audio and trim it separately for a J-cut or L-cut. If the sound slips, check the offset here and resync or relink.
@@ -155,14 +157,16 @@ The toolbar opens just above the selection. Use the frame count below the overvi
 | Cut | Copies the selected frames into EdiJoon’s clipboard and leaves a gap. |
 | Copy | Keeps the clip in place and saves just the selection, including its gain and color. |
 | Delete | Removes the selected frames without replacing the clipboard. |
-| Ripple | Deletes the interval and pulls later clips forward. Choosing all tracks includes hidden and overlapping clips. |
+| Ripple | Deletes the interval and pulls later clips forward. **All tracks** includes hidden and overlapping clips and adjusts captions, titles, markers and the marked export range. Frame feedback stays with the reviewed version. |
 | Move | Tap a free destination or drag the selection to another time or layer. Green indicates a valid destination. Red indicates an occupied one. |
 | Effects | Select video for Monochrome, Warm, Cool, Vivid or Original. Select audio for mute and volume changes. |
 | Clear | Dismisses the selection without editing the clip. |
 
 Audio and picture stay linked during structural edits. Color and volume changes affect only the selected medium and frames. Other clips keep their timing unless you choose Ripple or close a gap. Each edit takes one undo.
 
-The clipboard button appears after **Cut** or **Copy**. Paste at the playhead, choose a location, or append to the project. Pasting at the playhead tries the source layer first and the other layer next. If neither has room, choose a free destination. The clipboard lasts for the current session.
+The clipboard button appears after **Cut** or **Copy**. Paste at the playhead, choose a location, or append to the project. Pasting at the playhead tries the source track first, then other compatible tracks. If none have room, choose a free destination. The clipboard lasts for the current session.
+
+To keep a clip’s start time when moving it, open **More clip tools** and choose **Move to track**. Track numbers distinguish tracks with the same name. Locked, occupied or incompatible destinations are unavailable.
 
 ## Refine a cut
 

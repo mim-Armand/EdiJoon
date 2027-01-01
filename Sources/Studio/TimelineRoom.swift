@@ -6,7 +6,7 @@ struct TimelineRoom: View {
   @StateObject private var studio: Studio
   @StateObject var skim = Skimmer()
   @StateObject private var importer = MediaImport()
-  @State private var pickerAddsToLibrary = false
+  @State private var photosAddToLibrary = false
   @State private var choosingPhotos = false
   @State private var photos: [PhotosPickerItem] = []
   @State private var photoProjectID: UUID?
@@ -301,7 +301,7 @@ struct TimelineRoom: View {
         }
       }
       .disabled(studio.sheet || help || projects.page != nil)
-      .modifier(ProjectDialogs(workspace: projects, studio: studio, skim: skim, importer: importer))
+      .modifier(ProjectDialogs(workspace: projects, studio: studio, skim: skim))
       .onOpenURL { url in
         if url.isEdiJoonProject, !importer.busy {
           idle()
@@ -311,7 +311,14 @@ struct TimelineRoom: View {
       .onChange(of: studio.projectID) {
         DisplayOutput.shared.stop()
         idle()
-        // Opening a document through Files can replace the project under a picker.
+        // Files or a handoff can replace a document underneath a sheet. A
+        // clip index, search result or pending import belongs to the old cut.
+        pendingLibraryImport = nil
+        projects.dismissPicker()
+        photosAddToLibrary = false
+        tools = nil
+        studio.sheet = false
+        pin = nil
         choosingPhotos = false
         photoProjectID = nil
         skim.stop()
@@ -356,22 +363,20 @@ struct TimelineRoom: View {
         photos = []
         guard !projects.busy, photoProjectID == studio.projectID else { return }
         importer.loadPhotos(
-          selection, into: studio, libraryOnly: pickerAddsToLibrary, imported: didImport)
-        pickerAddsToLibrary = false
+          selection, into: studio, libraryOnly: photosAddToLibrary, imported: didImport)
+        photosAddToLibrary = false
       }
       .fileImporter(
-        isPresented: $importer.choosing, allowedContentTypes: projects.picker.types,
-        allowsMultipleSelection: projects.picker == .media
-      ) { result in
-        defer {
-          projects.picker = .media
-          pickerAddsToLibrary = false
-        }
+        isPresented: $projects.choosingFile,
+        allowedContentTypes: (projects.fileRequest?.picker ?? .media).types,
+        allowsMultipleSelection: projects.fileRequest?.picker == .media
+      ) { [request = projects.fileRequest] result in
+        guard let request = projects.finishPicker(request, for: studio) else { return }
         switch result {
         case .success(let files):
           guard let file = files.first else { return }
-          switch projects.picker {
-          case .media: loadFiles(files, libraryOnly: pickerAddsToLibrary)
+          switch request.picker {
+          case .media: loadFiles(files, libraryOnly: request.libraryOnly)
           case .project: projects.request(.open(file), studio: studio, skim: skim)
           case .replacement(let id): projects.replace(file, id: id, studio: studio, skim: skim)
           }
@@ -494,8 +499,12 @@ struct TimelineRoom: View {
     guard let photos = pendingLibraryImport else { return }
     pendingLibraryImport = nil
     guard !projects.busy, !importer.busy else { return }
-    if photos { choosePhotos() } else { chooseFiles() }
-    pickerAddsToLibrary = true
+    if photos {
+      choosePhotos()
+      photosAddToLibrary = true
+    } else {
+      projects.choose(.media, for: studio, libraryOnly: true)
+    }
   }
   func projectAction(_ action: ProjectAction) {
     guard !projects.busy, !importer.busy else { return }
@@ -505,8 +514,7 @@ struct TimelineRoom: View {
     case .sample: projects.request(.sample, studio: studio, skim: skim)
     case .new: projects.request(.new, studio: studio, skim: skim)
     case .open:
-      projects.picker = .project
-      importer.choosing = true
+      projects.choose(.project, for: studio)
     case .recents: projects.page = .recents
     case .recent(let entry): projects.request(.recent(entry), studio: studio, skim: skim)
     case .portable: if studio.imported { projects.page = .portable }
@@ -518,9 +526,7 @@ struct TimelineRoom: View {
   func chooseFiles() {
     guard !projects.busy, !importer.busy else { return }
     idle()
-    projects.picker = .media
-    pickerAddsToLibrary = false
-    importer.choosing = true
+    projects.choose(.media, for: studio)
   }
   func loadFiles(_ files: [URL], libraryOnly: Bool = false) {
     idle()
@@ -537,7 +543,7 @@ struct TimelineRoom: View {
   private func choosePhotos() {
     guard !projects.busy, !importer.busy else { return }
     idle()
-    pickerAddsToLibrary = false
+    photosAddToLibrary = false
     photoProjectID = studio.projectID
     choosingPhotos = true
   }
@@ -1131,14 +1137,13 @@ struct TimelineRoom: View {
           }
         }
         if let clip = studio.selectedClip {
-          let other = clip.layer == 0 ? 1 : 0
           Text("\(clip.title) · \(clip.track)")
           Button("Tracks and sync") { openTools(.tracks) }
           Button("Select a scene") { openTools(.scene) }
-          Button("Move to \(clip.hasVideo ? "V" : "A")\(other + 1) at same time") {
+          TrackMoveMenu(studio: studio, clip: clip) { layer in
             idle()
-            studio.place(id: clip.id, layer: other, at: clip.position)
-          }.disabled(!studio.canPlace(id: clip.id, layer: other, at: clip.position))
+            if studio.place(id: clip.id, layer: layer, at: clip.position) { focusLayer = layer }
+          }
           Button("Nudge one frame earlier") {
             idle()
             studio.move(-1)

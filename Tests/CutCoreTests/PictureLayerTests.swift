@@ -1,4 +1,5 @@
 import AVFoundation
+import CoreImage
 import ImageIO
 import Testing
 
@@ -123,6 +124,56 @@ private func graphicURL() throws -> URL {
   CGImageDestinationAddImage(output, image, nil)
   try #require(CGImageDestinationFinalize(output))
   return file
+}
+
+@Test func projectCoverAndPickerRespectSourceTimedPrivacyOnATrimmedStill() async throws {
+  let url = try graphicURL()
+  let file = url.deletingPathExtension().appendingPathExtension("edijoon")
+  defer {
+    try? FileManager.default.removeItem(at: file)
+    try? FileManager.default.removeItem(at: url)
+  }
+  let source = try await MediaSource.open(url)
+  let studio = Studio(independent: true, empty: true)
+  try studio.addMedia([source], toLibraryOnly: true)
+  let art = try #require(studio.library.keys.first)
+  try #require(
+    studio.placeSource(art: art, range: 30..<90, content: .linked, mode: .append, layer: 0))
+  studio.jump(0)
+  try await ProjectFile.encode(studio.snapshotForSaving()).write(to: file)
+  let before = try await ProjectThumbnail.load(file)
+  var picture = PictureSettings()
+  let added = picture.addPrivacyBlur(
+    rect: CGRect(x: 0.25, y: 0.25, width: 0.5, height: 0.5), start: 1, end: 2)
+  try #require(added && studio.setPicture(picture, index: 0))
+  let manifest = try await ProjectFile.encode(studio.snapshotForSaving())
+  try manifest.write(to: file)
+  let gallery = try await ProjectThumbnail.load(file)
+  let session = try await ProjectFile.thumbnailSession(file, manifest: manifest)
+  #expect(session.initialFrame == 0)
+  let after = try await session.preview(at: 30)
+  func edgeAlpha(_ thumbnail: ProjectThumbnail) throws -> UInt8 {
+    let image = try #require(thumbnail.image)
+    var bytes = [UInt8](repeating: 0, count: 4)
+    let pixel = CGRect(x: image.width / 2 - 1, y: image.height / 2, width: 1, height: 1)
+    StillRenderer.cpu.render(
+      CIImage(cgImage: image), toBitmap: &bytes, rowBytes: 4, bounds: pixel,
+      format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB))
+    return bytes[3]
+  }
+  #expect(try edgeAlpha(before) > 250)
+  #expect(try edgeAlpha(gallery) < 220)
+  #expect(try edgeAlpha(after) > 250)
+  func request(_ time: Double) -> CreatorPreview.Request {
+    CreatorPreview.Request(
+      source: source, frame: 0, rate: .standard, look: .original, correction: nil,
+      strength: 1, specialist: picture.specialist, seconds: time)
+  }
+  #expect(!request(1).canDisplay(request(2)))
+  #expect(request(1.5).canDisplay(request(1)))
+  let previous = request(1)
+  picture.specialist?.blur = 0.1
+  #expect(!request(1).canDisplay(previous))
 }
 
 @Test func stillOnlyPlaybackRendersAlphaAndTimedTextAndExportsFullDuration() async throws {

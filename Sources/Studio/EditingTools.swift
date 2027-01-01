@@ -42,6 +42,10 @@ enum StudioTool: String, CaseIterable, Identifiable {
   static let basic = Array(allCases.dropFirst().prefix(8))
   static let creator = Array(allCases.dropFirst(1 + basic.count).prefix(10))
   static let specialist = Array(allCases.dropFirst(1 + basic.count + creator.count))
+  var groupIndex: Int {
+    if Self.specialist.contains(self) { return 2 }
+    return Self.creator.contains(self) ? 1 : 0
+  }
   var id: Self { self }
   var icon: String {
     switch self {
@@ -131,13 +135,71 @@ struct EditingTools: View {
   @AppStorage("editor.largeControls") private var large = false
   @State private var group = 0
   @State private var appeared = false
+  @State private var searching = false
+  @State private var query = ""
+  @FocusState private var searchFocused: Bool
+  @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
   private let accent = TimelineDesign.tandem.focus
+
+  private var results: [StudioTool] {
+    if searching {
+      return StudioTool.allCases.filter { $0 != .home && $0.matchesTask(query) }
+    }
+    return group == 2 ? StudioTool.specialist : group == 1 ? StudioTool.creator : StudioTool.basic
+  }
+
+  private var searchField: some View {
+    HStack {
+      Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+      TextField("Search by task", text: $query)
+        .textFieldStyle(.plain).focused($searchFocused)
+        .accessibilityIdentifier("toolSearch")
+        .autocorrectionDisabled()
+        .onSubmit {
+          let matches = results
+          if matches.count == 1, let tool = matches.first, !tool.needsClips || !studio.clips.isEmpty
+          {
+            path.append(tool)
+          }
+        }
+      if !query.isEmpty {
+        Button {
+          query = ""
+          searchFocused = true
+        } label: {
+          Image(systemName: "xmark.circle.fill").frame(width: 44, height: 44).contentShape(.rect)
+        }.buttonStyle(.plain).accessibilityLabel("Clear search")
+      }
+    }
+    .padding(.horizontal, 12).frame(minHeight: 44)
+    .background(.white.opacity(0.08), in: .rect(cornerRadius: 12))
+    .padding(.horizontal, 18).padding(.vertical, 6)
+    .background(.regularMaterial)
+    .defaultFocus($searchFocused, true)
+    .task {
+      // Let the replacement scroll view install its text field before
+      // requesting first responder on macOS.
+      await Task.yield()
+      if !Task.isCancelled && path.isEmpty { searchFocused = true }
+    }
+    .task(id: query) {
+      guard voiceOver, !query.isEmpty else { return }
+      do { try await Task.sleep(for: .milliseconds(450)) } catch { return }
+      guard searchFocused, path.isEmpty else { return }
+      let matches = results
+      let message =
+        matches.isEmpty
+        ? String(localized: "No matching tools")
+        : String(localized: "Matching tools: \(matches.count)")
+      AccessibilityNotification.Announcement(message).post()
+    }
+  }
 
   var body: some View {
     NavigationStack(path: $path) {
       ScrollView {
         VStack(alignment: .leading, spacing: 10) {
-          if let clip = studio.selectedClip {
+          if !searching, let clip = studio.selectedClip {
             HStack(spacing: 14) {
               MediaPicture(
                 frame: ReelFrame(
@@ -160,20 +222,26 @@ struct EditingTools: View {
             }
             Divider()
           }
-          Picker("Tools", selection: $group) {
-            Text("Edit").tag(0)
-            Text("Create").tag(1)
-            Text("Studio").tag(2)
-          }.pickerStyle(.segmented).padding(.bottom, 4)
+          if !searching {
+            Picker("Tools", selection: $group) {
+              Text("Edit").tag(0)
+              Text("Create").tag(1)
+              Text("Studio").tag(2)
+            }.pickerStyle(.segmented).padding(.bottom, 4)
+          }
+          let items = results
+          if items.isEmpty {
+            ContentUnavailableView("No matching tools", systemImage: "magnifyingglass")
+          } else if searching, studio.clips.isEmpty, items.allSatisfy(\.needsClips) {
+            Label("Add a clip to the timeline to use these tools.", systemImage: "film")
+              .font(.subheadline).foregroundStyle(.secondary)
+          }
           LazyVGrid(
             columns: [
               GridItem(.adaptive(minimum: 260, maximum: 560), spacing: 10, alignment: .top)
             ], spacing: 10
           ) {
-            ForEach(
-              group == 2
-                ? StudioTool.specialist : group == 1 ? StudioTool.creator : StudioTool.basic
-            ) { item in
+            ForEach(items) { item in
               NavigationLink(value: item) {
                 HStack(spacing: 12) {
                   Image(systemName: item.icon).font(.title3).frame(width: 36, height: 40)
@@ -196,22 +264,41 @@ struct EditingTools: View {
                   studio.clips.isEmpty && item.needsClips)
             }
           }
-          Toggle("Larger editing controls", isOn: $large).toggleStyle(.switch)
-            .padding(.horizontal, 6).padding(.vertical, 8)
+          if !searching {
+            Toggle("Larger editing controls", isOn: $large).toggleStyle(.switch)
+              .padding(.horizontal, 6).padding(.vertical, 8)
+          }
         }.padding(18)
-      }.navigationTitle("Editing tools")
-        #if os(iOS)
-          .navigationBarTitleDisplayMode(.inline)
-        #endif
-        .navigationDestination(for: StudioTool.self) { item in destination(item) }
+      }
+      .id(searching)
+      .safeAreaInset(edge: .top, spacing: 0) { if searching { searchField } }
+      .navigationTitle("Editing tools")
+      #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+      #endif
+      .navigationDestination(for: StudioTool.self) { item in destination(item) }
     }
     .safeAreaInset(edge: .bottom, spacing: 0) {
       HStack {
         if path.isEmpty {
-          Text("EdiJoon").foregroundStyle(.secondary)
+          if searching {
+            Button("Cancel") {
+              searching = false
+              query = ""
+            }.buttonStyle(.plain).frame(minHeight: 44)
+          } else {
+            Button("Find a command", systemImage: "magnifyingglass") {
+              searching = true
+            }.buttonStyle(.plain).keyboardShortcut("f").frame(minHeight: 44)
+          }
         } else {
           Button("All tools", systemImage: "square.grid.2x2") {
             studio.playing = false
+            if let last = path.last {
+              group = last.groupIndex
+            }
+            query = ""
+            searching = false
             path = []
           }.buttonStyle(.plain)
         }
@@ -226,8 +313,7 @@ struct EditingTools: View {
       if !appeared {
         appeared = true
         if start != .home {
-          group =
-            StudioTool.specialist.contains(start) ? 2 : StudioTool.creator.contains(start) ? 1 : 0
+          group = start.groupIndex
           path = [start]
         }
       }

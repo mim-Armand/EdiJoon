@@ -74,7 +74,7 @@ extension EditingState {
     previous: EditingState, old: [Clip], new: [Clip], canvasChanged: Bool
   ) {
     guard let id = sequenceID, id == previous.sequenceID,
-      var value = specialist, let index = value.links.firstIndex(where: { $0.id == id }),
+      let value = specialist, let index = value.links.firstIndex(where: { $0.id == id }),
       previous.workshop.links.contains(where: { $0.id == id && $0.art == value.links[index].art }),
       !value.links[index].stale
     else { return }
@@ -83,17 +83,26 @@ extension EditingState {
         || items != previous.items || overlays != previous.overlays
         || old.map(AlternateCut.Part.init) != new.map(AlternateCut.Part.init)
     else { return }
-    value.links[index].stale = true
-    var dirty: Set<Int> = [value.links[index].art]
+    invalidateSceneSources([value.links[index].art], active: new)
+  }
+
+  // A replacement recording may change the pixels or sound without changing
+  // a single edit decision. Follow references in inactive cuts as well.
+  mutating func invalidateSceneSources(_ changedSources: Set<Int>, active: [Clip]) {
+    guard !changedSources.isEmpty, var value = specialist, !value.links.isEmpty else { return }
+    var dirty = changedSources
+    dirty.formUnion(value.links.lazy.filter(\.stale).map(\.art))
     let cuts = sequences ?? []
     var changed = true
     while changed {
       changed = false
       for i in value.links.indices where !value.links[i].stale {
-        let child = value.links[i].id
-        if let cut = cuts.first(where: { $0.id == child }),
-          cut.clips.contains(where: { dirty.contains($0.art) })
-        {
+        let link = value.links[i]
+        let affected =
+          link.id == sequenceID
+          ? active.contains { dirty.contains($0.art) }
+          : cuts.first { $0.id == link.id }?.clips.contains { dirty.contains($0.art) } == true
+        if dirty.contains(link.art) || affected {
           value.links[i].stale = true
           dirty.insert(value.links[i].art)
           changed = true

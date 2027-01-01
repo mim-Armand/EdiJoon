@@ -246,7 +246,7 @@ extension SpecialistPicture {
         inverted ? blend(clear, over: result, mask: matte) : blend(result, over: clear, mask: matte)
     }
     var regionMask: CIImage?
-    for region in regions where region.start <= time + 1e-8 && time + 1e-8 < region.end {
+    for region in regions where region.contains(time) {
       let box = region.rect(at: time)
       let area = CGRect(
         x: extent.minX + box.minX * extent.width, y: extent.minY + (1 - box.maxY) * extent.height,

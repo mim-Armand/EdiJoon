@@ -15,6 +15,10 @@ enum CreatorRender {
   }
 
   static func image(_ snapshot: ProjectSnapshot, full: Bool) async throws -> Data {
+    let frameRange = snapshot.playhead..<(snapshot.playhead + 1)
+    if ExportCheck.needsRefresh(snapshot.clips, frames: frameRange, picture: true, sound: false) {
+      throw WorkshopError.sceneRefresh
+    }
     for c in snapshot.clips where c.contains(snapshot.playhead) && c.hasVideo && !c.trackHidden {
       if let source = c.media,
         source.isOffline || !FileManager.default.isReadableFile(atPath: source.url.path)

@@ -597,6 +597,7 @@
 "Move to recovery" = "Mover a recuperación";
 "Move to recovery…" = "Mover a recuperación…";
 "Move to track" = "Mover a pista";
+"Move to track %lld · %@" = "Mover a la pista %lld · %@";
 "Move up" = "Subir";
 "Moved to recovery" = "Trasladado a recuperación";
 "Movie created. The original remains in Media library." = "Película creada. El original sigue en la biblioteca.";
@@ -632,6 +633,8 @@
 "No matching projects" = "Sin proyectos coincidentes";
 "No matching text." = "Ningún texto coincide.";
 "No matching tools" = "No hay herramientas que coincidan";
+"Matching tools: %lld" = "Herramientas encontradas: %lld";
+"Add a clip to the timeline to use these tools." = "Añade un clip a la línea de tiempo para usar estas herramientas.";
 "No measurable audio. Check mutes and try again." = "No se detecta audio. Revisa las pistas silenciadas.";
 "No media yet" = "Aún no hay archivos";
 "No picture" = "Sin imagen";
@@ -1276,6 +1279,15 @@
 "Advanced picture" = "Imagen avanzada";
 "Masks, tracking, speed ramps, scopes and LUTs" = "Máscaras, seguimiento, curvas de velocidad, visores y LUT";
 "Advanced sound" = "Sonido avanzado";
+"Precision audio" = "Audio de precisión";
+"Audio stems" = "Pistas de audio separadas";
+"Queue WAV stems" = "Añadir pistas WAV a la cola";
+"Preparing stems…" = "Preparando pistas…";
+"Direct to main" = "Directo a la salida principal";
+"Buses" = "Buses";
+"Timing and routing" = "Sincronización y enrutamiento";
+"Route to" = "Enviar a";
+"Each bus with audio gets a full-length 24-bit WAV. Stems keep track levels, solos and mutes." = "Cada bus con audio genera un WAV de 24 bits de duración completa. Se conservan los niveles, los solos y los silencios de las pistas.";
 "Subframe sync, buses and stem exports" = "Sincronía por muestras, buses y pistas separadas";
 "Transcript edit" = "Editar transcripción";
 "Move or remove spoken passages" = "Mueve o elimina fragmentos de diálogo";

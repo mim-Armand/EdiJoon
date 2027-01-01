@@ -132,7 +132,7 @@ enum ProjectFile {
 
     func open(
       in folder: URL?, id: Int, replacement: URL?, rate: FrameRate, package: FileAccess?,
-      preview: Bool = false
+      preview: Bool = false, required: [FrameRate: Int] = [:]
     )
       async throws
       -> MediaSource
@@ -170,7 +170,8 @@ enum ProjectFile {
         guard let media = try? await MediaSource.open(url, package: package),
           media.hasAudio == audio, media.hasVideo == (video != nil),
           media.isStill == (still == true),
-          media.frameCount(at: rate) >= frames
+          media.frameCount(at: rate) >= frames,
+          required.allSatisfy({ media.frameCount(at: $0.key) >= $0.value })
         else { continue }
         if replacement == nil && (video != media.format || media.frameCount(at: rate) != frames) {
           continue
@@ -268,15 +269,19 @@ enum ProjectFile {
     /// Use the last edit boundary across all tracks, including gaps and audio tails.
     var frameCount: Int { clips.reduce(0) { max($0, $1.position + $1.frames) } }
 
+    func recording(_ source: Int) throws -> Reference {
+      guard (firstSource..<(firstSource + media.count)).contains(source) else {
+        throw Failure.invalid
+      }
+      return media[source - firstSource]
+    }
+
     private func length(of source: Int) throws -> Int {
       if media.isEmpty {
         guard Studio.reel.indices.contains(source) else { throw Failure.invalid }
         return Int(ceil(5 * (format?.rate ?? .standard).fps - 1e-7))
       }
-      guard (firstSource..<(firstSource + media.count)).contains(source) else {
-        throw Failure.invalid
-      }
-      return Int(media[source - firstSource].frames)
+      return Int(try recording(source).frames)
     }
 
     /// Validate the entire edit before opening referenced files or handing
@@ -386,8 +391,8 @@ enum ProjectFile {
         var options = EditingState()
         cut.fill(&options)
         for c in cut.clips {
-          guard !media.isEmpty, used.contains(c.art) else { throw Failure.invalid }
-          let file = media[c.art - firstSource]
+          guard used.contains(c.art) else { throw Failure.invalid }
+          let file = try recording(c.art)
           let available =
             file.still == true
             ? clock.frameLimit
@@ -822,13 +827,15 @@ enum ProjectFile {
     {
       try Task.checkCancellation()
       let (edit, frame) = index.pick(target)
-      let media = kind == .sample ? nil : try await recording(edit.source)
+      let stale = archive.editing?.workshop.links.contains { $0.art == edit.source && $0.stale }
+      let media = kind == .sample || stale == true ? nil : try await recording(edit.source)
       try Task.checkCancellation()
       return ProjectThumbnail.Input(
         kind: kind, duration: rate.time(frameCount).seconds, art: edit.source,
         frame: edit.start + frame - edit.position,
         range: edit.start..<(edit.start + edit.frames),
-        rate: rate, look: VideoLook(rawValue: edit.look) ?? .original, media: media,
+        rate: rate, look: VideoLook(rawValue: edit.look) ?? .original,
+        picture: archive.editing?.items[edit.id]?.picture ?? PictureSettings(), media: media,
         markPosition: markPosition)
     }
 
@@ -940,11 +947,32 @@ enum ProjectFile {
     }
     var media: [Int: MediaSource] = [:]
     var embedded: [UUID: MediaSource] = [:]
+    var replaced = Set<Int>()
+    var replacedAssets = Set<UUID>()
+    // A match on the active grid can still be one frame short in a faster
+    // alternate cut. Portable aliases share a single opened recording.
+    var canonical = [UUID: Int]()
+    for (index, file) in archive.media.enumerated() {
+      if let id = file.assetID, canonical[id] == nil { canonical[id] = firstSource + index }
+    }
+    var requirements = [Int: [FrameRate: Int]]()
+    for cut in archive.editing?.sequences ?? [] {
+      let clock = cut.format?.rate ?? .standard
+      for part in cut.clips {
+        let end = part.offset + part.length
+        let asset = try archive.recording(part.art).assetID
+        let source = asset.flatMap { canonical[$0] } ?? part.art
+        if end > (requirements[source]?[clock] ?? 0) {
+          requirements[source, default: [:]][clock] = end
+        }
+      }
+    }
     for (index, reference) in archive.media.enumerated() {
       try Task.checkCancellation()
       let id = firstSource + index
       if let assetID = reference.assetID, let opened = embedded[assetID] {
         media[id] = opened
+        if replacedAssets.contains(assetID) { replaced.insert(id) }
         continue
       }
       let uniqueName = nameCounts[reference.name.lowercased()] == 1
@@ -952,7 +980,12 @@ enum ProjectFile {
       let opened: MediaSource
       do {
         opened = try await reference.open(
-          in: directory, id: id, replacement: replacements[id], rate: rate, package: package)
+          in: directory, id: id, replacement: replacements[id], rate: rate, package: package,
+          required: requirements[id] ?? [:])
+        if replacements[id] != nil {
+          replaced.insert(id)
+          if let assetID = reference.assetID { replacedAssets.insert(assetID) }
+        }
       } catch is MissingMedia where allowOffline {
         opened = MediaSource.offline(
           name: reference.name, format: reference.video,
@@ -976,7 +1009,8 @@ enum ProjectFile {
         fadeIn: edit.fadeIn ?? 0, fadeOut: edit.fadeOut ?? 0, crossfade: edit.crossfade ?? 0,
         mutedGain: edit.gain == 0 ? edit.unmuteGain : nil)
     }
-    let editing = archive.editing ?? EditingState()
+    var editing = archive.editing ?? EditingState()
+    editing.invalidateSceneSources(replaced, active: clips)
     try editing.validate(clips: clips, rate: rate)
     let retained = Set(editing.library)
     let snapshot = ProjectSnapshot(

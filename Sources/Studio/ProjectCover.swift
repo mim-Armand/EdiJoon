@@ -59,7 +59,7 @@ struct ProjectCover: View {
   let item: ProjectItem
   @ObservedObject var recents: RecentProjects
   var small = false
-  @State private var cover: ProjectThumbnail?
+  @State private var cached: (key: PreviewKey, cover: ProjectThumbnail)?
   @State private var unavailable = false
 
   private struct PreviewKey: Equatable {
@@ -68,13 +68,14 @@ struct ProjectCover: View {
   }
 
   private var previewKey: PreviewKey {
-    if case .recent(let entry) = item {
-      return PreviewKey(item: item, version: recents.saveVersion(entry))
-    }
-    return PreviewKey(item: item, version: 0)
+    PreviewKey(item: item, version: recents.coverVersion(item))
   }
 
   var body: some View {
+    // Discard a previous revision synchronously, before the reload task
+    // starts. In particular, a privacy edit may have masked the saved frame.
+    let key = previewKey
+    let cover = cached?.key == key ? cached?.cover : nil
     let shape = RoundedRectangle(cornerRadius: small ? 6 : 12, style: .continuous)
     Color.clear.aspectRatio(16 / 9, contentMode: .fit)
       .background(
@@ -107,14 +108,14 @@ struct ProjectCover: View {
       .accessibilityLabel(
         cover?.duration ?? (unavailable ? "Preview unavailable" : "Loading preview")
       )
-      .onDisappear { cover = nil }
-      .task(id: previewKey, priority: .utility) {
-        cover = nil
+      .onDisappear { cached = nil }
+      .task(id: key, priority: .utility) {
+        cached = nil
         unavailable = false
         do {
           let preview = try await ThumbnailQueue.shared.load(item, in: recents)
           try Task.checkCancellation()
-          cover = preview
+          if key == previewKey { cached = (key, preview) }
         } catch {
           if !Task.isCancelled { unavailable = true }
         }

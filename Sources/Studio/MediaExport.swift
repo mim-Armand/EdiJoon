@@ -74,7 +74,7 @@ enum MediaExport {
     let rate = format?.rate ?? clips.first?.rate ?? .standard
     let silentRange =
       range.map { frames in
-        !clips.contains { $0.hasAudio && $0.timedAudioFrames.overlaps(frames) }
+        !clips.contains { $0.hasAudio && $0.audioFrames.overlaps(frames) }
       } ?? false
     if movie && (graphicsOnly || silentRange) {
       cut = MediaComposition(

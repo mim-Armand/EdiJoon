@@ -308,6 +308,69 @@ private func fadePeaks(_ asset: AVAsset, mix: AVAudioMix? = nil) async throws ->
   }
 }
 
+@Test func sampleTimingMovesBothFadeEdgesWithSoundInPreviewAndExport() async throws {
+  let studio = Studio(independent: true, empty: true)
+  try studio.importMedia([try await MediaFixtures.movie()])
+  let id = studio.clip.id
+  try #require(studio.setFade(id: id, kind: .fadeIn, frames: 10))
+  try #require(studio.setFade(id: id, kind: .fadeOut, frames: 10))
+  // Retain frames 12..<48 of the recording, then delay its sound by six frames.
+  var mix = studio.clip.audio
+  mix.precision = SampleTiming(delay: 9600, lower: 0.4, upper: 1.6)
+  try #require(studio.setSound(mix, id: id))
+  #expect(studio.clip.audioFrames == 18..<54)
+  #expect(PrecisionEdit(.fadeIn, index: 0, in: studio)?.boundary == 18)
+  #expect(PrecisionEdit(.fadeOut, index: 0, in: studio)?.boundary == 54)
+  #expect(studio.fadeLimit(id: id, kind: .fadeOut) == 26)
+  let preview = try await MediaComposer().build(studio.clips, format: studio.format)
+  let live = try await fadePeaks(preview.asset, mix: preview.audioMix)
+  let url = fadeURL("wav")
+  defer { try? FileManager.default.removeItem(at: url) }
+  try await MediaExport.write(
+    studio.clips, format: studio.format, to: url, options: .init(container: .wav)
+  ) { _ in }
+  let encoded = try await fadePeaks(AVURLAsset(url: url))
+  for peaks in [live, encoded] {
+    try #require(peaks[35] > 0.05)
+    #expect(peaks[16] < 0.001 && peaks[55] < 0.001)
+    #expect(abs(peaks[22] / peaks[35] - 0.5) < 0.12)
+    #expect(abs(peaks[49] / peaks[35] - 0.5) < 0.12)
+  }
+  mix.precision = SampleTiming(delay: -9600, lower: 0.4, upper: 0.9)
+  try #require(studio.setSound(mix, id: id))
+  #expect(studio.clip.audioFrames == 6..<21)
+  #expect(studio.clip.fadeIn == 10 && studio.clip.fadeOut == 5)
+  #expect(EJCutFades(studio.timeline, 0).fadeOut == 5)
+  studio.undo()
+  #expect(studio.clip.fadeOut == 10 && studio.clip.audioFrames == 18..<54)
+}
+
+@Test func syncAndSampleTrimsLimitBothCrossfadeHandlesWithoutChangingTheCut() async throws {
+  let studio = Studio(independent: true, empty: true)
+  try studio.importMedia([try await MediaFixtures.movie()])
+  studio.seek(1)
+  studio.split()
+  let first = studio.clips[0].id
+  let second = studio.clips[1].id
+  try #require(studio.setFade(id: first, kind: .crossfade, frames: 12))
+  // Only three frames of the first recording remain after the join.
+  var mix = studio.clips[0].audio
+  mix.precision = SampleTiming(delay: 4800, lower: 0, upper: 1)
+  try #require(studio.setSound(mix, id: first))
+  #expect(studio.clips[0].crossfade == 12)
+  #expect(studio.audibleWindows()[first] == 0..<33)
+  #expect(studio.audibleWindows()[second] == 21..<60)
+  // The second recording has two complete frames before the join.
+  mix.precision = SampleTiming(delay: -3201, lower: 1, upper: 2)
+  try #require(studio.setSound(mix, id: second))
+  #expect(studio.fadeLimit(id: first, kind: .crossfade) == 5)
+  #expect(studio.clips[0].crossfade == 5)
+  #expect(studio.audibleWindows()[second] == 28..<60)
+  #expect(studio.clips.map(\.frames) == [30, 30])
+  studio.undo()
+  #expect(studio.clips[0].crossfade == 12)
+}
+
 @Test func adjacentFadeInsAndRepeatedCrossfadesAvoidVolumeSpikes() async throws {
   let studio = Studio(independent: true)
   try studio.importMedia([try await MediaFixtures.movie()])

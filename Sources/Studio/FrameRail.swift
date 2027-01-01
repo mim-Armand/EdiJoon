@@ -373,12 +373,39 @@ struct AudioDrawing {
       if let media = shot.clip.media {
         guard let envelope = media.waveform.envelope else { continue }
         if edges.isEmpty { edges = Self.columnTimes(map, count: count) }
-        let start = shot.clip.sourceStart
-        let end = min(media.duration, start + shot.clip.duration)
+        let audio = shot.clip.audio
+        let start = shot.clip.sourceStart - audio.delaySeconds
+        let lower = max(start, media.audioSeconds.lowerBound, audio.precision?.lower ?? 0)
+        let end = start + shot.clip.duration
+        let upper = min(end, media.audioSeconds.upperBound, audio.precision?.upper ?? 86400)
+        guard lower < upper else { continue }
         let offset = start - Double(shot.start) / map.rate.fps
+        // Find the first visible mute once, then sweep the sorted spans
+        // alongside the columns. A wide bar may contain several audible parts.
+        let muted = audio.redactedRanges
+        let visible = max(lower, edges[columns.lowerBound] + offset)
+        var cursor = 0
+        var high = muted.count
+        while cursor < high {
+          let mid = (cursor + high) / 2
+          if muted[mid].upperBound <= visible { cursor = mid + 1 } else { high = mid }
+        }
         for i in columns {
-          let peak = envelope.peak(
-            from: max(start, edges[i] + offset), to: min(end, edges[i + 1] + offset))
+          var from = max(lower, edges[i] + offset)
+          let to = min(upper, edges[i + 1] + offset)
+          // Ignore sub-nanosecond residue at shared frame/sample edges.
+          guard to - from > 1e-9 else { continue }
+          var peak = 0.0
+          while cursor < muted.count, muted[cursor].lowerBound < to {
+            let mute = muted[cursor]
+            if mute.lowerBound - from > 1e-9 {
+              peak = max(peak, envelope.peak(from: from, to: mute.lowerBound))
+            }
+            from = max(from, mute.upperBound)
+            if from > to { break }
+            cursor += 1
+          }
+          if to - from > 1e-9 { peak = max(peak, envelope.peak(from: from, to: to)) }
           add(peak * shot.clip.mixGain, at: i, mixed: mixed)
         }
         continue
@@ -737,21 +764,36 @@ private struct RangeHighlight: View {
 /// Geometry depends on the cut, viewport and lens. Playback changes none
 /// of those until the viewport follows the playhead across its edge.
 private final class RailProjection {
-  private var previous: (UUID, UInt64, UInt64, TimelineMap, Bool, [Int])?
+  private struct Key: Equatable {
+    let project: UUID
+    let playback: Studio.PlaybackKey
+    let map: TimelineMap
+    let pictures: [Int]?
+    let sounds: [Int]?
+  }
+  private var previous: Key?
   private(set) var video: [ShotSpan] = []
   private(set) var audio: [ShotSpan] = []
   private(set) var lanes: [[ShotSpan]] = [[], []]
   private(set) var ramps: [AudioRamp] = []
 
-  func update(_ studio: Studio, _ map: TimelineMap, layered: Bool, rows: [Int]) -> RailProjection {
-    let key = (studio.projectID, studio.revision, studio.mediaGeneration, map, layered, rows)
+  func update(_ studio: Studio, _ map: TimelineMap, layout: RailLayout) -> RailProjection {
+    let key = Key(
+      project: studio.projectID, playback: studio.playbackKey, map: map,
+      pictures: layout.layered ? layout.pictureRows : nil,
+      sounds: layout.splitAudio ? layout.soundRows : nil)
     if let previous, previous == key { return self }
     previous = key
-    let all = map.spans(studio.clips)
+    let layers = key.sounds.flatMap { sounds in
+      layout.layered || studio.independent ? Set(sounds + (key.pictures ?? [])) : nil
+    }
+    let indices = studio.lookup.visibleIndices(
+      in: studio.clips, layers: layers, frames: map.visibleFrames)
+    let all = map.spans(studio.clips, indices: indices)
     let pictures =
-      studio.independent && !layered
+      studio.independent && !layout.layered
       ? map.spans(studio.clips, program: studio.program) : all
-    video = pictures.filter { $0.clip.hasVideo && (!layered || rows.contains($0.clip.layer)) }
+    video = pictures.filter { $0.clip.hasVideo && key.pictures?.contains($0.clip.layer) != false }
     audio = all.filter { $0.clip.hasAudio }
     lanes = [[ShotSpan]](repeating: [], count: 32)
     for span in audio { lanes[span.clip.layer].append(span) }
@@ -769,7 +811,7 @@ struct FrameRail: View {
   let map: TimelineMap
   let preview: ReelFrame?
   var body: some View {
-    let tracks = projection.update(studio, map, layered: layout.layered, rows: layout.pictureRows)
+    let tracks = projection.update(studio, map, layout: layout)
     let spans = tracks.video
     let w = layout.width
     let h = layout.height
@@ -882,11 +924,11 @@ struct FrameRail: View {
           },
           canSelect: { point in
             guard studio.independent, let row = layout.row(at: point.y) else { return false }
-            return row.target(at: map.frame(at: point.x), in: studio.clips) != nil
+            return studio.lookup.target(row, at: map.frame(at: point.x), in: studio.clips) != nil
           },
           canMove: { point in
             guard let row = layout.row(at: point.y),
-              let i = row.target(at: map.frame(at: point.x), in: studio.clips)
+              let i = studio.lookup.target(row, at: map.frame(at: point.x), in: studio.clips)
             else { return false }
             return studio.unlocked(studio.clips[i].layer)
               && (row.kind == .video || !studio.clips[i].hasVideo)
@@ -922,10 +964,14 @@ struct FrameRail: View {
               studio.move(-1)
             }
             Button(studio.independent ? "Nudge one frame later" : "Move later") { studio.move(1) }
-            if studio.independent && clip.layer < 2 {
-              Button("Move to \(clip.hasVideo ? "V" : "A")\(2 - clip.layer)") {
-                if !studio.place(id: clip.id, layer: 1 - clip.layer, at: clip.position) {
-                  studio.announce("The other layer is occupied")
+            if studio.independent {
+              ForEach(studio.editing.tracks) { track in
+                if studio.canPlace(id: clip.id, layer: track.layer, at: clip.position) {
+                  Button("Move to track \(track.layer + 1) · \(track.name)") {
+                    studio.playing = false
+                    skim.stop()
+                    studio.place(id: clip.id, layer: track.layer, at: clip.position)
+                  }
                 }
               }
             }

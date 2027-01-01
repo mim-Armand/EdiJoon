@@ -173,13 +173,17 @@ struct ProjectStorageReport: Sendable {
             uses: uses[id]?.sorted() ?? [], archived: archived))
       }
     }
-    let counts = Dictionary(grouping: snapshot.clips.compactMap { $0.media?.url }, by: { $0 })
-    let unique = Dictionary(grouping: snapshot.allMedia.values, by: \.url)
+    let sources = snapshot.allMedia
+    var counts = [URL: Int]()
+    for (art, count) in snapshot.editing.sourceUseCounts(in: snapshot.clips) {
+      if let url = sources[art]?.url { counts[url, default: 0] += count }
+    }
+    let unique = Dictionary(grouping: sources.values, by: \.url)
     let media = unique.compactMap { url, grouped -> Media? in
       guard let source = grouped.first else { return nil }
       let size = source.isOffline ? nil : try? ProjectStorage.FileStamp(url)?.size
       return Media(
-        id: url, bytes: size.map { Int64(clamping: $0) }, count: counts[url]?.count ?? 0,
+        id: url, bytes: size.map { Int64(clamping: $0) }, count: counts[url] ?? 0,
         name: source.name)
     }
     return Self(

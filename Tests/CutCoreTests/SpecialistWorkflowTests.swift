@@ -288,7 +288,7 @@ private func workshopStudio() async throws -> Studio {
   shot.audio.precision = SampleTiming(
     delay: 4800, lower: shot.sourceStart, upper: shot.sourceStart + shot.duration)
   #expect(CompactPlan([shot], margin: 0).segments.first?.span == 20..<40)
-  #expect(shot.timedAudioFrames == 23..<40)
+  #expect(shot.audioFrames == 23..<40)
 }
 
 @Test func studioSteepRampsBoundDeviationAndPreserveRedactions() async throws {

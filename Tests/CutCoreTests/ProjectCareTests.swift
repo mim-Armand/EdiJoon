@@ -149,6 +149,113 @@ private func careFolder() throws -> URL {
   #expect(try await ProjectFile.read(file).clips.count == 2)
 }
 
+@Test func alternateCutsRequireRealMediaEvenWhenTheActiveCutIsIllustrated() async throws {
+  let root = try careFolder()
+  defer { try? FileManager.default.removeItem(at: root) }
+  let file = root.appendingPathComponent("Illustrated.edijoon")
+  let sample = Studio(motion: true, independent: true)
+  try #require(sample.comment("Review", by: "", version: "A", ink: [], at: 1))
+  let saved = try await ProjectFile.encode(sample.snapshotForSaving())
+  try saved.write(to: file)
+  let loaded = try await ProjectFile.read(file)
+  #expect(loaded.allMedia.isEmpty && loaded.clips.count == sample.clips.count)
+  var doc = try #require(JSONSerialization.jsonObject(with: saved) as? [String: Any])
+  var edit = loaded.editing
+  var cut = AlternateCut(studio: sample, name: "Invalid source")
+  cut.clips = Array(cut.clips.prefix(1))
+  for art in [0, Studio.reel.count, Int.max] {
+    cut.clips[0].art = art
+    edit.sequences = [cut]
+    doc["editing"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(edit))
+    try JSONSerialization.data(withJSONObject: doc).write(to: file)
+    await #expect(throws: (any Error).self) { try await ProjectFile.read(file) }
+  }
+}
+
+@Test func replacementCannotTruncateAnInactiveSequenceOnAFasterClock() async throws {
+  let root = try careFolder()
+  defer { try? FileManager.default.removeItem(at: root) }
+  let file = root.appendingPathComponent("Interview.edijoon")
+  let source = try await MediaFixtures.movie()
+  let studio = Studio(independent: true, empty: true)
+  try studio.importMedia([source])
+  let size = try #require(source.format?.size)
+  let slow = VideoFormat(rate: FrameRate(numerator: 24000, denominator: 1001), size: size)
+  let fast = VideoFormat(rate: FrameRate(numerator: 60, denominator: 1), size: size)
+  try #require(studio.setCanvas(slow))
+  try #require(studio.duplicateSequence(name: "60 fps"))
+  let snapshot = studio.snapshotForSaving()
+  let data = try await ProjectFile.encode(snapshot)
+  var doc = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+  var media = try #require(doc["media"] as? [[String: Any]])
+  // A 2.001s recording spans 48 frames at 23.976 and 121 frames at 60.
+  // The 2.000s replacement spans the same 48 but only 120 at 60.
+  media[0].removeValue(forKey: "bookmark")
+  media[0]["seconds"] = 2.001
+  media[0]["name"] = "Missing.mov"
+  doc["media"] = media
+  var edit = snapshot.editing
+  edit.sequences?[0].format = fast
+  edit.sequences?[0].clips[0].length = 121
+  doc["editing"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(edit))
+  try JSONSerialization.data(withJSONObject: doc).write(to: file)
+  let art = studio.clips[0].art
+  await #expect(throws: MissingMedia.self) {
+    try await ProjectFile.read(file, replacements: [art: source.url])
+  }
+  try studio.restore(await ProjectFile.readVersioned(file, allowOffline: true).snapshot)
+  let revision = studio.revision
+  #expect(throws: MissingMedia.self) { try studio.relink([art: source]) }
+  #expect(studio.revision == revision && studio.library[art]?.isOffline == true)
+  let cut = try #require(edit.sequences?.first)
+  #expect(studio.activateSequence(cut.id))
+  #expect(studio.lookup.end == 121)
+}
+
+@Test func replacingInactiveSceneMediaInvalidatesAllParentsAndTheirCovers() async throws {
+  let root = try careFolder()
+  defer { try? FileManager.default.removeItem(at: root) }
+  let file = root.appendingPathComponent("Nested.edijoon")
+  let source = try await MediaFixtures.movie()
+  let studio = Studio(independent: true, empty: true)
+  try studio.importMedia([source])
+  try studio.addMedia([source, source], toLibraryOnly: true)
+  try #require(studio.duplicateSequence(name: "Outer"))
+  try #require(studio.duplicateSequence(name: "Inner"))
+  var snapshot = studio.snapshotForSaving()
+  let arts = studio.library.keys.sorted()
+  let cuts = try #require(snapshot.editing.sequences)
+  snapshot.editing.sequences?[0].clips[0].art = arts[1]
+  snapshot.editing.sequences?[1].clips[0].art = arts[2]
+  snapshot.editing.workshop.links = [
+    NestedSource(id: cuts[0].id, art: arts[0]), NestedSource(id: cuts[1].id, art: arts[1]),
+  ]
+  let data = try await ProjectFile.encode(snapshot)
+  var doc = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+  var media = try #require(doc["media"] as? [[String: Any]])
+  media[2].removeValue(forKey: "bookmark")
+  media[2]["name"] = "Missing.mov"
+  doc["media"] = media
+  try JSONSerialization.data(withJSONObject: doc).write(to: file)
+  let direct = try await ProjectFile.read(file, replacements: [arts[2]: source.url])
+  #expect(direct.editing.workshop.links.allSatisfy { $0.stale })
+  try studio.restore(await ProjectFile.readVersioned(file, allowOffline: true).snapshot)
+  try studio.relink([arts[2]: source])
+  #expect(studio.clips[0].staleScene)
+  #expect(studio.editing.workshop.links.allSatisfy { $0.stale })
+  studio.undo()
+  #expect(!studio.clips[0].staleScene && studio.library[arts[2]]?.isOffline == true)
+  studio.redo()
+  #expect(studio.clips[0].staleScene && studio.library[arts[2]] === source)
+  let report = try await ProjectStorageReport.inspect(
+    studio.snapshotForSaving(), retained: [], documents: [], unavailable: 0,
+    history: ProjectHistory(drafts: root.appendingPathComponent("Drafts")),
+    library: root.appendingPathComponent("Imports"))
+  #expect(report.media.count == 1 && report.media.first?.count == 3)
+  try await ProjectFile.encode(studio.snapshotForSaving()).write(to: file)
+  #expect(try await ProjectFile.thumbnailInput(file).media == nil)
+}
+
 @Test func preUpgradeAndAutosaveVersionsRestoreIndependentDocuments() async throws {
   let root = try careFolder()
   defer { try? FileManager.default.removeItem(at: root) }
