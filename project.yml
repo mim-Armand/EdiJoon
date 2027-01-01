@@ -50,7 +50,29 @@ targets:
   EdiJoon_macOS:
     templates: [Editor]
     platform: macOS
+    dependencies:
+      - target: Recorder
+        embed: true
+        codeSign: true
     settings:
       base:
-        CURRENT_PROJECT_VERSION: 8
+        CURRENT_PROJECT_VERSION: 9
         CODE_SIGN_ENTITLEMENTS: Resources/EdiJoon-macOS.entitlements
+        ENABLE_DEBUG_DYLIB: NO
+  Recorder:
+    type: xpc-service
+    platform: macOS
+    sources:
+      - Sources/Recorder
+      - Sources/Studio/MacRecordingProtocol.swift
+    settings:
+      base:
+        INFOPLIST_FILE: Resources/Recorder.plist
+        CODE_SIGN_ENTITLEMENTS: Resources/Recorder.entitlements
+        PRODUCT_BUNDLE_IDENTIFIER: com.github.mim-Armand.EdiJoon.Recorder
+        ENABLE_HARDENED_RUNTIME: YES
+        ENABLE_DEBUG_DYLIB: NO
+        SKIP_INSTALL: YES
+        SWIFT_VERSION: "5.0"
+        MARKETING_VERSION: "0.1"
+        CURRENT_PROJECT_VERSION: 9

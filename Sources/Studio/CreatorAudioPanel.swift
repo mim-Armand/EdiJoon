@@ -488,7 +488,7 @@ private struct VolumeDrawing: View {
         let item = AVPlayerItem(asset: value.asset)
         mix = value.audioMix
         item.audioMix = edit.bypass && !edit.hasSpecialistEdits ? nil : mix
-        let next = try PreviewOutput.player(for: item)
+        let next = AVPlayer(playerItem: item)
         player = next
         if let start, start.isNumeric {
           await next.seek(to: start, toleranceBefore: .zero, toleranceAfter: .zero)

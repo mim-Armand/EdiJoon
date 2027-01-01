@@ -511,9 +511,6 @@ private final class RetimedAudio {
     output.audioTimePitchAlgorithm = pitch
     guard reader.canAdd(output) else { throw CreatorPictureError.incompatible }
     reader.add(output)
-    #if os(macOS)
-      try MacPreviewOutput.checkProcessing()
-    #endif
     guard reader.startReading() else { throw reader.error ?? CreatorPictureError.incompatible }
     if let url = reverse {
       guard FileManager.default.createFile(atPath: url.path, contents: nil) else {

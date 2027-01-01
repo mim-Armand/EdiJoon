@@ -89,9 +89,6 @@ actor MeterReader {
     output.alwaysCopiesSampleData = false
     guard reader.canAdd(output) else { throw CocoaError(.fileReadCorruptFile) }
     reader.add(output)
-    #if os(macOS)
-      try MacPreviewOutput.checkProcessing()
-    #endif
     guard reader.startReading() else { throw reader.error ?? CocoaError(.fileReadCorruptFile) }
     defer { if reader.status == .reading { reader.cancelReading() } }
 

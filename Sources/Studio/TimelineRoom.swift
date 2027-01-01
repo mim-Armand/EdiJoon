@@ -439,24 +439,8 @@ struct TimelineRoom: View {
       .onChange(of: projects.busy) {
         if !projects.busy { projects.edited(studio, skim: skim) }
       }
-      #if os(macOS)
-        .onReceive(MacPreviewOutput.shared.interrupted) { stopped in
-          // The single Mac editor also hosts library and comparison previews.
-          // Explain a lost route for any of them, but only reset its own player.
-          if stopped.contains(where: { $0 === playback.player }) {
-            studio.playing = false
-            playback.reset()
-          }
-          playback.problem = MacPreviewOutput.OutputUnavailable().localizedDescription
-        }
-      #endif
       .onChange(of: phase) {
-        if phase == .active {
-          #if os(macOS)
-            MacPreviewOutput.shared.refresh()
-          #endif
-          projects.edited(studio, skim: skim)
-        }
+        if phase == .active { projects.edited(studio, skim: skim) }
         if phase == .background {
           resumeLoop = false
           studio.playing = false
@@ -989,9 +973,6 @@ struct TimelineRoom: View {
       ) { toggle() }.keyboardShortcut(.space, modifiers: [])
       IconKey("forward.frame.fill", "Next frame", size: 14, hit: 35) { step(1) }.keyboardShortcut(
         .rightArrow, modifiers: [])
-      #if os(macOS)
-        if studio.imported { PreviewOutputMenu().padding(.leading, 6) }
-      #endif
     }
   }
   func step(_ by: Int) {

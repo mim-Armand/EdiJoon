@@ -234,7 +234,7 @@ struct ReferencePanel: View {
         if studio.imported, !studio.clips.isEmpty {
           do {
             let item = try await CreatorRender.item(for: studio.clips, format: studio.format)
-            if !Task.isCancelled { player = try PreviewOutput.player(for: item) }
+            if !Task.isCancelled { player = AVPlayer(playerItem: item) }
           } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
         }
       }

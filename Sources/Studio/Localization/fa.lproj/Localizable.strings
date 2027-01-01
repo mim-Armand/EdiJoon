@@ -1328,10 +1328,5 @@
 "Batch presets" = "پیش‌تنظیم‌های گروهی";
 "Repeat edits, title styles and output settings" = "تکرار ویرایش، سبک عنوان و تنظیمات خروجی";
 
-"Preview sound" = "صدای پیش‌نمایش";
-"Sound off" = "صدا خاموش است";
-"Choose a playback-only output to keep the microphone off." = "برای خاموش ماندن میکروفون، دستگاهی را انتخاب کنید که فقط خروجی صدا دارد.";
-"Connect an output-only device or select one in Sound settings to preview audio." = "برای شنیدن پیش‌نمایش، دستگاهی را که فقط خروجی صدا دارد وصل کنید یا در تنظیمات صدا برگزینید.";
 "This camera cannot preview video separately from its microphone. Choose a different camera." = "پیش‌نمایش تصویر این دوربین بدون روشن شدن میکروفون آن ممکن نیست. دوربین دیگری انتخاب کنید.";
-"To process audio without microphone access, select an output-only device such as Mac speakers in System Settings → Sound, then try again." = "برای پردازش صدا بدون دسترسی به میکروفون، در تنظیمات سیستم ← صدا، دستگاهی را که فقط خروجی دارد، مانند بلندگوهای مک، انتخاب کنید و دوباره تلاش کنید.";
 "The first take uses the system microphone. You can choose another after allowing access when you record." = "برای اولین برداشت از میکروفون پیش‌فرض سیستم استفاده می‌شود. پس از دادن اجازهٔ دسترسی هنگام ضبط، می‌توانید میکروفون دیگری انتخاب کنید.";

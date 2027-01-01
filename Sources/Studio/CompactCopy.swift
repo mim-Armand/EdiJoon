@@ -119,9 +119,6 @@ struct CompactPlan: Sendable {
           start: rate.time(part.span.lowerBound),
           end: min(duration, rate.time(part.span.upperBound)))
         session.metadata = []
-        #if os(macOS)
-          if media.hasAudio { try MacPreviewOutput.checkProcessing() }
-        #endif
         try await session.export(to: file, as: movie ? .mov : .m4a)
         result = try await MediaSource.open(file)
         guard result.frameCount(at: rate) >= part.span.count, result.hasVideo == media.hasVideo,

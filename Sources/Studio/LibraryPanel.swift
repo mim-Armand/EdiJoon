@@ -176,7 +176,6 @@ private struct SourcePanel: View {
   @State private var problem = ""
   @State private var initialized = false
   @State private var ratingProblem = ""
-  @State private var playbackProblem: String?
   private var end: Int { max(0, Int(source.frameCount(at: studio.rate)) - 1) }
   private var frame: ReelFrame {
     let c = Clip(
@@ -265,10 +264,7 @@ private struct SourcePanel: View {
   }
   var body: some View {
     Form {
-      Section {
-        viewer
-        if let playbackProblem { Text(playbackProblem) }
-      }
+      Section { viewer }
       Section {
         NavigationLink {
           SourceOrganization(studio: studio, art: art)
@@ -388,13 +384,8 @@ private struct SourcePanel: View {
       return
     }
     let item = AVPlayerItem(asset: source.asset)
-    playbackProblem = nil
     item.forwardPlaybackEndTime = studio.rate.time(last + 1)
-    let next: AVPlayer
-    do { next = try PreviewOutput.player(for: item, hasAudio: source.hasAudio) } catch {
-      playbackProblem = error.localizedDescription
-      return
-    }
+    let next = AVPlayer(playerItem: item)
     next.seek(to: studio.rate.time(first), toleranceBefore: .zero, toleranceAfter: .zero)
     player = next
     next.play()

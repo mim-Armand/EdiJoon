@@ -51,48 +51,51 @@ private enum VoiceoverFailure: LocalizedError {
   }
 }
 
-// AVAudioEngine supplies the input in hardware format. The tap writes each
-// buffer on its own delivery queue. UI sampling is capped at ten times/sec.
-private final class VoiceTakeWriter: Sendable {
-  private struct State {
-    var file: AVAudioFile?
-    var peak: Float = 0
-    var frames: Int64 = 0
-    var failed = false
-  }
-  private let storage: Mutex<State>
-  init(file: AVAudioFile) { storage = Mutex(State(file: file)) }
+#if os(iOS)
+  // AVAudioEngine supplies the input in hardware format. The tap writes each
+  // buffer on its own delivery queue. UI sampling is capped at ten times/sec.
+  private final class VoiceTakeWriter: Sendable {
+    private struct State {
+      var file: AVAudioFile?
+      var peak: Float = 0
+      var frames: Int64 = 0
+      var failed = false
+    }
+    private let storage: Mutex<State>
+    init(file: AVAudioFile) { storage = Mutex(State(file: file)) }
 
-  func accept(_ buffer: AVAudioPCMBuffer) {
-    var peak: Float = 0
-    if let channels = buffer.floatChannelData, buffer.frameLength > 0 {
-      for i in 0..<Int(buffer.format.channelCount) {
-        var sample: Float = 0
-        let data = buffer.format.isInterleaved ? channels[0].advanced(by: i) : channels[i]
-        vDSP_maxmgv(data, vDSP_Stride(buffer.stride), &sample, vDSP_Length(buffer.frameLength))
-        peak = max(peak, sample)
+    func accept(_ buffer: AVAudioPCMBuffer) {
+      var peak: Float = 0
+      if let channels = buffer.floatChannelData, buffer.frameLength > 0 {
+        for i in 0..<Int(buffer.format.channelCount) {
+          var sample: Float = 0
+          let data = buffer.format.isInterleaved ? channels[0].advanced(by: i) : channels[i]
+          vDSP_maxmgv(data, vDSP_Stride(buffer.stride), &sample, vDSP_Length(buffer.frameLength))
+          peak = max(peak, sample)
+        }
+      }
+      storage.withLock { state in
+        guard !state.failed, let file = state.file else { return }
+        do {
+          try file.write(from: buffer)
+          state.frames += Int64(buffer.frameLength)
+          state.peak = max(state.peak, peak)
+        } catch { state.failed = true }
       }
     }
-    storage.withLock { state in
-      guard !state.failed, let file = state.file else { return }
-      do {
-        try file.write(from: buffer)
-        state.frames += Int64(buffer.frameLength)
-        state.peak = max(state.peak, peak)
-      } catch { state.failed = true }
-    }
-  }
-  func read(close: Bool = false) -> (Int64, Float, Bool) {
-    storage.withLock { state in
-      defer { state.peak = 0 }
-      if close {
-        state.file?.close()
-        state.file = nil
+    func read(close: Bool = false) -> (Int64, Float, Bool) {
+      storage.withLock { state in
+        defer { state.peak = 0 }
+        if close {
+          state.file?.close()
+          state.file = nil
+        }
+        return (state.frames, state.peak, state.failed)
       }
-      return (state.frames, state.peak, state.failed)
     }
   }
-}
+
+#endif
 
 @MainActor private final class Narration: ObservableObject {
   @Published var countdown: Int?
@@ -104,17 +107,22 @@ private final class VoiceTakeWriter: Sendable {
   @Published var level: Float = 0
   @Published var problem: String?
   @Published var playing = false
-  private var engine: AVAudioEngine?
-  private var writer: VoiceTakeWriter?
+  #if os(macOS)
+    private var recorder: MacRecorder?
+    private var discardPending = false
+  #else
+    private var engine: AVAudioEngine?
+    private var writer: VoiceTakeWriter?
+  #endif
   private var preview: AVAudioPlayer?
   private var work: Task<Void, Never>?
-  private var pending: URL?
   #if os(iOS)
+    private var pending: URL?
     private var usingSession = false
   #endif
 
   func record(limit: Double) {
-    guard !recording, countdown == nil, url == nil else { return }
+    guard !recording, !saving, countdown == nil, url == nil else { return }
     #if os(iOS)
       if AVAudioSession.sharedInstance().mode == .videoRecording {
         problem = String(localized: "Stop screen recording before recording a voiceover.")
@@ -123,7 +131,7 @@ private final class VoiceTakeWriter: Sendable {
     #endif
     problem = nil
     countdown = 3
-    work = Task {
+    work = Task { [self] in
       do {
         #if os(macOS)
           _ = try await RecordingMicrophone.authorize("")
@@ -156,40 +164,64 @@ private final class VoiceTakeWriter: Sendable {
             monitor = false
             problem = String(localized: "Monitoring is off because headphones are unavailable.")
           }
-        #endif
-        let engine = AVAudioEngine()
-        let input = engine.inputNode
-        let format = input.outputFormat(forBus: 0)
-        guard format.sampleRate > 0, format.channelCount > 0 else {
-          throw VoiceoverFailure.unavailable
-        }
-        let destination = try CreatorFiles.newFile(ext: "caf", stem: "Voiceover")
-        pending = destination
-        let file = try AVAudioFile(
-          forWriting: destination, settings: format.settings, commonFormat: format.commonFormat,
-          interleaved: format.isInterleaved)
-        let writer = VoiceTakeWriter(file: file)
-        engine.connect(input, to: engine.mainMixerNode, format: format)
-        engine.mainMixerNode.outputVolume = monitor ? 0.5 : 0
-        input.installTap(onBus: 0, bufferSize: 2048, format: format) { buffer, _ in
-          writer.accept(buffer)
-        }
-        self.writer = writer
-        self.engine = engine
-        engine.prepare()
-        try engine.start()
-        recording = true
-        while recording {
-          try await Task.sleep(for: .milliseconds(100))
-          let reading = writer.read()
-          elapsed = Double(reading.0) / format.sampleRate
-          level = reading.1
-          if reading.2 { throw VoiceoverFailure.write }
-          if !engine.isRunning || elapsed >= limit - 0.15 {
-            stop()
-            return
+          let engine = AVAudioEngine()
+          let input = engine.inputNode
+          let format = input.outputFormat(forBus: 0)
+          guard format.sampleRate > 0, format.channelCount > 0 else {
+            throw VoiceoverFailure.unavailable
           }
-        }
+          let destination = try CreatorFiles.newFile(ext: "caf", stem: "Voiceover")
+          pending = destination
+          let file = try AVAudioFile(
+            forWriting: destination, settings: format.settings, commonFormat: format.commonFormat,
+            interleaved: format.isInterleaved)
+          let writer = VoiceTakeWriter(file: file)
+          engine.connect(input, to: engine.mainMixerNode, format: format)
+          engine.mainMixerNode.outputVolume = monitor ? 0.5 : 0
+          input.installTap(onBus: 0, bufferSize: 2048, format: format) { buffer, _ in
+            writer.accept(buffer)
+          }
+          self.writer = writer
+          self.engine = engine
+          engine.prepare()
+          try engine.start()
+          recording = true
+          while recording {
+            try await Task.sleep(for: .milliseconds(100))
+            let reading = writer.read()
+            elapsed = Double(reading.0) / format.sampleRate
+            level = reading.1
+            if reading.2 { throw VoiceoverFailure.write }
+            if !engine.isRunning || elapsed >= limit - 0.15 {
+              stop()
+              return
+            }
+          }
+        #else
+          let file = try CreatorFiles.newFile(ext: "caf", stem: "Voiceover")
+          let session = MacRecorder()
+          recorder = session
+          discardPending = false
+          recording = true
+          session.level = { [weak self] elapsed, level in
+            self?.elapsed = elapsed
+            self?.level = level
+          }
+          session.voice(to: file, monitor: monitor, limit: limit) { [self] result in
+            recorder = nil
+            recording = false
+            saving = false
+            level = 0
+            if discardPending {
+              try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
+            } else {
+              do { url = try result.get() } catch {
+                try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
+                problem = error.localizedDescription
+              }
+            }
+          }
+        #endif
       } catch is CancellationError {
       } catch {
         discard()
@@ -202,30 +234,35 @@ private final class VoiceTakeWriter: Sendable {
     work?.cancel()
     work = nil
     countdown = nil
-    if let engine {
-      engine.stop()
-      engine.inputNode.removeTap(onBus: 0)
-    }
-    engine = nil
-    let reading = writer?.read(close: true)
-    writer = nil
-    #if os(iOS)
+    #if os(macOS)
+      if let recorder {
+        saving = true
+        recorder.stop()
+      }
+    #else
+      if let engine {
+        engine.stop()
+        engine.inputNode.removeTap(onBus: 0)
+      }
+      engine = nil
+      let reading = writer?.read(close: true)
+      writer = nil
       if usingSession {
         let session = AVAudioSession.sharedInstance()
         try? session.setActive(false, options: .notifyOthersOnDeactivation)
         try? session.setCategory(.playback, mode: .moviePlayback)
         usingSession = false
       }
-    #endif
-    if let pending {
-      if let reading, !reading.2, reading.0 > 0 {
-        url = pending
-      } else {
-        try? FileManager.default.removeItem(at: pending.deletingLastPathComponent())
-        problem = VoiceoverFailure.write.localizedDescription
+      if let pending {
+        if let reading, !reading.2, reading.0 > 0 {
+          url = pending
+        } else {
+          try? FileManager.default.removeItem(at: pending.deletingLastPathComponent())
+          problem = VoiceoverFailure.write.localizedDescription
+        }
+        self.pending = nil
       }
-      self.pending = nil
-    }
+    #endif
     recording = false
     level = 0
     preview?.stop()
@@ -233,6 +270,9 @@ private final class VoiceTakeWriter: Sendable {
     playing = false
   }
   func discard() {
+    #if os(macOS)
+      discardPending = true
+    #endif
     stop()
     if let url { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
     url = nil
@@ -324,7 +364,7 @@ struct VoiceoverPanel: View {
           Button("Record after 3 seconds", systemImage: "record.circle") {
             take.record(
               limit: Double(studio.rate.frameLimit - studio.playheadFrame) / studio.rate.fps)
-          }.disabled(!available)
+          }.disabled(!available || take.saving)
         } else {
           Button(
             take.playing ? "Stop listening" : "Listen to take",

@@ -113,9 +113,6 @@ actor MixAnalyzer {
     output.alwaysCopiesSampleData = false
     guard reader.canAdd(output) else { throw CocoaError(.fileReadUnknown) }
     reader.add(output)
-    #if os(macOS)
-      try MacPreviewOutput.checkProcessing()
-    #endif
     guard reader.startReading() else { throw reader.error ?? CocoaError(.fileReadUnknown) }
     defer { if reader.status == .reading { reader.cancelReading() } }
     var state = MixAnalyzerState()
