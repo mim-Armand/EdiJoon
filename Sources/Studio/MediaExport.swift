@@ -220,15 +220,18 @@ actor ExportWorker {
       #endif
       // The writer converts native-rate mixes or 48 kHz file mixes to the
       // requested rate, including the converter tail at the range boundary.
-      let output = try compact ?? CompositionSamples.audio(
-        cut, tracks: tracks, range: interval, sampleRate: nil)
+      let output =
+        try compact
+        ?? CompositionSamples.audio(
+          cut, tracks: tracks, range: interval, sampleRate: nil)
       let settings = options.audioSettings(master: master)
       guard writer.canApply(outputSettings: settings, forMediaType: .audio)
       else { throw ExportFailure.format }
       let input = AVAssetWriterInput(mediaType: .audio, outputSettings: settings)
       streams.append(Stream(output: output, input: input))
     }
-    try await write(streams, from: cut.asset, interval: interval, writer: writer, progress: progress)
+    try await write(
+      streams, from: cut.asset, interval: interval, writer: writer, progress: progress)
   }
 
   func write(

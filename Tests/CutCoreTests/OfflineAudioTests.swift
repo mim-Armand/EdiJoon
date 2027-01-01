@@ -132,7 +132,9 @@
       })
   }
 
-  @Test(arguments: [kAudioChannelLayoutTag_DiscreteInOrder | 4, kAudioChannelLayoutTag_Quadraphonic])
+  @Test(arguments: [
+    kAudioChannelLayoutTag_DiscreteInOrder | 4, kAudioChannelLayoutTag_Quadraphonic,
+  ])
   func offlineFourChannelRoutingKeepsMicrophoneOrder(_ tag: AudioChannelLayoutTag) async throws {
     let url = temporaryAudio()
     defer { try? FileManager.default.removeItem(at: url) }
@@ -146,7 +148,8 @@
     let tracks = try await source.asset.loadTracks(withMediaType: .audio)
     let track = try #require(tracks.first)
     let range = CMTimeRange(start: .zero, duration: CMTime(value: 1, timescale: 1))
-    let stream = try await OfflineAudio(asset: source.asset, track: track, range: range, channels: 4)
+    let stream = try await OfflineAudio(
+      asset: source.asset, track: track, range: range, channels: 4)
     let data = try pcm(stream, channels: 4)
     try #require(data.count == 48_000 * 4)
     for i in [500, 4096, 25_000, 47_500] {
@@ -215,6 +218,26 @@
     try #require(data.count == 2 * 8_008)
     #expect(stride(from: 0, to: data.count, by: 2).allSatisfy { data[$0] == 0 })
     #expect(data[2 * 2 + 1] == 0.5)
+  }
+
+  @Test func compactAudioExcludesSampleBeforeFractionalSourceCut() async throws {
+    let url = temporaryAudio()
+    defer { try? FileManager.default.removeItem(at: url) }
+    let format = try #require(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1))
+    try writePCM(url, format: format) { channels in
+      channels[0].update(repeating: 0, count: 48_000)
+      channels[0][3203] = 1
+      channels[0][3204] = 0.25
+    }
+    let source = try await MediaSource.open(url)
+    let track = try #require(try await source.asset.loadTracks(withMediaType: .audio).first)
+    let rate = FrameRate(numerator: 30_000, denominator: 1001)
+    // The cut at frame two lies 0.2 samples beyond the private impulse.
+    let span = CMTimeRange(start: rate.time(2), end: rate.time(7))
+    let audio = try await OfflineAudio(asset: source.asset, track: track, range: span, channels: 1)
+    let samples = try pcm(audio, start: span.start, channels: 1)
+    #expect(samples.first == 0.25)
+    #expect(samples.max() == 0.25)
   }
 
   @Test func offlineIsolatesSecondAudioTrackWithoutMovingItsStart() async throws {

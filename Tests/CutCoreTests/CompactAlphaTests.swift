@@ -91,42 +91,46 @@
     #expect(reader.status == .completed)
   }
 
-  @Test(arguments: [AVVideoCodecType.proRes4444, AVVideoCodecType.hevcWithAlpha])
-  func compactCopyPreservesAlphaAndSoundAcrossSeparateCuts(_ codec: AVVideoCodecType) async throws {
-    if codec == .hevcWithAlpha {
-      var list: CFArray?
-      VTCopyVideoEncoderList(nil, &list)
-      let encoders = (list as? [[String: Any]]) ?? []
-      guard
-        encoders.contains(where: {
-          ($0[kVTVideoEncoderList_CodecType as String] as? NSNumber)?.uint32Value
-            == kCMVideoCodecType_HEVCWithAlpha
-        })
-      else { return }
-    }
-    let root =
-      ProcessInfo.processInfo.environment["EDIJOON_SCRATCH"]
-      .map { URL(fileURLWithPath: $0, isDirectory: true) } ?? FileManager.default.temporaryDirectory
-    let url = root.appendingPathComponent(UUID().uuidString + ".mov")
-    let package = root.appendingPathComponent(UUID().uuidString + ".edijoonbundle")
-    defer {
-      try? FileManager.default.removeItem(at: url)
-      try? FileManager.default.removeItem(at: package)
-    }
-    try await CompactAlphaFixture.write(to: url, codec: codec)
-    let studio = Studio(motion: true, independent: true, empty: true)
-    try studio.addMedia([try await MediaSource.open(url)], toLibraryOnly: true)
-    let art = try #require(studio.library.keys.first)
-    for cut in CompactAlphaFixture.ranges {
-      try #require(
-        studio.placeSource(art: art, range: cut, content: .linked, mode: .append, layer: 0))
-    }
-    try await CompactPlan.write(studio.snapshotForSaving(), to: package, margin: 0) { _ in }
-    let copy = try await ProjectFile.read(package)
-    try #require(copy.allMedia.count == 2 && copy.clips.count == 2)
-    for (clip, frames) in zip(copy.clips, CompactAlphaFixture.ranges) {
-      #expect(clip.sourceOffset == 0 && clip.frames == frames.count)
-      try await checkAlphaTrim(try #require(clip.media), frames: frames)
+  extension CompactMovieTests {
+    @Test(arguments: [AVVideoCodecType.proRes4444, AVVideoCodecType.hevcWithAlpha])
+    func compactCopyPreservesAlphaAndSoundAcrossSeparateCuts(_ codec: AVVideoCodecType) async throws
+    {
+      if codec == .hevcWithAlpha {
+        var list: CFArray?
+        VTCopyVideoEncoderList(nil, &list)
+        let encoders = (list as? [[String: Any]]) ?? []
+        guard
+          encoders.contains(where: {
+            ($0[kVTVideoEncoderList_CodecType as String] as? NSNumber)?.uint32Value
+              == kCMVideoCodecType_HEVCWithAlpha
+          })
+        else { return }
+      }
+      let root =
+        ProcessInfo.processInfo.environment["EDIJOON_SCRATCH"]
+        .map { URL(fileURLWithPath: $0, isDirectory: true) }
+        ?? FileManager.default.temporaryDirectory
+      let url = root.appendingPathComponent(UUID().uuidString + ".mov")
+      let package = root.appendingPathComponent(UUID().uuidString + ".edijoonbundle")
+      defer {
+        try? FileManager.default.removeItem(at: url)
+        try? FileManager.default.removeItem(at: package)
+      }
+      try await CompactAlphaFixture.write(to: url, codec: codec)
+      let studio = Studio(motion: true, independent: true, empty: true)
+      try studio.addMedia([try await MediaSource.open(url)], toLibraryOnly: true)
+      let art = try #require(studio.library.keys.first)
+      for cut in CompactAlphaFixture.ranges {
+        try #require(
+          studio.placeSource(art: art, range: cut, content: .linked, mode: .append, layer: 0))
+      }
+      try await CompactPlan.write(studio.snapshotForSaving(), to: package, margin: 0) { _ in }
+      let copy = try await ProjectFile.read(package)
+      try #require(copy.allMedia.count == 2 && copy.clips.count == 2)
+      for (clip, frames) in zip(copy.clips, CompactAlphaFixture.ranges) {
+        #expect(clip.sourceOffset == 0 && clip.frames == frames.count)
+        try await checkAlphaTrim(try #require(clip.media), frames: frames)
+      }
     }
   }
 #endif

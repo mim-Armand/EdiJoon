@@ -6,13 +6,15 @@
   final class OfflineAudio {
     /// Keep encoded packets and their timestamps, including any leading
     /// silence. AVAudioFile can't select a track in a multi-stream file.
-    static func isolate(_ track: AVAssetTrack, to file: URL) async throws {
+    static func isolate(_ track: AVAssetTrack, to file: URL, range: CMTimeRange? = nil) async throws
+    {
       let asset = AVMutableComposition()
       guard
         let audio = asset.addMutableTrack(
           withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)
       else { throw ImportError.unsupported }
-      let time = try await track.load(.timeRange)
+      let extent = try await track.load(.timeRange)
+      let time = range?.intersection(extent) ?? extent
       try audio.insertTimeRange(time, of: track, at: time.start)
       guard
         let session = AVAssetExportSession(
@@ -99,6 +101,10 @@
       var regions: [Region] = []
       try Self.append(file, url: source.url, edit: nil, range: range, to: &regions)
       try self.init(range: range, channels: channels, regions: regions)
+    }
+
+    convenience init(silence range: CMTimeRange, channels: Int) throws {
+      try self.init(range: range, channels: channels, regions: [])
     }
 
     private init(range: CMTimeRange, channels: Int, regions: [Region]) throws {
@@ -267,7 +273,18 @@
           guard let frame = Int64(exactly: value), frame >= 0 else { throw Failure.unsupported }
           return frame
         }
-        let position = try frame(region.source.start)
+        // In a raw source extraction there is no timeline processing mask.
+        // Keep the first sample before a fractional cut out of the file.
+        let position: Int64
+        if region.edit == nil {
+          let tick = (region.source.start.seconds - base) * rate
+          guard let first = Int64(exactly: (tick - 1e-6).rounded(.up)), first >= 0 else {
+            throw Failure.unsupported
+          }
+          position = first
+        } else {
+          position = try frame(region.source.start)
+        }
         let stop = try frame(region.source.end)
         guard stop <= file.length + 1, position <= file.length else { throw Failure.incomplete }
         // The movie clock can round a final boundary one sample past EOF.

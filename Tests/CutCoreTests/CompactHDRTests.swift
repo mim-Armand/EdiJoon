@@ -1,6 +1,7 @@
 #if os(macOS)
   import AVFoundation
   import Testing
+  import VideoToolbox
 
   @testable import StudioApp
 
@@ -13,16 +14,12 @@
       to url: URL, settings: [String: Any], pixelFormat: OSType,
       draw: (CVPixelBuffer, Int) throws -> Void
     ) async throws {
-      let tone = try await MediaFixtures.audio()
-      guard let track = try await tone.asset.loadTracks(withMediaType: .audio).first,
-        let format = try await track.load(.formatDescriptions).first,
-        let width = settings[AVVideoWidthKey] as? Int,
+      guard let width = settings[AVVideoWidthKey] as? Int,
         let height = settings[AVVideoHeightKey] as? Int
       else { throw Failure.format }
-      let reader = try AVAssetReader(asset: tone.asset)
-      let packets = AVAssetReaderTrackOutput(track: track, outputSettings: nil)
-      guard reader.canAdd(packets) else { throw Failure.format }
-      reader.add(packets)
+      let (format, packets) = try await MediaFixtures.tonePackets(
+        duration: FrameRate.standard.time(30))
+      var pcm = packets
       let audio = AVAssetWriterInput(
         mediaType: .audio, outputSettings: nil, sourceFormatHint: format)
       let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
@@ -36,8 +33,6 @@
       guard writer.canAdd(video), writer.canAdd(audio) else { throw Failure.format }
       writer.add(video)
       writer.add(audio)
-      guard reader.startReading() else { throw reader.error ?? Failure.reading }
-      defer { if reader.status == .reading { reader.cancelReading() } }
       guard writer.startWriting() else { throw writer.error ?? Failure.writing }
       defer { if writer.status == .writing { writer.cancelWriting() } }
       writer.startSession(atSourceTime: .zero)
@@ -52,10 +47,9 @@
         }
         var advanced = false
         if !audioDone && audio.isReadyForMoreMediaData {
-          if let packet = packets.copyNextSampleBuffer() {
+          if let packet = pcm.popFirst() {
             guard audio.append(packet) else { throw writer.error ?? Failure.writing }
           } else {
-            guard reader.status == .completed else { throw reader.error ?? Failure.reading }
             audio.markAsFinished()
             audioDone = true
           }
@@ -84,6 +78,8 @@
     }
 
     private static let tenBit = kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange
+    // HDR10 MaxCLL = 1,000 nits and MaxFALL = 400 nits, big endian.
+    static let lightLevels = Data([0x03, 0xe8, 0x01, 0x90])
 
     static func hdr(to url: URL, transfer: String) async throws {
       var settings: [String: Any] = [
@@ -94,6 +90,11 @@
         // Older Macs can still exercise both HDR transfers using ProRes.
         settings[AVVideoCodecKey] = AVVideoCodecType.proRes422HQ
         settings[AVVideoCompressionPropertiesKey] = nil
+      } else if transfer == AVVideoTransferFunction_SMPTE_ST_2084_PQ,
+        var properties = settings[AVVideoCompressionPropertiesKey] as? [String: Any]
+      {
+        properties[kVTCompressionPropertyKey_ContentLightLevelInfo as String] = lightLevels
+        settings[AVVideoCompressionPropertiesKey] = properties
       }
       settings[AVVideoColorPropertiesKey] = [
         AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_2020,
@@ -149,69 +150,77 @@
     }
   }
 
-  @Test(arguments: [
-    AVVideoTransferFunction_ITU_R_2100_HLG, AVVideoTransferFunction_SMPTE_ST_2084_PQ,
-  ])
-  func compactTrimPreservesTenBitHighlightsAndSound(_ transfer: String) async throws {
-    let folder = FileManager.default.temporaryDirectory
-    let original = folder.appendingPathComponent(UUID().uuidString + ".mov")
-    let trimmed = folder.appendingPathComponent(UUID().uuidString + ".mov")
-    defer {
-      try? FileManager.default.removeItem(at: original)
-      try? FileManager.default.removeItem(at: trimmed)
-    }
-    try await CompactMovieFixture.hdr(to: original, transfer: transfer)
-    let source = try await MediaSource.open(original)
-    let frames = 6..<24
-    try await CompactPlan.trimOnMac(
-      source, frames: frames, rate: .standard, to: trimmed, offlineAudio: true)
-    let copy = try await MediaSource.open(trimmed)
-    #expect(copy.format == source.format)
-    #expect(copy.frames == Int64(frames.count))
-    for movie in [source, copy] {
-      let track = try #require(try await movie.asset.loadTracks(withMediaType: .video).first)
-      // A passthrough edit list could hide the leading keyframe and private
-      // pre-roll while still presenting precisely eighteen decoded frames.
-      let cursor = try #require(track.makeSampleCursorAtFirstSampleInDecodeOrder())
-      #expect(cursor.stepInDecodeOrder(byCount: movie.frames) == movie.frames - 1)
-      let description = try #require(try await track.load(.formatDescriptions).first)
-      let profile = PictureProfile(description)
-      #expect(profile.primaries == AVVideoColorPrimaries_ITU_R_2020)
-      #expect(profile.matrix == AVVideoYCbCrMatrix_ITU_R_2020)
-      #expect(profile.transfer == transfer)
-      let codec = CMFormatDescriptionGetMediaSubType(description)
-      if codec == kCMVideoCodecType_HEVC {
-        // A 10-bit decoder output alone would also accept upconverted SDR.
-        let atoms = CMFormatDescriptionGetExtension(
-          description, extensionKey: kCMFormatDescriptionExtension_SampleDescriptionExtensionAtoms)
-        let config = try #require((atoms as? [String: Any])?["hvcC"] as? Data)
-        try #require(config.count >= 19)
-        #expect(config[17] & 7 >= 2)
-        #expect(config[18] & 7 >= 2)
-      } else {
-        let proRes: [MasterProfile] = [.standard, .hq, .lt, .proxy, .alpha]
-        #expect(
-          proRes.contains { $0.subtype == codec } || codec == kCMVideoCodecType_AppleProRes4444XQ)
+  @Suite(.serialized) struct CompactMovieTests {
+    @Test(arguments: [
+      AVVideoTransferFunction_ITU_R_2100_HLG, AVVideoTransferFunction_SMPTE_ST_2084_PQ,
+    ])
+    func compactTrimPreservesTenBitHighlightsAndSound(_ transfer: String) async throws {
+      let folder = FileManager.default.temporaryDirectory
+      let original = folder.appendingPathComponent(UUID().uuidString + ".mov")
+      let trimmed = folder.appendingPathComponent(UUID().uuidString + ".mov")
+      defer {
+        try? FileManager.default.removeItem(at: original)
+        try? FileManager.default.removeItem(at: trimmed)
       }
+      try await CompactMovieFixture.hdr(to: original, transfer: transfer)
+      let source = try await MediaSource.open(original)
+      let frames = 6..<24
+      try await CompactPlan.trimOnMac(
+        source, frames: frames, rate: .standard, to: trimmed, offlineAudio: true)
+      let copy = try await MediaSource.open(trimmed)
+      #expect(copy.format == source.format)
+      #expect(copy.frames == Int64(frames.count))
+      for movie in [source, copy] {
+        let track = try #require(try await movie.asset.loadTracks(withMediaType: .video).first)
+        // A passthrough edit list could hide the leading keyframe and private
+        // pre-roll while still presenting precisely eighteen decoded frames.
+        let cursor = try #require(track.makeSampleCursorAtFirstSampleInDecodeOrder())
+        #expect(cursor.stepInDecodeOrder(byCount: movie.frames) == movie.frames - 1)
+        let description = try #require(try await track.load(.formatDescriptions).first)
+        let profile = PictureProfile(description)
+        #expect(profile.primaries == AVVideoColorPrimaries_ITU_R_2020)
+        #expect(profile.matrix == AVVideoYCbCrMatrix_ITU_R_2020)
+        #expect(profile.transfer == transfer)
+        let codec = CMFormatDescriptionGetMediaSubType(description)
+        if codec == kCMVideoCodecType_HEVC {
+          // A 10-bit decoder output alone would also accept upconverted SDR.
+          let atoms = CMFormatDescriptionGetExtension(
+            description, extensionKey: kCMFormatDescriptionExtension_SampleDescriptionExtensionAtoms
+          )
+          let config = try #require((atoms as? [String: Any])?["hvcC"] as? Data)
+          try #require(config.count >= 19)
+          #expect(config[17] & 7 >= 2)
+          #expect(config[18] & 7 >= 2)
+          if transfer == AVVideoTransferFunction_SMPTE_ST_2084_PQ {
+            let levels = CMFormatDescriptionGetExtension(
+              description, extensionKey: kCMFormatDescriptionExtension_ContentLightLevelInfo)
+            #expect(levels as? Data == CompactMovieFixture.lightLevels)
+          }
+        } else {
+          let proRes: [MasterProfile] = [.standard, .hq, .lt, .proxy, .alpha]
+          #expect(
+            proRes.contains { $0.subtype == codec } || codec == kCMVideoCodecType_AppleProRes4444XQ)
+        }
+      }
+      let before = try await CompactMovieFixture.levels(source)
+      let after = try await CompactMovieFixture.levels(copy)
+      try #require(before.count == 30 && after.count == frames.count)
+      #expect(after[0] < 200 && after[17] > 880)
+      for (input, output) in zip(before[frames], after) {
+        #expect(abs(input - output) < 12)
+      }
+      let range = try #require(copy.audioTimeRange)
+      #expect(abs(range.start.seconds) < 0.001)
+      #expect(abs(range.duration.seconds - 0.6) < 0.001)
+      let sound = try AVAudioFile(forReading: trimmed)
+      defer { sound.close() }
+      let buffer = try #require(
+        AVAudioPCMBuffer(pcmFormat: sound.processingFormat, frameCapacity: 8192))
+      try sound.read(into: buffer)
+      let channel = try #require(buffer.floatChannelData?[0])
+      let samples = UnsafeBufferPointer(start: channel, count: Int(buffer.frameLength))
+      let peak = try #require(samples.max())
+      #expect((0.20...0.30).contains(peak))
     }
-    let before = try await CompactMovieFixture.levels(source)
-    let after = try await CompactMovieFixture.levels(copy)
-    try #require(before.count == 30 && after.count == frames.count)
-    #expect(after[0] < 200 && after[17] > 880)
-    for (input, output) in zip(before[frames], after) {
-      #expect(abs(input - output) < 12)
-    }
-    let range = try #require(copy.audioTimeRange)
-    #expect(abs(range.start.seconds) < 0.001)
-    #expect(abs(range.duration.seconds - 0.6) < 0.001)
-    let sound = try AVAudioFile(forReading: trimmed)
-    defer { sound.close() }
-    let buffer = try #require(
-      AVAudioPCMBuffer(pcmFormat: sound.processingFormat, frameCapacity: 8192))
-    try sound.read(into: buffer)
-    let channel = try #require(buffer.floatChannelData?[0])
-    let samples = UnsafeBufferPointer(start: channel, count: Int(buffer.frameLength))
-    let peak = try #require(samples.max())
-    #expect((0.20...0.30).contains(peak))
   }
 #endif
