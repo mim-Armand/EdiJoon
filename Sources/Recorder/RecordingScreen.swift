@@ -135,6 +135,9 @@ extension RecordingScreen: SCStreamDelegate, SCRecordingOutputDelegate {
   }
 
   nonisolated func stream(_ stream: SCStream, didStopWithError error: Error) {
+    // Stopping from the menu bar is a normal finish. The MP4 can still
+    // be flushing, so wait for the recording output delegate.
+    if (error as? SCStreamError)?.code == .userStopped { return }
     Task { @MainActor in
       if self.stream === stream { finish(.failure(error)) }
     }

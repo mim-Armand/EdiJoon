@@ -62,6 +62,9 @@ targets:
   Recorder:
     type: xpc-service
     platform: macOS
+    configFiles:
+      Debug: Resources/Signing.xcconfig
+      Release: Resources/Signing.xcconfig
     sources:
       - Sources/Recorder
       - Sources/Studio/MacRecordingProtocol.swift

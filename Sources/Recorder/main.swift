@@ -58,6 +58,17 @@ private final class Session: NSObject, RecorderCommands {
     connection?.remoteObjectProxy as? RecorderEvents
   }
 
+  func inputs(reply: @escaping (Int, [String: String]) -> Void) {
+    let status = AVCaptureDevice.authorizationStatus(for: .audio)
+    var names: [String: String] = [:]
+    if status == .authorized {
+      let devices = AVCaptureDevice.DiscoverySession(
+        deviceTypes: [.microphone, .external], mediaType: .audio, position: .unspecified)
+      for device in devices.devices { names[device.uniqueID] = device.localizedName }
+    }
+    reply(status.rawValue, names)
+  }
+
   func microphoneAccess(reply: @escaping (Bool) -> Void) {
     AVCaptureDevice.requestAccess(for: .audio, completionHandler: reply)
   }
@@ -84,22 +95,16 @@ private final class Session: NSObject, RecorderCommands {
         reply(nil)
       } catch {
         shutdown()
-        reply(error.localizedDescription)
+        reply(
+          (error as? CocoaError)?.code == .fileReadNoPermission
+            ? "cameraAccess" : error.localizedDescription)
       }
     }
   }
 
-  // The editor allocates an empty per-take directory. Never accept an
-  // arbitrary destination or overwrite a file on behalf of a client.
   @MainActor private func begin(_ path: String, ext: String) throws -> URL {
-    let file = URL(fileURLWithPath: path)
-    let folder = file.deletingLastPathComponent()
-    guard !closed, destination == nil, file.pathExtension == ext,
-      UUID(uuidString: folder.lastPathComponent) != nil,
-      folder.deletingLastPathComponent().standardizedFileURL.path == media.standardizedFileURL.path,
-      try folder.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink == false,
-      try FileManager.default.contentsOfDirectory(atPath: folder.path).isEmpty
-    else { throw CocoaError(.fileWriteNoPermission) }
+    guard !closed, destination == nil else { throw CocoaError(.fileWriteNoPermission) }
+    let file = try MacRecording.validateDestination(path, media: media, ext: ext)
     if activity == nil {
       activity = ProcessInfo.processInfo.beginActivity(options: .userInitiated, reason: "Recording")
     }

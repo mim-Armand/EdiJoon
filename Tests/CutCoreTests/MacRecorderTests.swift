@@ -1,4 +1,5 @@
 #if os(macOS)
+  import AVFoundation
   import Foundation
   import Testing
   @testable import StudioApp
@@ -8,6 +9,8 @@
   private final class RecorderDouble: NSObject, NSXPCListenerDelegate, RecorderCommands {
     private weak var connection: NSXPCConnection?
     private var path: String?
+    private var delayedStart: ((String?) -> Void)?
+    let waiting = AsyncStream<Void>.makeStream()
     private var events: RecorderEvents? { connection?.remoteObjectProxy as? RecorderEvents }
 
     func listener(_ listener: NSXPCListener, shouldAcceptNewConnection client: NSXPCConnection)
@@ -21,6 +24,9 @@
       return true
     }
 
+    func inputs(reply: @escaping (Int, [String: String]) -> Void) {
+      reply(AVAuthorizationStatus.authorized.rawValue, ["selected": "USB"])
+    }
     func microphoneAccess(reply: @escaping (Bool) -> Void) {
       Issue.record("The preview or transport requested a microphone")
       reply(false)
@@ -42,6 +48,11 @@
     func recordScreen(
       to path: String, display: UInt32, microphone: String?, reply: @escaping (String?) -> Void
     ) {
+      if display == 43 {
+        delayedStart = reply
+        waiting.continuation.yield()
+        return
+      }
       guard display == 42, microphone == "selected" else {
         reply("Wrong input")
         return
@@ -65,6 +76,12 @@
     }
 
     func stop(close: Bool) {
+      if let delayedStart {
+        #expect(close)
+        self.delayedStart = nil
+        delayedStart("Cancelled before capture")
+        return
+      }
       guard let path else { return }
       if path.hasSuffix("interrupted.mov") {
         connection?.invalidate()
@@ -74,8 +91,9 @@
     }
   }
 
-  @MainActor private func withRecorder(_ body: (MacRecorder) async throws -> Void) async rethrows {
-    let service = RecorderDouble()
+  @MainActor private func withRecorder(
+    service: RecorderDouble = RecorderDouble(), _ body: (MacRecorder) async throws -> Void
+  ) async rethrows {
     let listener = NSXPCListener.anonymous()
     listener.delegate = service
     listener.resume()
@@ -88,6 +106,31 @@
   }
 
   @Suite(.timeLimit(.minutes(1))) @MainActor struct MacRecorderTests {
+    @Test func dismissalStopsPendingScreenAccessBeforeItCanRecord() async {
+      let service = RecorderDouble()
+      await withRecorder(service: service) { recorder in
+        let task = Task {
+          try await recorder.screen(
+            to: URL(fileURLWithPath: "/test/never.mp4"), display: 43, microphone: nil
+          ) { _ in
+            Issue.record("Unexpected take after dismissal")
+          }
+        }
+        for await _ in service.waiting.stream { break }
+        task.cancel()
+        switch await task.result {
+        case .success: Issue.record("Cancelled screen capture started")
+        case .failure(let error): #expect(error.localizedDescription == "Cancelled before capture")
+        }
+      }
+    }
+
+    @Test func devicesAndPermissionAreQueriedInTheRecorder() async throws {
+      try await withRecorder { recorder in
+        let inputs = try await recorder.inputs()
+        #expect(inputs.status == .authorized && inputs.devices == ["selected": "USB"])
+      }
+    }
     @Test func previewAndSilentTakeDoNotRequestAccess() async throws {
       try await withRecorder { recorder in
         try await recorder.prepare(camera: "preview")

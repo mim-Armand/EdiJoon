@@ -15,25 +15,26 @@ args=(--scratch-path "$job/swiftpm" --cache-path "$job/cache")
 mode="${1:-build}"
 case "$mode" in
     test) swift test "${args[@]}";;
-    build|render)
+    render)
         swift build "${args[@]}"
         bin="$(swift build "${args[@]}" --show-bin-path)"
-        if [[ $mode == render ]]; then
-            "$bin/EdiJoon" --render "$PWD/Design/Tandem"
-        else
-            echo "$bin/EdiJoon"
-        fi;;
-    bundle|ios)
+        "$bin/EdiJoon" --render "$PWD/Design/Tandem";;
+    build|bundle|ios)
         target=macOS
         destination='platform=macOS'
         if [[ $mode == ios ]]; then target=iOS; destination='generic/platform=iOS Simulator'; fi
         xcodebuild -quiet -project EdiJoon.xcodeproj -scheme "EdiJoon_$target" \
           -configuration Release -destination "$destination" -derivedDataPath "$job/$target" \
           CODE_SIGNING_ALLOWED=NO build
-        if [[ $mode == bundle ]]; then
-            ditto "$job/macOS/Build/Products/Release/EdiJoon.app" "$PWD/EdiJoon.app"
-            Scripts/sign-mac.sh "$PWD/EdiJoon.app"
-            codesign --verify --deep --strict "$PWD/EdiJoon.app"
+        if [[ $target == macOS ]]; then
+            app="$job/macOS/Build/Products/Release/EdiJoon.app"
+            Scripts/sign-mac.sh "$app"
+            if [[ $mode == bundle ]]; then
+                ditto "$app" "$PWD/EdiJoon.app"
+                codesign --verify --deep --strict "$PWD/EdiJoon.app"
+            else
+                echo "$app/Contents/MacOS/EdiJoon"
+            fi
         fi;;
     *) echo 'Use build, render, bundle, ios or test.'; exit 1;;
 esac

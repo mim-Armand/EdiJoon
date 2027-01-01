@@ -274,6 +274,12 @@ struct StudioScene: App {
         return
       }
     #endif
-    StudioScene.main()
+    #if os(macOS) && SWIFT_PACKAGE
+      // Bare SwiftPM products have no signed capability boundary or XPC
+      // services. Interactive editing needs the complete Mac application.
+      print("Use Scripts/build.sh bundle to build the Mac app with audio and recording support.")
+    #else
+      StudioScene.main()
+    #endif
   }
 }

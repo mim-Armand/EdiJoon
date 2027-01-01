@@ -1240,6 +1240,7 @@
 		};
 		3229F0E553BD668F5FF292A7 /* Debug */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = 8FAF34627D72641B7C1CBD01 /* Signing.xcconfig */;
 			buildSettings = {
 				CODE_SIGN_ENTITLEMENTS = Resources/Recorder.entitlements;
 				COMBINE_HIDPI_IMAGES = YES;
@@ -1397,6 +1398,7 @@
 		};
 		E8450F96BDB6C26E70E3AE84 /* Release */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = 8FAF34627D72641B7C1CBD01 /* Signing.xcconfig */;
 			buildSettings = {
 				CODE_SIGN_ENTITLEMENTS = Resources/Recorder.entitlements;
 				COMBINE_HIDPI_IMAGES = YES;

@@ -15,7 +15,9 @@ private final class VoiceTakeWriter: Sendable {
   init(file: AVAudioFile) { storage = Mutex(State(file: file)) }
 
   func install(on input: AVAudioInputNode, format: AVAudioFormat) {
-    input.installTap(onBus: 0, bufferSize: 2048, format: format) { [self] buffer, _ in
+    // The input is already connected to the mixer in its hardware format.
+    let frames = AVAudioFrameCount((format.sampleRate * 0.1).rounded())
+    input.installTap(onBus: 0, bufferSize: frames, format: nil) { [self] buffer, _ in
       accept(buffer)
     }
   }
@@ -97,7 +99,7 @@ private final class VoiceTakeWriter: Sendable {
     ) { [weak self] _ in
       Task { @MainActor in
         guard self?.writer === writer else { return }
-        self?.stop()
+        self?.stop(interrupted: true)
       }
     }
     sampling = Task { [weak self] in
@@ -108,14 +110,14 @@ private final class VoiceTakeWriter: Sendable {
         let elapsed = Double(reading.frames) / format.sampleRate
         level(elapsed, reading.peak)
         if reading.failed || !engine.isRunning || elapsed >= limit - 0.15 {
-          self.stop()
+          self.stop(interrupted: !engine.isRunning || reading.failed)
           return
         }
       }
     }
   }
 
-  func stop() {
+  func stop(interrupted: Bool = false) {
     guard let engine, let writer, let destination else { return }
     sampling?.cancel()
     sampling = nil
@@ -131,7 +133,7 @@ private final class VoiceTakeWriter: Sendable {
     self.engine = nil
     self.writer = nil
     self.destination = nil
-    if !reading.failed, reading.frames > 0 {
+    if !interrupted, !reading.failed, reading.frames > 0 {
       done?(.success(destination))
     } else {
       done?(.failure(CocoaError(.fileWriteUnknown)))

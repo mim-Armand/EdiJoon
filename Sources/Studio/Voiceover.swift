@@ -149,8 +149,9 @@ private enum VoiceoverFailure: LocalizedError {
         }
         #if os(macOS)
           try Task.checkCancellation()
+        #else
+          countdown = nil
         #endif
-        countdown = nil
         #if os(iOS)
           let session = AVAudioSession.sharedInstance()
           try session.setCategory(.playAndRecord, mode: .default, options: [])
@@ -202,12 +203,18 @@ private enum VoiceoverFailure: LocalizedError {
           let session = MacRecorder()
           recorder = session
           discardPending = false
-          recording = true
           session.level = { [weak self] elapsed, level in
             self?.elapsed = elapsed
             self?.level = level
           }
-          session.voice(to: file, monitor: monitor, limit: limit) { [self] result in
+          session.voice(
+            to: file, monitor: monitor, limit: limit,
+            started: { [weak self] in
+              self?.countdown = nil
+              self?.recording = true
+            }
+          ) { [self] result in
+            countdown = nil
             recorder = nil
             recording = false
             saving = false
@@ -216,8 +223,13 @@ private enum VoiceoverFailure: LocalizedError {
               try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
             } else {
               do { url = try result.get() } catch {
-                try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
-                problem = error.localizedDescription
+                if MacRecorder.hasData(file) {
+                  url = file
+                  problem = VoiceoverFailure.write.localizedDescription
+                } else {
+                  try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
+                  problem = error.localizedDescription
+                }
               }
             }
           }
@@ -233,9 +245,9 @@ private enum VoiceoverFailure: LocalizedError {
   func stop() {
     work?.cancel()
     work = nil
-    countdown = nil
     #if os(macOS)
       if let recorder {
+        if countdown != nil { discardPending = true }
         saving = true
         recorder.stop()
       }
@@ -263,6 +275,7 @@ private enum VoiceoverFailure: LocalizedError {
         self.pending = nil
       }
     #endif
+    countdown = nil
     recording = false
     level = 0
     preview?.stop()
