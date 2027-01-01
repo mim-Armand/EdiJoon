@@ -31,9 +31,6 @@ extension FocusedValues {
 
 @MainActor struct MonitorCommands: Commands {
   @ObservedObject private var recents = RecentProjects.shared
-  #if os(macOS)
-    @ObservedObject private var output = MacPreviewOutput.shared
-  #endif
   @FocusedValue(\.pairedMonitor) var monitor
   var body: some Commands {
     #if os(macOS)
@@ -122,12 +119,6 @@ extension FocusedValues {
       }
     }
     CommandMenu("Monitor") {
-      #if os(macOS)
-        if !output.route.followsSystem {
-          Menu("Preview sound") { PreviewOutputChoices() }
-          Divider()
-        }
-      #endif
       Button(monitor?.focus.pane == nil ? "Enlarge program" : "Restore comparison") {
         monitor?.toggleProgram()
       }.keyboardShortcut("f", modifiers: []).disabled(monitor?.screen != .timeline)
@@ -283,6 +274,12 @@ struct StudioScene: App {
         return
       }
     #endif
-    StudioScene.main()
+    #if os(macOS) && SWIFT_PACKAGE
+      // Bare SwiftPM products have no signed capability boundary or XPC
+      // services. Interactive editing needs the complete Mac application.
+      print("Use Scripts/build.sh bundle to build the Mac app with audio and recording support.")
+    #else
+      StudioScene.main()
+    #endif
   }
 }

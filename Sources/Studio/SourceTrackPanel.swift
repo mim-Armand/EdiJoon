@@ -228,9 +228,6 @@ private actor ChannelReader {
         ])
       guard reader.canAdd(output) else { throw ImportError.unsupported }
       reader.add(output)
-      #if os(macOS)
-        try MacPreviewOutput.checkProcessing()
-      #endif
       guard reader.startReading() else { throw reader.error ?? ImportError.unsupported }
     }
     deinit { if reader.status == .reading { reader.cancelReading() } }

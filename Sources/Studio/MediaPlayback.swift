@@ -92,7 +92,7 @@ import SwiftUI
         // and its proxy leases ready without opening any playback hardware.
         pendingItem = item
       #else
-        try PreviewOutput.attach(item, to: player)
+        player.replaceCurrentItem(with: item)
       #endif
       revision = version
       preparing = false
@@ -118,23 +118,9 @@ import SwiftUI
     guard studio.playing, studio.imported, !active, !preparing,
       studio.revision == revision
     else { return }
-    #if os(macOS)
-      if pendingItem == nil && !repeating {
-        MacPreviewOutput.shared.refresh()
-        guard player.currentItem != nil else {
-          fail(studio, MacPreviewOutput.OutputUnavailable().localizedDescription)
-          return
-        }
-      }
-    #endif
     if let pendingItem {
-      do {
-        try PreviewOutput.attach(pendingItem, to: player)
-        self.pendingItem = nil
-      } catch {
-        fail(studio, error.localizedDescription)
-        return
-      }
+      player.replaceCurrentItem(with: pendingItem)
+      self.pendingItem = nil
     }
     guard let item = player.currentItem else { return }
     #if os(iOS)

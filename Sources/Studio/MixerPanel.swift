@@ -108,11 +108,6 @@ struct MixerPanel: View {
         guard !Task.isCancelled, key == request else { return }
         window = nil
         measurementIssue = String(localized: "Couldn’t measure these recordings.")
-        #if os(macOS)
-          if let issue = error as? AudioProcessingUnavailable {
-            measurementIssue = issue.localizedDescription
-          }
-        #endif
       }
     }
     .onChange(of: bin) {

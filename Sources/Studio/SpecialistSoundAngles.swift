@@ -563,9 +563,7 @@ private struct AngleSwitcher: View {
     preview = nil
     let item = AVPlayerItem(asset: sound.asset)
     item.forwardPlaybackEndTime = assembly.rate.time(assembly.interval.upperBound)
-    do { player = try PreviewOutput.player(for: item) } catch {
-      issue = error.localizedDescription
-    }
+    player = AVPlayer(playerItem: item)
   }
 
   private func stop() {

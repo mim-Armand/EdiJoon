@@ -108,9 +108,7 @@ Refresh when you reconnect. If versions diverge, open a shared copy or deliberat
 
 On Mac, only **Record after 3 seconds**, **Record camera** or **Record screen** can request the microphone. Camera and screen takes require **Include microphone**. Previewing the camera, enabling the toggle or opening Voiceover leaves the microphone off.
 
-Some Mac audio interfaces combine input and output. Before a microphone decision, macOS can request access even when preparing ordinary playback on these devices. If **Sound off** appears by the transport, choose headphones or speakers there or in **Monitor → Preview sound**. The choice affects EdiJoon previews only. It never changes system audio settings or exported sound.
-
-For meters, audio processing and exports with sound, macOS uses the system output. If prompted to choose a different output, select an output-only device such as Mac speakers under **System Settings → Sound → Output** and retry. You can switch back when finished. No microphone permission is needed.
+Playback follows your Mac’s current sound output, including interfaces with both inputs and outputs. You can listen, view meters, process audio and export with sound without granting microphone access or switching devices. The Mac app keeps microphone capture in its embedded recording service.
 
 Place the playhead where the narration should start. In **Voice & sound → Record voiceover**, connect headphones if you want to hear yourself. Start the three-second countdown, watch the input meter, then stop and listen. You can discard a take and try again. Add the take before leaving the panel to keep it on a new audio track. Undo removes that edit in one step.
 
@@ -258,6 +256,8 @@ Scripts/build.sh render
 ```
 
 Set `EDIJOON_SCRATCH` to a reusable absolute build directory if desired. The bundle command produces a locally signed Mac prototype. The iOS command builds for Simulator. The render command writes Tandem screenshots to Design/Tandem. Local checks do not use GitHub Actions.
+
+For Mac playback and recording tests, use the Xcode app target or `Scripts/build.sh bundle`. The app must use the hardened runtime and only its embedded Recorder service may carry the audio input entitlement. The SwiftPM executable is for development and does not bundle this service. To verify on a combined interface, start a fresh test build with microphone permission undecided. Play a movie to the end, measure levels and export with sound. Confirm that the output device stays selected and that microphone permission remains undecided. Camera preview and the microphone toggle should also leave permission undecided.
 
 ### iPhone and iPad signing
 
