@@ -36,12 +36,22 @@ struct AudioWindow {
   let frames: Range<Int>
   let outgoing: Int
   let nextLead: Int
+
+  static func crossfade(_ clip: Clip, into next: Clip) -> Range<Int>? {
+    guard clip.crossfade > 0, next.position == clip.end, next.layer == clip.layer else {
+      return nil
+    }
+    let count = min(clip.crossfade, clip.crossfadeLimit(into: next))
+    guard count > 0 else { return nil }
+    let first = clip.end - clip.crossfadeLead(into: next, frames: count)
+    return first..<(first + count)
+  }
+
   init(_ lane: [Clip], index: Int, lead: Int) {
     let clip = lane[index]
-    if clip.crossfade > 0, index + 1 < lane.count, lane[index + 1].position == clip.end {
-      let next = lane[index + 1]
-      outgoing = min(clip.crossfade, clip.crossfadeLimit(into: next))
-      nextLead = clip.crossfadeLead(into: next, frames: outgoing)
+    if index + 1 < lane.count, let overlap = Self.crossfade(clip, into: lane[index + 1]) {
+      outgoing = overlap.count
+      nextLead = clip.end - overlap.lowerBound
     } else {
       outgoing = 0
       nextLead = 0

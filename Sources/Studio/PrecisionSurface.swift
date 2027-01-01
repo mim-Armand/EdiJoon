@@ -231,7 +231,8 @@ struct AudioRamp {
 
   static func visible(in studio: Studio, map: TimelineMap) -> [AudioRamp] {
     var ramps: [AudioRamp] = []
-    for clip in studio.clips where clip.fadeIn > 0 || clip.fadeOut > 0 || clip.crossfade > 0 {
+    for index in studio.lookup.rampIndices {
+      let clip = studio.clips[index]
       func add(_ start: Int, _ length: Int, rising: Bool, cross: Bool = false) {
         guard length > 0 else { return }
         let x = map.x(Double(start))

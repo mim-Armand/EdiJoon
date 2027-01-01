@@ -597,6 +597,7 @@
 "Move to recovery" = "Mover a recuperación";
 "Move to recovery…" = "Mover a recuperación…";
 "Move to track" = "Mover a pista";
+"Move to track %lld · %@" = "Mover a la pista %lld · %@";
 "Move up" = "Subir";
 "Moved to recovery" = "Trasladado a recuperación";
 "Movie created. The original remains in Media library." = "Película creada. El original sigue en la biblioteca.";

@@ -231,6 +231,38 @@ private func renderSamples(_ studio: Studio, master: MasterProfile? = nil) async
   #expect(windows[right.id] == 26..<60)
 }
 
+@Test func privacyBatchSilencesShiftedCrossfadeHandlesAndPreservesOtherSamples() async throws {
+  let studio = Studio(independent: true, empty: true)
+  try studio.importMedia([try await MediaFixtures.movie()])
+  studio.seek(1)
+  studio.split()
+  let first = studio.clips[0].id
+  try #require(studio.setFade(id: first, kind: .crossfade, frames: 12))
+  var mix = studio.clips[0].audio
+  mix.precision = SampleTiming(delay: 4800, lower: 0, upper: 1)
+  mix.redact(0.1..<0.2)
+  try #require(studio.setSound(mix, id: first))
+  // Overlapping captions across languages and duplicate review findings
+  // must yield one mute on each side of the join, including both handles.
+  let spans = [21..<24, 23..<27, 27..<31, 31..<33]
+  let findings = (0..<10_000).map { i in
+    PrivacyFinding(reason: "Private", range: spans[i % spans.count])
+  }
+  let draft = try studio.privacyDraft(findings)
+  #expect(draft.clips[0].audio.redactedRanges.count == 2)
+  #expect(draft.clips[1].audio.redactedRanges.count == 1)
+  let samples = try await renderSamples(draft)
+  try #require(samples.count == 96000)
+  #expect(samples[(21 * 1600)..<(33 * 1600)].allSatisfy { abs($0) < 0.0001 })
+  #expect(samples[(20 * 1600)..<(21 * 1600)].contains { abs($0) > 0.05 })
+  #expect(samples[(33 * 1600)..<(34 * 1600)].contains { abs($0) > 0.05 })
+  #expect(studio.clips[0].audio.redactedRanges == [0.1..<0.2])
+  let missing = PrivacyFinding(
+    reason: "Face", range: 0..<10, clipID: studio.nextClipID,
+    rect: CGRect(x: 0, y: 0, width: 1, height: 1))
+  #expect(throws: WorkshopError.self) { try studio.privacyDraft([missing]) }
+}
+
 @Test func specialistTranscriptSelectionSurvivesAChangedCueListWithoutRetargeting() async throws {
   let studio = Studio(independent: true, empty: true)
   try studio.importMedia([try await MediaFixtures.movie()])

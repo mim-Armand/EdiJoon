@@ -57,13 +57,24 @@ struct CreatorAudioSettings: Codable, Hashable, Sendable {
 
   @discardableResult
   mutating func redact(_ source: Range<Double>) -> Bool {
-    guard !source.isEmpty, source.lowerBound.isFinite, source.upperBound.isFinite else {
-      return false
+    redact([source])
+  }
+
+  // Combine all requested mutes once. Never publish a partial set of edits
+  // when the final union exceeds the project's range limit.
+  @discardableResult
+  mutating func redact(_ sources: [Range<Double>]) -> Bool {
+    guard !sources.isEmpty else { return false }
+    var ranges = redactedRanges
+    for source in sources {
+      guard source.lowerBound.isFinite, source.upperBound.isFinite else { return false }
+      let span = source.clamped(to: 0..<86400)
+      guard !span.isEmpty else { return false }
+      ranges.append(span)
     }
-    let span = source.clamped(to: 0..<86400)
-    guard !span.isEmpty else { return false }
+    ranges.sort { $0.lowerBound < $1.lowerBound }
     var result = [Range<Double>]()
-    for range in (redactedRanges + [span]).sorted(by: { $0.lowerBound < $1.lowerBound }) {
+    for range in ranges {
       if let last = result.last, range.lowerBound <= last.upperBound {
         result[result.count - 1] = last.lowerBound..<max(last.upperBound, range.upperBound)
       } else {

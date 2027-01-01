@@ -134,6 +134,33 @@ struct ExportCheck: Equatable, Sendable {
   let issues: [String]
   let warnings: [String]
 
+  // A marked range can include a stale render through a transition even
+  // when the scene itself is just outside the selection.
+  private static func needsRefresh(
+    _ clips: [Clip], frames: Range<Int>, picture: Bool, sound: Bool
+  ) -> Bool {
+    guard clips.contains(where: \.staleScene) else { return false }
+    if clips.contains(where: { $0.staleScene && $0.interval.overlaps(frames) }) { return true }
+    let index = TimelineIndex(clips)
+    for scene in clips where scene.staleScene {
+      let before = scene.end <= frames.lowerBound
+      let edge = before ? scene.end : scene.position - 1
+      guard let neighbor = index.hit(edge, in: clips, layer: scene.layer) else { continue }
+      let left = before ? scene : clips[neighbor]
+      let right = before ? clips[neighbor] : scene
+      if picture, !left.trackHidden, !right.trackHidden,
+        let transition = PictureTransition(left, right), transition.style == .dissolve,
+        transition.frames.overlaps(frames)
+      {
+        return true
+      }
+      if sound, let overlap = AudioWindow.crossfade(left, into: right), overlap.overlaps(frames) {
+        return true
+      }
+    }
+    return false
+  }
+
   static func inspect(
     _ clips: [Clip], format: VideoFormat?, options: ExportOptions, range: Range<Int>?,
     folder: URL? = nil, master: MasterProfile? = nil, graphicsOnly: Bool = false
@@ -155,13 +182,13 @@ struct ExportCheck: Equatable, Sendable {
       issues.append("Use the original project size, frame rate and 48 kHz audio for this master.")
     }
     let movie = options.container.movie
-    if clips.contains(where: { $0.staleScene && $0.interval.overlaps(frames) }) {
+    let hasSound = master != .png && !graphicsOnly
+    if needsRefresh(clips, frames: frames, picture: movie && !graphicsOnly, sound: hasSound) {
       issues.append(WorkshopError.sceneRefresh.localizedDescription)
     }
     let shots = clips.filter { ($0.position..<$0.end).overlaps(frames) }
     let video = shots.filter { $0.hasVideo && !$0.trackHidden }
-    let hasSound = master != .png && !graphicsOnly
-    let audio = hasSound ? shots.filter { $0.hasAudio && $0.timedAudioFrames.overlaps(frames) } : []
+    let audio = hasSound ? shots.filter { $0.hasAudio && $0.audioFrames.overlaps(frames) } : []
     if graphicsOnly,
       clips.first?.overlays.contains(where: {
         $0.burn && $0.start < frames.upperBound && $0.end > frames.lowerBound
@@ -198,7 +225,7 @@ struct ExportCheck: Equatable, Sendable {
 
     var cursor = frames.lowerBound
     var gaps = 0
-    let coverage = movie ? video.map { $0.position..<$0.end } : audio.map(\.timedAudioFrames)
+    let coverage = movie ? video.map { $0.position..<$0.end } : audio.map(\.audioFrames)
     for span in coverage.sorted(by: { $0.lowerBound < $1.lowerBound }) {
       gaps += max(0, span.lowerBound - cursor)
       cursor = max(cursor, span.upperBound)
@@ -214,8 +241,8 @@ struct ExportCheck: Equatable, Sendable {
     // levels without requiring a full decode just to show the export sheet.
     var changes: [(Int, Double)] = []
     for clip in audio where !clip.trackMuted && clip.mixGain > 0 {
-      changes.append((clip.timedAudioFrames.lowerBound, clip.mixGain))
-      changes.append((clip.timedAudioFrames.upperBound, -clip.mixGain))
+      changes.append((clip.audioFrames.lowerBound, clip.mixGain))
+      changes.append((clip.audioFrames.upperBound, -clip.mixGain))
     }
     var gain = 0.0
     for (_, delta) in changes.sorted(by: { $0.0 == $1.0 ? $0.1 < $1.1 : $0.0 < $1.0 }) {

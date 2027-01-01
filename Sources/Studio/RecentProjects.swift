@@ -172,6 +172,18 @@ import Foundation
   // A portable project can keep the same directory and bookmark across saves.
   func saveVersion(_ entry: Entry) -> Int { rank[entry.id] ?? 0 }
 
+  func coverVersion(_ item: ProjectItem) -> Int {
+    switch item {
+    case .recent(let entry): return saveVersion(entry)
+    case .draft(let draft):
+      // An autosave can replace just the manifest inside a portable draft.
+      // Its enclosing directory may keep the same modification date.
+      let path = draft.url.path
+      guard let entry = entries.first(where: { $0.location.path == path }) else { return 0 }
+      return saveVersion(entry)
+    }
+  }
+
   func resolve(_ entry: Entry) async throws -> URL {
     // Refresh the bookmark only after the workspace successfully opens it
     // and calls record. A missing volume can return in a later session.

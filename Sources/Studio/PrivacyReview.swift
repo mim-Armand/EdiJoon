@@ -7,7 +7,7 @@ struct PrivacyFinding: Identifiable, Sendable {
   var range: Range<Int>
   var clipID: Int?
   var rect: CGRect?
-  var caption: UUID?
+  var captionText: String?
   static func sensitive(_ text: String, keywords: [String]) -> Bool {
     if keywords.contains(where: { !$0.isEmpty && text.localizedCaseInsensitiveContains($0) }) {
       return true
@@ -22,13 +22,14 @@ struct PrivacyFinding: Identifiable, Sendable {
     progress: @escaping @Sendable (Double) async -> Void
   ) async throws -> [Self] {
     var findings = [Self]()
-    for cue in captions
-    where cue.kind == .caption && cue.start < end && sensitive(cue.displayText, keywords: keywords)
-    {
+    for cue in captions where cue.kind == .caption && cue.start < end {
+      try Task.checkCancellation()
+      let text = cue.displayText
+      guard sensitive(text, keywords: keywords) else { continue }
       findings.append(
         Self(
           reason: String(localized: "Possible private speech or caption"),
-          range: cue.start..<min(end, cue.end), caption: cue.id))
+          range: cue.start..<min(end, cue.end), captionText: text))
     }
     guard let clip, clip.hasVideo, let source = clip.media, !source.isOffline else {
       return findings
@@ -74,42 +75,55 @@ extension Studio {
   func privacyDraft(_ findings: [PrivacyFinding]) throws -> Studio {
     let draft = try draftCut()
     var state = editing
-    let windows = audibleWindows()
     let muted = RoughSelect.merged(findings.filter { $0.rect == nil }.map(\.range))
+    // The merged intervals have strictly increasing ends. Jump directly
+    // to the first possible match for each caption or audio window.
+    func firstMatch(_ start: Int) -> Int {
+      muted.firstIndexAtOrAbove(start + 1) { $0.upperBound }
+    }
     for i in state.overlays.indices where state.overlays[i].kind == .caption {
       let cue = state.overlays[i]
-      var l = 0
-      var r = muted.count
-      while l < r {
-        let mid = (l + r) / 2
-        if muted[mid].upperBound <= cue.start { l = mid + 1 } else { r = mid }
-      }
+      let l = firstMatch(cue.start)
       if l < muted.count && muted[l].lowerBound < cue.end {
         state.overlays[i].speaker = nil
         state.overlays[i].text = String(localized: "[redacted]")
       }
     }
     for item in findings {
-      if let rect = item.rect, let c = clips.first(where: { $0.id == item.clipID }) {
-        guard unlocked(c.layer) else { throw WorkshopError.locked }
-        let start = c.sourceStart + Double(item.range.lowerBound - c.position) / rate.fps
-        guard
-          state.items[c.id, default: ClipOptions()].picture.addPrivacyBlur(
-            rect: rect, start: start, end: start + Double(item.range.count) / rate.fps)
-        else { throw WorkshopError.invalid }
-      } else {
-        for c in clips where c.hasAudio {
-          guard let frames = windows[c.id], frames.overlaps(item.range) else { continue }
+      guard let rect = item.rect else { continue }
+      guard let id = item.clipID, let index = lookup.index(of: id) else {
+        throw WorkshopError.stale
+      }
+      let c = clips[index]
+      guard c.hasVideo, c.interval.clamped(to: item.range) == item.range else {
+        throw WorkshopError.stale
+      }
+      guard unlocked(c.layer) else { throw WorkshopError.locked }
+      let start = c.sourceStart + Double(item.range.lowerBound - c.position) / rate.fps
+      let end = c.sourceStart + Double(item.range.upperBound - c.position) / rate.fps
+      guard
+        state.items[c.id, default: ClipOptions()].picture.addPrivacyBlur(
+          rect: rect, start: start, end: end)
+      else { throw WorkshopError.invalid }
+    }
+    if !muted.isEmpty {
+      let windows = audibleWindows()
+      for c in clips where c.hasAudio {
+        guard let frames = windows[c.id] else { continue }
+        var spans = [Range<Double>]()
+        for range in muted[firstMatch(frames.lowerBound)...] {
+          if range.lowerBound >= frames.upperBound { break }
           guard unlocked(c.layer) else { throw WorkshopError.locked }
-          let span = item.range.clamped(to: frames)
+          let span = range.clamped(to: frames)
           let start =
             c.sourceStart + Double(span.lowerBound - c.position) / rate.fps - c.audio.delaySeconds
-          let stop = start + Double(span.count) / rate.fps
-          var audio = state.items[c.id]?.audio ?? .init()
-          if stop > 0 && start < 86400 {
-            guard audio.redact(start..<stop) else { throw WorkshopError.invalid }
-            state.items[c.id, default: ClipOptions()].audio = audio
-          }
+          let stop =
+            c.sourceStart + Double(span.upperBound - c.position) / rate.fps - c.audio.delaySeconds
+          if stop > 0 && start < 86400 { spans.append(start..<stop) }
+        }
+        guard !spans.isEmpty else { continue }
+        guard state.items[c.id, default: ClipOptions()].audio.redact(spans) else {
+          throw WorkshopError.invalid
         }
       }
     }
@@ -261,9 +275,7 @@ struct PrivacyPanel: View {
               CreatorClock.display(item.range.lowerBound, rate: studio.rate) + " – "
                 + CreatorClock.display(item.range.upperBound, rate: studio.rate)
             ).font(.caption.monospacedDigit())
-            if let id = item.caption, let cue = studio.overlays.first(where: { $0.id == id }) {
-              Text(cue.displayText).lineLimit(3)
-            }
+            if let text = item.captionText { Text(text).lineLimit(3) }
             if let rect = item.rect, let c = studio.selectedClip, let source = c.media {
               PrivacyThumbnail(
                 source: source, rate: c.rate,

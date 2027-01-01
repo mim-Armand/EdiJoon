@@ -185,23 +185,48 @@ extension Studio {
 
   @discardableResult func ripple(_ range: ClipRange, allLayers: Bool) -> Bool {
     guard range.valid(in: self), unlocked(range.layer),
+      range.frames.clamped(to: range.limits) == range.frames,
       !allLayers
         || !clips.contains(where: { !unlocked($0.layer) && $0.end > range.frames.lowerBound })
     else { return false }
-    if clips.allSatisfy({
+    let position = range.frames.lowerBound
+    // CutCore handles a lane-only edit or a plain timeline directly. A
+    // program edit also has to move text, markers and paired media together.
+    if allLayers
+      && (!editing.items.isEmpty || !overlays.isEmpty || editing.notes != nil
+        || editing.selection != nil)
+    {
+      let kept = [0..<position, range.frames.upperBound..<lookup.end].filter { !$0.isEmpty }
+      guard let edit = mappedCut(keeping: kept, keepSelection: true),
+        applyScene(edit.clips, state: edit.state, joins: edit.joins)
+      else { return false }
+    } else if clips.allSatisfy({
       (allLayers || $0.layer == range.layer) && range.frames.lowerBound <= $0.position
         && range.frames.upperBound >= $0.end
     }) {
       return publish([], state: editing, canvas: format)
+    } else {
+      guard
+        EJCutRipple(
+          timeline, revision, UInt64(range.id),
+          Int64(position - clips[range.index].position),
+          Int64(range.frames.count), allLayers)
+      else { return false }
+      if !allLayers,
+        position == clips[range.index].position
+          || range.frames.upperBound == clips[range.index].end,
+        let outgoing = lookup.hit(position - 1, in: clips, layer: range.layer),
+        clips[outgoing].picture.transition != .cut
+      {
+        // At an existing edge no new IDs are allocated. Drop the transition
+        // explicitly so a dissolve cannot bring back the deleted frames.
+        var state = editing
+        state.items[clips[outgoing].id]?.picture.removeTransition()
+        reload(state)
+      } else {
+        reload()
+      }
     }
-    guard
-      EJCutRipple(
-        timeline, revision, UInt64(range.id),
-        Int64(range.frames.lowerBound - clips[range.index].position),
-        Int64(range.frames.count), allLayers)
-    else { return false }
-    refresh()
-    let position = range.frames.lowerBound
     seek(
       Double(position) / rate.fps, preferring: lookup.hit(position, in: clips, layer: range.layer))
     return true

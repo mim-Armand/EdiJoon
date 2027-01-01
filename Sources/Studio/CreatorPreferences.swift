@@ -185,8 +185,43 @@ private final class PracticeFile: ObservableObject {
 
 extension StudioTool {
   func matchesTask(_ query: String) -> Bool {
+    let words = query.split(whereSeparator: \.isWhitespace).map(String.init)
+    if words.isEmpty { return true }
     let commands: [String]
     switch self {
+    case .scene:
+      commands = ["Group clips", "Ungroup", "Insert", "Overwrite", "Replace", "Export range"]
+    case .tracks:
+      commands = ["Detach sound", "Relink sound", "Resync sound", "Move to track", "Lock"]
+    case .picture: commands = ["Dissolve", "Flip", "Scale", "Blend"]
+    case .mixer: commands = ["Mute", "Mix", "Volume", "Track levels"]
+    case .project: commands = ["Backups", "Project history", "Restore", "Missing media", "Offline"]
+    case .layout: commands = ["Keyboard shortcuts", "Larger editing controls", "Timeline height"]
+    case .sequences: commands = ["Rename", "New sequence", "Alternate cut"]
+    case .timing: commands = ["Slip", "Slide", "Source timing"]
+    case .angles: commands = ["Timecode", "Waveform", "Camera angles", "Sync recordings"]
+    case .nests: commands = ["Refresh all uses", "Nested sequences"]
+    case .compare: commands = ["Side by side", "Changes", "Match frame"]
+    case .imaging:
+      commands = [
+        "Green screen", "Chroma key", "Blur", "HDR", "HLG", "Waveform", "Vectorscope",
+        "RGB parade", "Color management", "Frame blending", "Cube", "Lookup table",
+      ]
+    case .buses: commands = ["Dialogue", "Music", "Effects", "Sample timing", "WAV", "Audio stems"]
+    case .transcript: commands = ["Speech", "Captions", "Room tone"]
+    case .selects: commands = ["Selects", "Favorite takes", "Transcript"]
+    case .privacy: commands = ["Redaction", "Blur faces", "Mute speech", "Sensitive information"]
+    case .feedback: commands = ["Annotations", "Frame notes", "Drawing", "Comments"]
+    case .syncFolder:
+      commands = ["Shared folder", "Offline", "Collaborate", "Lock", "iCloud", "Proxies"]
+    case .masters:
+      commands = [
+        "Export", "HDR", "HLG", "PNG", "Alpha", "Transparent", "PCM", "CMX 3600",
+        "Timeline exchange", "Delivery versions", "Portrait", "Square", "Landscape",
+        "Subject tracking",
+      ]
+    case .external: commands = ["Clean feed", "Monitor", "Extended display"]
+    case .batch: commands = ["Batch processing", "Presets"]
     case .audio:
       commands = [
         "Record voiceover", "Master loudness", "Ducking", "Noise reduction", "Hum", "Compression",
@@ -211,13 +246,15 @@ extension StudioTool {
     case .reference: commands = ["Reference", "Export PNG", "Previous marker", "Next marker"]
     case .delivery: commands = ["Chapters", "Portable", "Retry", "Render", "Export"]
     case .markers: commands = ["Previous edit", "Next edit", "Go to timecode"]
-    default: commands = []
+    case .canvas, .home, .guide: commands = []
     }
-    return query.isEmpty
-      || ([rawValue, detail] + commands).contains {
-        $0.localizedStandardContains(query)
-          || NSLocalizedString($0, comment: "").localizedStandardContains(query)
+    let labels = [rawValue, detail] + commands
+    return words.allSatisfy { word in
+      labels.contains {
+        $0.localizedStandardContains(word)
+          || NSLocalizedString($0, comment: "").localizedStandardContains(word)
       }
+    }
   }
 }
 struct PracticePanel: View {

@@ -81,7 +81,7 @@ extension Array where Element == Clip {
         if self[i].hasVideo && !self[i].trackHidden { active[self[i].layer] = i }
         cursor += 1
       }
-      let visible = active.reversed().compactMap { $0 }.first
+      let visible = active.last(where: { $0 != nil }) ?? nil
       if let last = result.last, last.index == visible {
         result[result.count - 1].end = b
       } else {
@@ -95,6 +95,8 @@ extension Array where Element == Clip {
 /// One sorted index per layer, shared by transport ticks and both viewers.
 struct TimelineIndex {
   private let lanes: [[Int]]
+  private let indicesByID: [Int: Int]
+  let rampIndices: [Int]
   let layeredPictures: Bool
   let text: CaptionTrack
   let end: Int
@@ -103,9 +105,64 @@ struct TimelineIndex {
     text = CaptionTrack(clips.first?.overlays ?? [])
     end = clips.map(\.end).max() ?? 0
     var rows = [[Int]](repeating: [], count: max(2, (clips.map(\.layer).max() ?? 1) + 1))
-    for i in clips.indices { rows[clips[i].layer].append(i) }
+    var indices = [Int: Int](minimumCapacity: clips.count)
+    var ramps = [Int]()
+    for i in clips.indices {
+      let clip = clips[i]
+      rows[clip.layer].append(i)
+      indices[clip.id] = i
+      if clip.fadeIn > 0 || clip.fadeOut > 0 || clip.crossfade > 0 { ramps.append(i) }
+    }
+    indicesByID = indices
+    rampIndices = ramps
     for layer in rows.indices { rows[layer].sort { clips[$0].position < clips[$1].position } }
     lanes = rows
+  }
+
+  func index(of id: Int) -> Int? { indicesByID[id] }
+
+  /// A lens changes spacing within the viewport but never moves its ends.
+  /// Only the lanes and time interval on screen need filmstrips and waveforms.
+  func visibleIndices(in clips: [Clip], layers: Set<Int>?, frames: ClosedRange<Int>) -> [Int] {
+    var result = [Int]()
+    for layer in lanes.indices where layers?.contains(layer) != false {
+      let lane = lanes[layer]
+      let first = lane.firstIndexAtOrAbove(frames.lowerBound) { clips[$0].end }
+      for i in lane[first...] {
+        if clips[i].position > frames.upperBound { break }
+        result.append(i)
+      }
+    }
+    return result
+  }
+
+  /// The lanes are disjoint. When the next clip is the one being moved, its
+  /// unchanged length puts the following clip beyond the proposed end too.
+  func canMove(_ clip: Clip, to layer: Int, at start: Int, in clips: [Clip]) -> Bool {
+    let pair = neighbors(at: start, in: clips, layer: layer)
+    if let i = pair.before, clips[i].id != clip.id, clips[i].end > start { return false }
+    if let i = pair.after, clips[i].id != clip.id, clips[i].position < start + clip.frames {
+      return false
+    }
+    return true
+  }
+
+  func target(_ row: TrackRow, at frame: Int, in clips: [Clip]) -> Int? {
+    if let layer = row.layer {
+      guard let i = hit(frame, in: clips, layer: layer) else { return nil }
+      return (row.kind == .video ? clips[i].hasVideo : clips[i].hasAudio) ? i : nil
+    }
+    var muted: Int?
+    for layer in lanes.indices.reversed() {
+      guard let i = hit(frame, in: clips, layer: layer) else { continue }
+      if row.kind == .video {
+        if clips[i].hasVideo && !clips[i].trackHidden { return i }
+      } else if clips[i].hasAudio {
+        if clips[i].mixGain > 0 { return i }
+        if muted == nil { muted = i }
+      }
+    }
+    return muted
   }
 
   func hit(_ frame: Int, in clips: [Clip], layer: Int) -> Int? {
@@ -294,14 +351,12 @@ final class Studio: ObservableObject {
     -> [Clip]
   {
     let rate = VideoFormat.read(cut)?.rate ?? .standard
-    var hasFades = false
-    var result = (0..<EJCutCount(cut)).map { i in
+    return (0..<EJCutCount(cut)).map { i in
       var item = EJSegment()
       let ok = EJCutRead(cut, i, &item)
       precondition(ok)
       let art = Int(item.source)
       let fades = EJCutFades(cut, i)
-      if fades.fadeIn > 0 || fades.fadeOut > 0 || fades.crossfade > 0 { hasFades = true }
       return Clip(
         id: Int(item.id), art: art, title: sources[art]?.name ?? (motion ? reel : titles)[art],
         duration: Double(item.frames) / rate.fps, gain: item.gain,
@@ -311,8 +366,6 @@ final class Studio: ObservableObject {
         fadeIn: Int(fades.fadeIn), fadeOut: Int(fades.fadeOut), crossfade: Int(fades.crossfade),
         mutedGain: item.gain == 0 ? EJCutUnmuteGain(cut, i) : nil)
     }
-    if hasFades { result.constrainFades(in: cut) }
-    return result
   }
 
   /// Publish the entire batch in one revision. Source IDs stay valid across
@@ -548,8 +601,9 @@ final class Studio: ObservableObject {
   }
 
   func canPlace(id: Int, layer: Int, at position: Int) -> Bool {
-    guard independent, position >= 0,
-      let item = clips.first(where: { $0.id == id }), unlocked(item.layer),
+    guard independent, position >= 0, let index = lookup.index(of: id) else { return false }
+    let item = clips[index]
+    guard unlocked(item.layer),
       accepts(layer, video: item.hasVideo, audio: item.hasAudio),
       position <= rate.frameLimit - item.frames,
       item.position != position || item.layer != layer
@@ -557,9 +611,7 @@ final class Studio: ObservableObject {
     if editing.items[id]?.group != nil {
       return translatedGroup(item, layer: layer, position: position) != nil
     }
-    return !clips.contains {
-      $0.id != id && $0.layer == layer && position < $0.end && $0.position < position + item.frames
-    }
+    return lookup.canMove(item, to: layer, at: position, in: clips)
   }
 
   @discardableResult

@@ -212,7 +212,7 @@ struct CreatorPreview: View {
   var specialist: SpecialistPicture?
   var seconds: Double = 0
 
-  private struct Request: Equatable, Sendable {
+  struct Request: Equatable, Sendable {
     let source: MediaSource
     let frame: Int
     let rate: FrameRate
@@ -221,6 +221,18 @@ struct CreatorPreview: View {
     let strength: Double
     let specialist: SpecialistPicture?
     let seconds: Double
+
+    // A previous graded frame can bridge a slow decode during a scrub, but
+    // never carry unmasked pixels across a mask change or blur boundary.
+    func canDisplay(_ previous: Request) -> Bool {
+      guard source === previous.source else { return false }
+      guard let edit = specialist, !edit.regions.isEmpty || !edit.mask.isEmpty || edit.keyGreen
+      else { return true }
+      guard previous.specialist == edit else { return false }
+      return edit.regions.allSatisfy { region in
+        !region.contains(seconds) || region.contains(previous.seconds)
+      }
+    }
 
     func render() async -> CGImage? {
       guard
@@ -242,7 +254,7 @@ struct CreatorPreview: View {
     }
   }
 
-  @State private var output: (UUID, CGImage)?
+  @State private var output: (Request, CGImage)?
   @State private var updates: AsyncStream<Request>.Continuation?
 
   var body: some View {
@@ -254,7 +266,7 @@ struct CreatorPreview: View {
         look: frame.look, correction: correction, strength: strength, specialist: specialist,
         seconds: specialist?.regions.isEmpty == false ? seconds : 0)
       ZStack {
-        if let output, output.0 == media.id {
+        if let output, request.canDisplay(output.0) {
           Image(decorative: output.1, scale: 1).resizable().scaledToFit()
         } else {
           ProgressView()
@@ -268,7 +280,7 @@ struct CreatorPreview: View {
         for await next in stream {
           guard !Task.isCancelled else { return }
           let result = await next.render()
-          if !Task.isCancelled { output = result.map { (next.source.id, $0) } }
+          if !Task.isCancelled { output = result.map { (next, $0) } }
         }
       }
     } else if frame.media == nil && frame.art >= 0, let correction, !correction.bypass {

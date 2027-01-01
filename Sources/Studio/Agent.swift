@@ -93,8 +93,8 @@ extension Studio {
     case .split: n = Double(clip.frames / 2)
     case .volume: n = clip.gain == 0.65 ? 1 : 0.65
     case .move:
-      if independent && canPlace(id: clip.id, layer: 1 - clip.layer, at: clip.position) {
-        destination = 1 - clip.layer
+      if independent, let layer = nearestFreeTrack(for: clip) {
+        destination = layer
         n = Double(clip.position)
       } else if independent {
         n = nudgeTarget(index: selected, direction: -1) == nil ? 1 : -1
@@ -131,9 +131,13 @@ extension Studio {
     ]
     if hasSelection { obj["selected"] = clip.id } else { obj["selected"] = NSNull() }
     if independent {
+      obj["tracks"] = editing.tracks.map {
+        ["layer": $0.layer, "content": $0.content.rawValue, "locked": $0.locked] as [String: Any]
+      }
       obj["move"] = """
-        Include layer (0 = V1, 1 = V2) and set value to the absolute start frame. \
-        V2 covers V1. Clips on the same layer cannot overlap. \
+        Include a zero-based layer from tracks and set value to the absolute start frame. \
+        Higher picture layers cover lower ones. Locked tracks cannot change. \
+        Clips on the same layer cannot overlap. \
         Omit layer and use -1 or 1 to nudge one frame.
         """
     }

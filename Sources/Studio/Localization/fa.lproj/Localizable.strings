@@ -606,6 +606,7 @@
 "Move to recovery" = "انتقال به بخش بازیابی";
 "Move to recovery…" = "انتقال به بخش بازیابی…";
 "Move to track" = "انتقال به ترک";
+"Move to track %lld · %@" = "انتقال به ترک %lld · %@";
 "Move up" = "انتقال به بالا";
 "Moved to recovery" = "به بخش بازیابی منتقل شد";
 "Movie created. The original remains in Media library." = "فیلم ساخته شد. فایل اصلی در کتابخانهٔ رسانه باقی می‌ماند.";

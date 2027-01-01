@@ -10,15 +10,18 @@ extension Clip {
     EJAudioFades(fadeIn: Int64(fadeIn), fadeOut: Int64(fadeOut), crossfade: Int64(crossfade))
   }
 
-  /// Express the track in the same integer grid as a clip. The last frame
-  /// can contain a partial buffer, just like the last frame of an import.
+  /// Apply sample trims in recording time, then shift onto the clip grid.
+  /// A fade can use partial edge frames. Crossfades require whole handles.
   func availableAudio(wholeFrames: Bool = false) -> Range<Int> {
+    guard hasAudio else { return 0..<0 }
     guard let media else { return 0..<Int(sourceFrames) }
-    let time = media.audioSeconds
-    guard !time.isEmpty else { return 0..<0 }
+    let timing = audio.precision
+    let lower = max(media.audioSeconds.lowerBound, timing?.lower ?? 0)
+    let upper = min(media.audioSeconds.upperBound, timing?.upper ?? 86400)
+    guard upper > lower else { return 0..<0 }
     let maximum = Double(sourceFrames)
-    let start = time.lowerBound * rate.fps
-    let end = time.upperBound * rate.fps
+    let start = (lower + audio.delaySeconds) * rate.fps
+    let end = (upper + audio.delaySeconds) * rate.fps
     let first = min(maximum, max(0, wholeFrames ? ceil(start - 1e-7) : floor(start + 1e-7)))
     let last = min(maximum, max(first, wholeFrames ? floor(end + 1e-7) : ceil(end - 1e-7)))
     return Int(first)..<Int(last)
@@ -30,18 +33,6 @@ extension Clip {
     let start = sourceOffset
     let audible = availableAudio().clamped(to: start..<(start + frames))
     return (position + audible.lowerBound - start)..<(position + audible.upperBound - start)
-  }
-
-  // Coverage used by export and speech analysis, including partial frame
-  // buffers. Crossfade availability still uses the original media handles.
-  var timedAudioFrames: Range<Int> {
-    guard let timing = audio.precision, let media, hasAudio else { return audioFrames }
-    let lower = max(media.audioSeconds.lowerBound, timing.lower ?? 0)
-    let upper = min(media.audioSeconds.upperBound, timing.upper ?? 86400)
-    guard upper > lower else { return position..<position }
-    let first = Int(floor((lower + timing.seconds) * rate.fps + 1e-7)) + position - sourceOffset
-    let last = Int(ceil((upper + timing.seconds) * rate.fps - 1e-7)) + position - sourceOffset
-    return (first..<max(first, last)).clamped(to: interval)
   }
 
   private func handles(into next: Clip) -> (before: Int, after: Int) {

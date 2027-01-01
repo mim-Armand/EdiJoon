@@ -46,6 +46,16 @@ struct TranscriptMap {
     parts(frame..<(frame + 1)).first.map { frame + $0.shift }
   }
 
+  // An all-track ripple keeps the surviving part of a marked export
+  // interval contiguous, even when the deletion cuts through its middle.
+  func mappedSelection(_ range: Range<Int>) -> Range<Int>? {
+    let kept = parts(range)
+    guard let first = kept.first, let last = kept.last else { return nil }
+    let start = first.moved(range.clamped(to: first.source)).lowerBound
+    let end = last.moved(range.clamped(to: last.source)).upperBound
+    return start < end ? start..<end : nil
+  }
+
   struct PinChange: Identifiable {
     let id: UUID
     let original: Int
@@ -71,8 +81,14 @@ struct TranscriptMap {
     for item in overlays {
       let range = item.start..<item.end
       for (i, slice) in parts(range).enumerated() {
-        guard result.count < 10_000 else { return nil }
         let times = slice.moved(range.clamped(to: slice.source))
+        // Deleting the middle of a cue must not duplicate its text or
+        // restart a scrolling title when the surviving edges still touch.
+        if i > 0 && result.last?.end == times.lowerBound {
+          result[result.count - 1].end = times.upperBound
+          continue
+        }
+        guard result.count < 10_000 else { return nil }
         var copy = item
         if i > 0 { copy.id = UUID() }
         copy.start = times.lowerBound
@@ -80,7 +96,8 @@ struct TranscriptMap {
         result.append(copy)
       }
     }
-    return result.sorted { $0.start < $1.start }
+    // The original overlay order determines stacking in the compositor.
+    return result
   }
 
   static func moving(_ range: Range<Int>, before: Int, end: Int) -> [Range<Int>]? {
@@ -99,17 +116,32 @@ struct TranscriptMap {
 
 extension Studio {
   func transcriptDraft(keeping ranges: [Range<Int>]) -> Studio? {
+    guard let edit = mappedCut(keeping: ranges, keepSelection: false),
+      let draft = try? auditionCopy(),
+      draft.applyScene(edit.clips, state: edit.state, joins: edit.joins)
+    else { return nil }
+    return draft
+  }
+
+  // Transcript edits and all-track ripple both cut the entire program.
+  // Compute a proposal once, so a live edit can commit in a single undo step
+  // without rebuilding a preview or copying media grants.
+  func mappedCut(keeping ranges: [Range<Int>], keepSelection: Bool)
+    -> (clips: [Clip], state: EditingState, joins: [Int: Int])?
+  {
     guard let map = TranscriptMap(keeping: ranges, end: lookup.end),
       let overlays = map.mappedOverlays(editing.overlays)
     else { return nil }
     var state = editing
-    state.selection = nil
+    state.selection = keepSelection ? editing.selection.flatMap(map.mappedSelection) : nil
     state.overlays = overlays
     var result = [Clip]()
     var serial = nextClipID
     var splitSync = [UUID: [Int: UUID]]()
     var fragmentIDs = [Int: [Int: Int]]()
     var syncCounts = [UUID: Int]()
+    var joins = [Int: Int]()
+    let hasClipNotes = editing.notes?.contains { $0.clipID != nil } == true
     for clip in clips {
       let pieces = map.parts(clip.interval)
       if !unlocked(clip.layer) {
@@ -129,6 +161,11 @@ extension Studio {
           part.crossfade = 0
           part.picture.removeTransition()
         }
+        if part.crossfade > 0, id != clip.id,
+          let next = lookup.hit(clip.end, in: clips, layer: clip.layer)
+        {
+          joins[id] = clips[next].id
+        }
         if !unlocked(clip.layer)
           && (part.picture != clip.picture || part.crossfade != clip.crossfade)
         {
@@ -143,7 +180,7 @@ extension Studio {
           syncCounts[fresh, default: 0] += 1
         }
         if options != ClipOptions() { state.items[id] = options }
-        fragmentIDs[clip.id, default: [:]][slice.source.lowerBound] = id
+        if hasClipNotes { fragmentIDs[clip.id, default: [:]][slice.source.lowerBound] = id }
         result.append(part)
       }
     }
@@ -152,7 +189,7 @@ extension Studio {
         state.items[part.id]?.sync = nil
       }
     }
-    let byID = Dictionary(uniqueKeysWithValues: clips.map { ($0.id, $0) })
+    let byID = hasClipNotes ? Dictionary(uniqueKeysWithValues: clips.map { ($0.id, $0) }) : [:]
     state.notes = editing.notes?.compactMap { note in
       var copy = note
       if let id = note.clipID, let source = note.sourceFrame, let clip = byID[id] {
@@ -169,10 +206,7 @@ extension Studio {
       }
       return copy
     }
-    guard let draft = try? auditionCopy(), draft.applyScene(result, state: state) else {
-      return nil
-    }
-    return draft
+    return (result, state, joins)
   }
 
   // Keep the original picture and time, substituting a user-auditioned
@@ -646,7 +680,10 @@ private struct PassageReview: View {
           ToolbarItem(placement: .confirmationAction) {
             Button("Apply") {
               guard studio.revision == proposal.revision, studio.projectID == proposal.project,
-                studio.applyScene(proposal.draft.clips, state: proposal.draft.editing)
+                // The audition has already reconciled every join, including
+                // crossfades carried to a newly split outgoing clip.
+                studio.publish(
+                  proposal.draft.clips, state: proposal.draft.editing, canvas: studio.format)
               else {
                 issue = "The timeline changed. Close this preview and try again."
                 return

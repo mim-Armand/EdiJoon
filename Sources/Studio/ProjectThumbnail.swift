@@ -15,6 +15,7 @@ struct ProjectThumbnail: Sendable {
     let range: Range<Int>
     let rate: FrameRate
     let look: VideoLook
+    let picture: PictureSettings
     let media: MediaSource?
     let markPosition: Bool
   }
@@ -40,8 +41,23 @@ struct ProjectThumbnail: Sendable {
     if let source = input.media {
       defer { withExtendedLifetime(source) {} }
       if input.kind == .video {
-        image = await StillFrames.shared.image(
-          source: source, frame: input.frame, quality: .preview, look: input.look, rate: input.rate)
+        let seconds = Double(input.frame) / input.rate.fps
+        let grade = input.picture.animated(at: seconds)
+        if input.picture.specialist != nil || input.picture.correction != nil
+          || (input.look != .original && grade.strength < 1)
+        {
+          // The gallery, cover picker and recovery browser must respect the
+          // same source-time privacy masks and grading as the viewer.
+          image = await CreatorPreview.Request(
+            source: source, frame: input.frame, rate: input.rate, look: input.look,
+            correction: input.picture.correction, strength: grade.strength,
+            specialist: input.picture.specialist, seconds: seconds
+          ).render()
+        } else {
+          image = await StillFrames.shared.image(
+            source: source, frame: input.frame, quality: .preview, look: input.look,
+            rate: input.rate)
+        }
       } else {
         image = try? await audio.image(source, input: input)
       }

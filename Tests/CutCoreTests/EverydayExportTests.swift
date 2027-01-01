@@ -36,6 +36,33 @@ private func output(_ ext: String) -> URL {
   #expect(CMFormatDescriptionGetMediaSubType(codec) == kCMVideoCodecType_H264)
 }
 
+@Test func markedExportsRejectStaleSceneHandlesOnlyWhereTheyContribute() async throws {
+  let studio = Studio(independent: true)
+  try studio.importMedia([try await MediaFixtures.movie()])
+  studio.seek(1)
+  studio.split()
+  var clips = studio.clips
+  clips[0].staleScene = true
+  clips[0].picture.transition = .dissolve
+  clips[0].picture.transitionFrames = 12
+  clips[0].crossfade = 6
+  func check(_ range: Range<Int>, _ type: ExportOptions.Container) async -> Bool {
+    let report = await ExportCheck.inspect(
+      clips, format: studio.format, options: .init(container: type), range: range)
+    return report.issues.contains(WorkshopError.sceneRefresh.localizedDescription)
+  }
+  #expect(await check(30..<33, .wav))
+  #expect(await check(33..<36, .mov))
+  #expect(await !check(33..<36, .wav))
+  #expect(await !check(36..<60, .mov))
+  clips[0].staleScene = false
+  clips[1].staleScene = true
+  #expect(await check(27..<30, .wav))
+  #expect(await check(24..<27, .mov))
+  #expect(await !check(24..<27, .wav))
+  #expect(await !check(0..<24, .mov))
+}
+
 @Test func audioOnlyMovieRangeExportsStereoPCMAndRoundTripsPan() async throws {
   let studio = Studio(independent: true)
   try studio.importMedia([try await MediaFixtures.movie()])

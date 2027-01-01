@@ -9,7 +9,7 @@ struct SnapPlacement: Equatable {
 }
 
 extension Array {
-  fileprivate func firstIndexAtOrAbove(_ value: Int, by frame: (Element) -> Int) -> Int {
+  func firstIndexAtOrAbove(_ value: Int, by frame: (Element) -> Int) -> Int {
     var low = 0
     var high = count
     while low < high {

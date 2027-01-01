@@ -311,7 +311,13 @@ struct TimelineRoom: View {
       .onChange(of: studio.projectID) {
         DisplayOutput.shared.stop()
         idle()
-        // Opening a document through Files can replace the project under a picker.
+        // Files or a handoff can replace a document underneath a sheet. A
+        // clip index, search result or pending import belongs to the old cut.
+        pendingLibraryImport = nil
+        pickerAddsToLibrary = false
+        tools = nil
+        studio.sheet = false
+        pin = nil
         choosingPhotos = false
         photoProjectID = nil
         skim.stop()
@@ -1131,14 +1137,13 @@ struct TimelineRoom: View {
           }
         }
         if let clip = studio.selectedClip {
-          let other = clip.layer == 0 ? 1 : 0
           Text("\(clip.title) · \(clip.track)")
           Button("Tracks and sync") { openTools(.tracks) }
           Button("Select a scene") { openTools(.scene) }
-          Button("Move to \(clip.hasVideo ? "V" : "A")\(other + 1) at same time") {
+          TrackMoveMenu(studio: studio, clip: clip) { layer in
             idle()
-            studio.place(id: clip.id, layer: other, at: clip.position)
-          }.disabled(!studio.canPlace(id: clip.id, layer: other, at: clip.position))
+            if studio.place(id: clip.id, layer: layer, at: clip.position) { focusLayer = layer }
+          }
           Button("Nudge one frame earlier") {
             idle()
             studio.move(-1)

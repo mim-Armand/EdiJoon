@@ -19,6 +19,10 @@ struct SubjectRegion: Identifiable, Hashable, Codable, Sendable {
   var end: Double
   var keys: [SubjectKey]
 
+  func contains(_ time: Double) -> Bool {
+    start <= time + 1e-8 && time + 1e-8 < end
+  }
+
   var isValid: Bool {
     guard (-86400...86400).contains(start), start < end, end <= 172800,
       (1...8192).contains(keys.count)

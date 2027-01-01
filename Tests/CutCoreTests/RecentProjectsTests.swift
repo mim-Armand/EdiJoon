@@ -52,6 +52,28 @@ private func withHistory(
   }
 }
 
+@Test @MainActor func savingOnePortableDraftInvalidatesOnlyItsOwnCovers() async throws {
+  try await withHistory { history, _, folder in
+    let first = folder.appendingPathComponent("First.edijoonbundle", isDirectory: true)
+    let other = folder.appendingPathComponent("Other.edijoonbundle", isDirectory: true)
+    for url in [first, other] {
+      try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false)
+      await history.record(url, draft: true)
+    }
+    let drafts = try await LocalDraft.list(in: folder)
+    let draft = ProjectItem.draft(try #require(drafts.first { $0.url == first }))
+    let untouched = ProjectItem.draft(try #require(drafts.first { $0.url == other }))
+    let recent = ProjectItem.recent(try #require(history.entries.last))
+    let initial = history.coverVersion(draft)
+    let unchanged = history.coverVersion(untouched)
+    #expect(initial == history.coverVersion(recent) && initial > 0)
+    await history.record(first, draft: true)
+    #expect(history.coverVersion(draft) > initial)
+    #expect(history.coverVersion(recent) == history.coverVersion(draft))
+    #expect(history.coverVersion(untouched) == unchanged)
+  }
+}
+
 @Test @MainActor func recentsHandleRenamesAndDisconnectedProjects() async throws {
   try await withHistory { history, defaults, folder in
     let file = folder.appendingPathComponent("Original.edijoon")
