@@ -3,6 +3,15 @@
   @preconcurrency import ScreenCaptureKit
 
   @MainActor final class RecordingScreen: NSObject, MacRecording.Screen {
+    struct DisplayUnavailable: LocalizedError {
+      var errorDescription: String? {
+        String(
+          localized:
+            "The selected display is unavailable. Unlock your Mac or choose another display and try again."
+        )
+      }
+    }
+
     typealias DiscoveryReply = @MainActor ([SCDisplay]?, Error?) -> Void
     private let discover: (@escaping DiscoveryReply) -> Void
     private var discovering: DiscoveryReply?
@@ -41,7 +50,7 @@
           } else if let displays {
             current.resume(returning: displays)
           } else {
-            current.resume(throwing: CocoaError(.fileReadUnknown))
+            current.resume(throwing: DisplayUnavailable())
           }
         }
         discovering = reply
@@ -61,7 +70,7 @@
         try Task.checkCancellation()
         guard !stopRequested else { throw CancellationError() }
         guard let target = displays.first(where: { $0.displayID == display }) else {
-          throw CocoaError(.fileReadUnknown)
+          throw DisplayUnavailable()
         }
         // Ask about audio only after screen access and the selected display
         // are confirmed. Stop can arrive while the permission sheet is up.

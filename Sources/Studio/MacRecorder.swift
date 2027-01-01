@@ -126,7 +126,7 @@
         try Task.checkCancellation()
         guard !closed else { throw CancellationError() }
         guard let target = content.displays.first(where: { $0.displayID == display }) else {
-          throw CocoaError(.fileReadUnknown)
+          throw RecordingScreen.DisplayUnavailable()
         }
         let config = SCStreamConfiguration()
         config.capturesAudio = false

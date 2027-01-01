@@ -534,7 +534,9 @@ private struct AngleSwitcher: View {
         guard !Task.isCancelled else { return }
         player.play()
         while !Task.isCancelled {
-          if player.status == .failed || player.currentItem?.status == .failed {
+          if player.currentItem == nil || player.status == .failed
+            || player.currentItem?.status == .failed
+          {
             issue = "Couldn’t play the sound source."
             stop()
             break
@@ -559,7 +561,7 @@ private struct AngleSwitcher: View {
       #endif
       let item = AVPlayerItem(asset: sound.asset)
       item.forwardPlaybackEndTime = assembly.rate.time(assembly.interval.upperBound)
-      player = try PreviewOutput.player(for: item)
+      player = try PreviewOutput.player(for: item, hasAudio: sound.hasAudio)
       if cursor >= last { cursor = 0 }
       preview = nil
       issue = ""

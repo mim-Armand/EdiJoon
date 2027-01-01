@@ -278,23 +278,33 @@ struct ReferencePanel: View {
         speed = 0
         return
       }
+      guard playback.currentItem != nil else {
+        speed = 0
+        return
+      }
       await playback.seek(
         to: studio.rate.time(initial), toleranceBefore: .zero, toleranceAfter: .zero)
       guard !Task.isCancelled else { return }
-      playback.playImmediately(atRate: Float(rate))
+      if playback.currentItem != nil { playback.playImmediately(atRate: Float(rate)) }
     }
     while !Task.isCancelled {
       do { try await Task.sleep(for: .milliseconds(33)) } catch { return }
       let elapsed = (ContinuousClock.now - start).components
       let dt = Double(elapsed.seconds) + Double(elapsed.attoseconds) * 1e-18
       let sec = playback?.currentTime().seconds ?? (Double(initial) / fps + dt * rate)
+      if let playback, playback.currentItem == nil {
+        speed = 0
+        return
+      }
       guard sec.isFinite, playback?.currentItem?.status != .failed else {
         speed = 0
         return
       }
       let frame = Int((sec * fps).rounded())
       studio.jump(frame)
-      if (rate > 0 && frame >= end) || (rate < 0 && frame <= 0) {
+      if playback?.timeControlStatus == .paused || (rate > 0 && frame >= end)
+        || (rate < 0 && frame <= 0)
+      {
         speed = 0
         return
       }

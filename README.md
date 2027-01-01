@@ -104,9 +104,11 @@ Refresh when you reconnect. If versions diverge, open a shared copy or deliberat
 
 ## Voice, sound and subtitles
 
-On Mac, EdiJoon requests microphone access when you choose **Record after 3 seconds**, **Record camera** or **Record screen**. Camera and screen takes require **Include microphone**. Previewing the camera, enabling the toggle or opening Voiceover leaves the microphone off.
+On Mac, EdiJoon requests microphone access when you choose **Record after 3 seconds** for a voiceover, or start a camera or screen recording with **Include microphone** selected. Opening Voiceover, previewing a camera or display, and changing the toggle leave the microphone off. For a screen take, EdiJoon checks that the selected display is available before asking for microphone access.
 
 Playback follows your Mac’s current sound output, including interfaces with both inputs and outputs. Until you choose whether to grant microphone access, EdiJoon plays through the output channels of a combined interface and processes audio from files. It leaves your Mac’s sound settings alone. You can also play and export with microphone access denied. Recording runs inside **EdiJoon.app**. The app no longer installs, launches or needs a separate recorder.
+
+While that choice is pending on a combined interface, trimmed movies with sound in a compact copy use the standard SDR export settings. Keep the original media for HDR or transparency. If a file’s audio can’t be decoded offline, use WAV or AIFF for that track.
 
 Choose **Allow** if you want to record audio in **EdiJoon**. If you previously granted access to **EdiJoon Recorder**, macOS may ask once for EdiJoon itself. macOS remembers that choice for voiceover, camera and screen takes across relaunches and updates signed with the same identity. If you previously denied access, change it in **System Settings → Privacy & Security → Microphone**. Camera and screen access have separate controls. If macOS asks you to reopen EdiJoon after granting screen access, relaunch it and start the take again.
 

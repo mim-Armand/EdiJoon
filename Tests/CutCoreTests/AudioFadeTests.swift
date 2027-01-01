@@ -31,6 +31,30 @@ private func movieWithShortSoundtrack(at url: URL) async throws -> MediaSource {
   return try await MediaSource.open(url)
 }
 
+#if os(macOS)
+  @Test func offlineCompactTrimKeepsFadesOnRecordedSound() async throws {
+    let original = fadeURL("mov")
+    let trimmed = fadeURL("mov")
+    defer {
+      try? FileManager.default.removeItem(at: original)
+      try? FileManager.default.removeItem(at: trimmed)
+    }
+    let source = try await movieWithShortSoundtrack(at: original)
+    try await CompactPlan.trimOffline(source, frames: 3..<54, rate: .standard, to: trimmed)
+    let studio = Studio(independent: true, empty: true)
+    try studio.importMedia([try await MediaSource.open(trimmed)])
+    #expect(studio.clip.frames == 51)
+    try #require(studio.clip.audioFrames == 6..<42)
+    try #require(studio.setFade(id: studio.clip.id, kind: .fadeIn, frames: 6))
+    try #require(studio.setFade(id: studio.clip.id, kind: .fadeOut, frames: 6))
+    let cut = try await MediaComposer().build(studio.clips, format: studio.format)
+    let edit = try #require(cut.audioPlan?.values.first?.first)
+    let rate = FrameRate.standard
+    #expect(edit.fadeIn == CMTimeRange(start: rate.time(6), end: rate.time(12)))
+    #expect(edit.fadeOut == CMTimeRange(start: rate.time(36), end: rate.time(42)))
+  }
+#endif
+
 @Test func shortSoundtrackFadesTrackActualAudibleFramesAndClearOnSilentTrims() async throws {
   let url = fadeURL("mov")
   defer { try? FileManager.default.removeItem(at: url) }

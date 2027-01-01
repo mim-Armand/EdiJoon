@@ -4,6 +4,23 @@
   /// Synchronous, single-consumer PCM stream. Neither file decoding nor sample
   /// rate conversion connects to the Mac's playback or recording hardware.
   final class OfflineAudio {
+    /// Keep encoded packets and their timestamps, including any leading
+    /// silence. AVAudioFile can't select a track in a multi-stream file.
+    static func isolate(_ track: AVAssetTrack, to file: URL) async throws {
+      let asset = AVMutableComposition()
+      guard
+        let audio = asset.addMutableTrack(
+          withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)
+      else { throw ImportError.unsupported }
+      let time = try await track.load(.timeRange)
+      try audio.insertTimeRange(time, of: track, at: time.start)
+      guard
+        let session = AVAssetExportSession(
+          asset: asset, presetName: AVAssetExportPresetPassthrough)
+      else { throw ImportError.unsupported }
+      try await session.export(to: file, as: .mov)
+    }
+
     private static let hz: Int32 = 48_000
     private let format: AVAudioFormat
     private let start: CMTime
@@ -86,12 +103,26 @@
 
     private init(range: CMTimeRange, channels: Int, regions: [Region]) throws {
       guard range.start.isNumeric, range.duration.isNumeric,
-        (0...172_800).contains(range.duration.seconds), (1...64).contains(channels),
-        let format = AVAudioFormat(
-          commonFormat: .pcmFormatFloat32, sampleRate: Double(Self.hz),
-          channels: AVAudioChannelCount(channels), interleaved: true)
+        (0...172_800).contains(range.duration.seconds), (1...64).contains(channels)
       else { throw Failure.unsupported }
-      self.format = format
+      if channels > 2 {
+        // For channel extraction, the caller indexes the original microphone
+        // order. The channel-count initializer only supports mono and stereo.
+        guard
+          let layout = AVAudioChannelLayout(
+            layoutTag: kAudioChannelLayoutTag_DiscreteInOrder | UInt32(channels))
+        else { throw Failure.unsupported }
+        format = AVAudioFormat(
+          commonFormat: .pcmFormatFloat32, sampleRate: Double(Self.hz), interleaved: true,
+          channelLayout: layout)
+      } else {
+        guard
+          let format = AVAudioFormat(
+            commonFormat: .pcmFormatFloat32, sampleRate: Double(Self.hz),
+            channels: AVAudioChannelCount(channels), interleaved: true)
+        else { throw Failure.unsupported }
+        self.format = format
+      }
       start = range.start
       length = Int(range.duration.convertScale(Self.hz, method: .roundHalfAwayFromZero).value)
       self.regions = regions.sorted { $0.frames.lowerBound < $1.frames.lowerBound }[...]
@@ -102,6 +133,7 @@
       let file: MediaComposition.AudioFile
       let frames: Range<Int>
       let source: CMTimeRange
+      let movieOffset: CMTime
       let edit: MediaComposer.Edit?
     }
 
@@ -133,7 +165,8 @@
         regions.append(
           Region(
             url: url, file: file, frames: first..<last,
-            source: CMTimeRange(start: source, end: end), edit: edit))
+            source: CMTimeRange(start: source, end: end),
+            movieOffset: mapping.target.start - mapping.source.start, edit: edit))
       }
     }
 
@@ -190,7 +223,24 @@
       let format: AVAudioFormat
       let converter: AVAudioConverter?
       let buffer: AVAudioPCMBuffer
+      private var remainder: AVAudioPCMBuffer?
+      let folded: AVAudioPCMBuffer?
       let processor: SoundProcessing?
+      private var muted: ArraySlice<Range<Int64>> = []
+
+      private static func discrete(_ layout: AVAudioChannelLayout?) -> Bool {
+        guard let layout else { return true }
+        switch layout.layoutTag & 0xffff_0000 {
+        case kAudioChannelLayoutTag_DiscreteInOrder, kAudioChannelLayoutTag_Unknown: return true
+        case kAudioChannelLayoutTag_UseChannelDescriptions:
+          return AudioChannelLayout.UnsafePointer(layout.layout).allSatisfy {
+            let label = $0.mChannelLabel
+            return label == kAudioChannelLabel_Unknown || label == kAudioChannelLabel_Discrete
+              || (kAudioChannelLabel_Discrete_0...kAudioChannelLabel_Discrete_65535).contains(label)
+          }
+        default: return false
+        }
+      }
 
       init(_ region: Region, format: AVAudioFormat) throws {
         self.region = region
@@ -218,24 +268,38 @@
           return frame
         }
         let position = try frame(region.source.start)
-        limit = try frame(region.source.end)
-        guard limit <= file.length + 1, position <= file.length else { throw Failure.incomplete }
+        let stop = try frame(region.source.end)
+        guard stop <= file.length + 1, position <= file.length else { throw Failure.incomplete }
+        // The movie clock can round a final boundary one sample past EOF.
+        // Pad that sample in read() instead of asking the file to supply it.
+        limit = min(stop, file.length)
         if position != 0 { file.framePosition = position }
-        if rate == format.sampleRate && input.channelCount == format.channelCount {
+        if input.channelCount > 2, format.channelCount <= 2, Self.discrete(input.channelLayout) {
+          guard
+            let reduced = AVAudioFormat(
+              commonFormat: .pcmFormatFloat32, sampleRate: rate, channels: format.channelCount,
+              interleaved: true),
+            let folded = AVAudioPCMBuffer(pcmFormat: reduced, frameCapacity: buffer.frameCapacity)
+          else { throw Failure.unsupported }
+          self.folded = folded
+        } else {
+          folded = nil
+        }
+        let decoded = folded?.format ?? input
+        if rate == format.sampleRate && decoded.channelCount == format.channelCount {
           converter = nil
         } else {
-          guard let converter = AVAudioConverter(from: input, to: format) else {
+          guard let converter = AVAudioConverter(from: decoded, to: format) else {
             throw Failure.unsupported
           }
-          if input.channelCount == 1 && format.channelCount == 2 {
+          if decoded.channelCount == 1 && format.channelCount == 2 {
             converter.channelMap = [0, 0]
-          } else if input.channelCount > format.channelCount && format.channelCount <= 2 {
-            guard input.channelCount <= 2 || input.channelLayout != nil else {
-              throw Failure.unsupported
-            }
+          } else if decoded.channelCount > format.channelCount && format.channelCount <= 2 {
             converter.downmix = true
-          } else if input.channelCount != format.channelCount {
+          } else if decoded.channelCount != format.channelCount {
             throw Failure.unsupported
+          } else if format.channelCount > 2 {
+            converter.channelMap = (0..<format.channelCount).map { NSNumber(value: $0) }
           }
           self.converter = converter
         }
@@ -245,6 +309,8 @@
           let dsp = SoundProcessing([section], pan: edit.pan)
           dsp.prepare(format.streamDescription.pointee)
           processor = dsp
+          // Fractional frame boundaries can shift a sample even at 48 kHz.
+          try mask(section.settings, from: position, movieStart: region.movieOffset.seconds + base)
         } else {
           processor = nil
         }
@@ -252,28 +318,93 @@
 
       deinit { file.close() }
 
-      private func read(_ into: AVAudioPCMBuffer, count: AVAudioFrameCount) throws {
-        let request = min(Int64(count), max(0, limit - file.framePosition))
+      // SoundProcessing zeros exact output intervals. Also exclude private
+      // samples from the resampler's look-ahead and history on the file clock.
+      private func mask(_ settings: CreatorAudioSettings, from first: Int64, movieStart: Double)
+        throws
+      {
+        func edge(_ time: Double) throws -> Int64 {
+          let tick = (time - movieStart) * region.file.sampleRate
+          guard let sample = Int64(exactly: (tick - 1e-6).rounded(.up)) else {
+            throw Failure.unsupported
+          }
+          return min(limit, max(first, sample))
+        }
+        let lower = try settings.precision?.lower.map(edge) ?? first
+        let upper = try settings.precision?.upper.map(edge) ?? limit
+        if first < lower { muted.append(first..<lower) }
+        for range in settings.redactedRanges {
+          let start = max(lower, try edge(range.lowerBound))
+          let end = min(upper, try edge(range.upperBound))
+          if start < end { muted.append(start..<end) }
+        }
+        if upper < limit { muted.append(upper..<limit) }
+      }
+
+      private func read(_ count: AVAudioFrameCount) throws -> AVAudioPCMBuffer {
+        let position = file.framePosition
+        let request = min(Int64(count), max(0, limit - position))
+        guard let data = buffer.floatChannelData?[0] else { throw Failure.unsupported }
+        let channels = Int(buffer.format.channelCount)
         if request > 0 {
-          try file.read(into: into, frameCount: AVAudioFrameCount(request))
-          guard into.frameLength == request else { throw Failure.incomplete }
+          try file.read(into: buffer, frameCount: AVAudioFrameCount(request))
+          var filled = Int(buffer.frameLength)
+          // A decoder may return a short block well before EOF, especially
+          // with multichannel PCM. Keep the converter's input contiguous.
+          while filled < request {
+            try Task.checkCancellation()
+            guard filled > 0 else { throw Failure.incomplete }
+            if remainder == nil {
+              remainder = AVAudioPCMBuffer(
+                pcmFormat: buffer.format, frameCapacity: buffer.frameCapacity)
+            }
+            guard let remainder, let extra = remainder.floatChannelData?[0] else {
+              throw Failure.unsupported
+            }
+            try file.read(into: remainder, frameCount: AVAudioFrameCount(request) - UInt32(filled))
+            let frames = Int(remainder.frameLength)
+            guard frames > 0 else { throw Failure.incomplete }
+            data.advanced(by: filled * channels).update(from: extra, count: frames * channels)
+            filled += frames
+          }
+        }
+        buffer.frameLength = count
+        let end = position + request
+        while let range = muted.first, range.lowerBound < end {
+          let overlap = range.clamped(to: position..<end)
+          if !overlap.isEmpty {
+            data.advanced(by: Int(overlap.lowerBound - position) * channels).update(
+              repeating: 0, count: overlap.count * channels)
+          }
+          if range.upperBound > end { break }
+          muted.removeFirst()
         }
         // Supply silence for resampler look-ahead, never samples from the
         // next cut. Only the requested project interval reaches the mixer.
         if request < count {
-          into.frameLength = count
-          guard let data = into.floatChannelData?[0] else { throw Failure.unsupported }
-          let stride = Int(into.format.channelCount)
-          data.advanced(by: Int(request) * stride).update(
-            repeating: 0, count: (Int(count) - Int(request)) * stride)
+          data.advanced(by: Int(request) * channels).update(
+            repeating: 0, count: (Int(count) - Int(request)) * channels)
         }
+        guard let folded else { return buffer }
+        // Discrete microphones have no speaker roles for a matrix downmix.
+        // Average successive pairs by side so later inputs are audible too.
+        folded.frameLength = count
+        guard let samples = folded.floatChannelData?[0] else { throw Failure.unsupported }
+        let sides = Int(folded.format.channelCount)
+        for i in 0..<Int(count) {
+          for side in 0..<sides {
+            var sum: Float = 0
+            for c in stride(from: side, to: channels, by: sides) {
+              sum += data[i * channels + c]
+            }
+            samples[i * sides + side] = sum / Float((channels + sides - 1 - side) / sides)
+          }
+        }
+        return folded
       }
 
       private func decode(_ count: AVAudioFrameCount) throws -> AVAudioPCMBuffer {
-        guard let converter else {
-          try read(buffer, count: count)
-          return buffer
-        }
+        guard let converter else { return try read(count) }
         guard let output = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: count) else {
           throw Failure.unsupported
         }
@@ -281,9 +412,9 @@
         var error: NSError?
         let status = converter.convert(to: output, error: &error) { [self] packets, state in
           do {
-            try read(buffer, count: min(packets, buffer.frameCapacity))
+            let input = try read(min(packets, buffer.frameCapacity))
             state.pointee = .haveData
-            return buffer
+            return input
           } catch {
             failure = error
             state.pointee = .endOfStream

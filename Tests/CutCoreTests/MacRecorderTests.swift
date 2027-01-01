@@ -143,7 +143,7 @@
                     "Allow EdiJoon in Privacy & Security → Screen & System Audio Recording, then reopen EdiJoon and try again."
                 ))
           } else {
-            #expect((error as? CocoaError)?.code == .fileReadUnknown)
+            #expect(error is RecordingScreen.DisplayUnavailable)
           }
         }
         #expect(requests == 0)

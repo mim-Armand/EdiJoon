@@ -495,7 +495,7 @@ private struct VolumeDrawing: View {
           try Task.checkCancellation()
         }
         next.play()
-        while item.status != .failed {
+        while next.currentItem === item && item.status != .failed {
           try await Task.sleep(for: .milliseconds(140))
           if next.rate == 0 && item.status == .readyToPlay { break }
         }

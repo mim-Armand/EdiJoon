@@ -3,21 +3,40 @@ import AVFoundation
 /// Bind the output before attaching a soundtrack. On a combined device,
 /// even a paused item can open both sides of the interface in Core Audio.
 @MainActor enum PreviewOutput {
-  static func player(for item: AVPlayerItem) throws -> AVPlayer {
+  static func player(for item: AVPlayerItem, hasAudio: Bool = true) throws -> AVPlayer {
     let player = AVPlayer()
-    try attach(item, to: player)
+    try attach(item, to: player, hasAudio: hasAudio)
     return player
   }
 
-  static func attach(_ item: AVPlayerItem, to player: AVPlayer) throws {
+  static func attach(_ item: AVPlayerItem, to player: AVPlayer, hasAudio: Bool = true) throws {
     #if os(macOS)
-      try MacPreviewOutput.shared.connect(player)
-      item.allowedAudioSpatializationFormats = []
+      if needsOutput(item, hasAudio: hasAudio) {
+        try MacPreviewOutput.shared.connect(player)
+        item.allowedAudioSpatializationFormats = []
+      } else {
+        detach(player)
+      }
     #endif
     player.replaceCurrentItem(with: item)
   }
 
+  static func detach(_ player: AVPlayer) {
+    player.replaceCurrentItem(with: nil)
+    #if os(macOS)
+      MacPreviewOutput.shared.disconnect(player)
+    #endif
+  }
+
   #if os(macOS)
+    static func needsOutput(_ item: AVPlayerItem, hasAudio: Bool = true) -> Bool {
+      // Compositions are in memory. Use the importer's metadata for file URLs.
+      if let composition = item.asset as? AVComposition {
+        return composition.tracks.contains { $0.mediaType == .audio }
+      }
+      return hasAudio
+    }
+
     // AVAssetReader's PCM outputs can also create an audio queue. Unlike
     // AVPlayer, readers have no output UID, so use file-based processing.
     nonisolated static var requiresOfflineAudio: Bool {
@@ -116,10 +135,61 @@ import AVFoundation
     }
   }
 
+  /// An output can disappear briefly during a device switch. Keep the
+  /// soundtrack detached until the replacement output has been verified.
+  @MainActor final class PreviewConnections {
+    private final class Connection {
+      var item: AVPlayerItem?
+      var time = CMTime.invalid
+    }
+
+    private let connections = NSMapTable<AVPlayer, Connection>.weakToStrongObjects()
+    private(set) var suspended = false
+
+    func connect(_ player: AVPlayer, uid: String?) {
+      player.audioOutputDeviceUniqueID = uid
+      connections.setObject(Connection(), forKey: player)
+    }
+
+    func disconnect(_ player: AVPlayer) {
+      connections.removeObject(forKey: player)
+      player.audioOutputDeviceUniqueID = nil
+    }
+
+    func suspend() {
+      suspended = true
+      for case let player as AVPlayer in connections.keyEnumerator().allObjects {
+        guard let entry = connections.object(forKey: player), let item = player.currentItem else {
+          continue
+        }
+        player.pause()
+        entry.time = player.currentTime()
+        entry.item = item
+        player.replaceCurrentItem(with: nil)
+      }
+    }
+
+    func route(to uid: String?) {
+      suspended = false
+      for case let player as AVPlayer in connections.keyEnumerator().allObjects {
+        player.audioOutputDeviceUniqueID = uid
+        guard let entry = connections.object(forKey: player), let item = entry.item else {
+          continue
+        }
+        entry.item = nil
+        player.pause()
+        player.replaceCurrentItem(with: item)
+        if entry.time.isNumeric {
+          player.seek(to: entry.time, toleranceBefore: .zero, toleranceAfter: .zero)
+        }
+      }
+    }
+  }
+
   @MainActor private final class MacPreviewOutput {
     static let shared = MacPreviewOutput()
     private var route: PlaybackDevice?
-    private let players = NSHashTable<AVPlayer>.weakObjects()
+    private let players = PreviewConnections()
     private lazy var changed: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
       Task { @MainActor in self?.refresh() }
     }
@@ -149,35 +219,30 @@ import AVFoundation
 
     private func refresh() {
       guard route != nil else { return }
-      do { try update() } catch {
-        // Never fall back to an unknown device while consent is undecided.
-        for player in players.allObjects {
-          player.pause()
-          player.replaceCurrentItem(with: nil)
-        }
-      }
+      do { try update() } catch { players.suspend() }
     }
 
     private func update() throws {
       let next: PlaybackDevice?
       if AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined {
         let source = try PreviewDevice.current()
-        if route?.source == source { return }
+        if route?.source == source && !players.suspended { return }
         next = try PlaybackDevice(source)
       } else {
         guard route != nil else { return }
         next = nil
       }
       observe(route, adding: false)
-      for player in players.allObjects { player.audioOutputDeviceUniqueID = next?.uid }
+      players.route(to: next?.uid)
       route = next
       observe(route, adding: true)
     }
 
     func connect(_ player: AVPlayer) throws {
       try update()
-      player.audioOutputDeviceUniqueID = route?.uid
-      players.add(player)
+      players.connect(player, uid: route?.uid)
     }
+
+    func disconnect(_ player: AVPlayer) { players.disconnect(player) }
   }
 #endif

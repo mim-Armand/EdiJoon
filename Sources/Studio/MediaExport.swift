@@ -23,7 +23,7 @@ enum MediaExport {
   static func write(
     _ sourceClips: [Clip], format: VideoFormat?, to url: URL,
     options requested: ExportOptions? = nil, range: Range<Int>? = nil,
-    master: MasterProfile? = nil, graphicsOnly: Bool = false,
+    master: MasterProfile? = nil, graphicsOnly: Bool = false, compactAudioRange: CMTimeRange? = nil,
     progress: @escaping @Sendable (Double) async -> Void
   ) async throws {
     try Task.checkCancellation()
@@ -96,7 +96,8 @@ enum MediaExport {
       try await PNGSequence.write(cut, to: temporary, times: times, progress: progress)
     } else {
       try await ExportWorker().encode(
-        cut, to: temporary, options: options, times: times, master: master, progress: progress)
+        cut, to: temporary, options: options, times: times, master: master,
+        compactAudioRange: compactAudioRange, progress: progress)
       try Task.checkCancellation()
       try await verify(temporary, against: cut, times: times, options: options, master: master)
     }
@@ -164,7 +165,7 @@ private actor ExportWorker {
 
   func encode(
     _ cut: MediaComposition, to url: URL, options: ExportOptions, times: CMTimeRange?,
-    master: MasterProfile?,
+    master: MasterProfile?, compactAudioRange: CMTimeRange?,
     progress: @escaping @Sendable (Double) async -> Void
   ) async throws {
     let full = try await cut.asset.load(.duration)
@@ -187,9 +188,17 @@ private actor ExportWorker {
     }
     if cut.audioMix != nil {
       let tracks = try await cut.asset.loadTracks(withMediaType: .audio)
+      // A compact copy already selected file decoding. Keep its narrower
+      // source bounds even if the output device changes during preparation.
+      let compact: CompositionSamples?
+      #if os(macOS)
+        compact = try compactAudioRange.map { .offline(try OfflineAudio(mix: cut, range: $0)) }
+      #else
+        compact = nil
+      #endif
       // The writer converts native-rate mixes or 48 kHz file mixes to the
       // requested rate, including the converter tail at the range boundary.
-      let output = try CompositionSamples.audio(
+      let output = try compact ?? CompositionSamples.audio(
         cut, tracks: tracks, range: interval, sampleRate: nil)
       let settings = options.audioSettings(master: master)
       guard writer.canApply(outputSettings: settings, forMediaType: .audio)

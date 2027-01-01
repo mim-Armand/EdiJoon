@@ -635,9 +635,11 @@ private final class RetimedAudio {
     }
 
     private let source: OfflineAudio
-    private let unit: AUAudioUnit
-    private let speed: AUParameter
-    private let render: AURenderBlock
+    private let unit: AudioUnit
+    private let speed: AudioUnitParameterID
+    private let ratio: Float
+    private var failure: Error?
+    private let scratch: AVAudioPCMBuffer
     private let output: AVAudioPCMBuffer
     private let format: AVAudioFormat
     private var sections: ArraySlice<Section>
@@ -665,45 +667,96 @@ private final class RetimedAudio {
       }
       sections = schedule[...]
       let preserve = plan.preservePitch && schedule.contains { $0.rate != 1 }
-      let unit = try AUAudioUnit(
-        componentDescription: AudioComponentDescription(
-          componentType: kAudioUnitType_FormatConverter,
-          componentSubType: preserve ? kAudioUnitSubType_NewTimePitch : kAudioUnitSubType_Varispeed,
-          componentManufacturer: kAudioUnitManufacturer_Apple, componentFlags: 0,
-          componentFlagsMask: 0))
-      self.unit = unit
-      let address = preserve ? kNewTimePitchParam_Rate : kVarispeedParam_PlaybackRate
-      guard let speed = unit.parameterTree?.parameter(withAddress: AUParameterAddress(address)),
-        let first = schedule.first,
-        schedule.allSatisfy({ (speed.minValue...speed.maxValue).contains($0.rate) }),
+      // Frame rounding can push the exact unpitched ratio just outside
+      // Varispeed’s 0.25…4 range. Adjust the input clock in that case.
+      let rates = schedule.map(\.rate)
+      let lower = (rates.max() ?? 1) / 4
+      let upper = (rates.min() ?? 1) / 0.25
+      ratio = preserve ? 1 : max(lower, min(1, upper))
+      var description = AudioComponentDescription(
+        componentType: kAudioUnitType_FormatConverter,
+        componentSubType: preserve ? kAudioUnitSubType_NewTimePitch : kAudioUnitSubType_Varispeed,
+        componentManufacturer: kAudioUnitManufacturer_Apple, componentFlags: 0,
+        componentFlagsMask: 0)
+      speed = preserve ? kNewTimePitchParam_Rate : kVarispeedParam_PlaybackRate
+      var instance: AudioUnit?
+      guard let first = schedule.first,
         let pcm = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 2),
+        let inputPCM = AVAudioFormat(
+          standardFormatWithSampleRate: 48_000 * Double(ratio), channels: 2),
+        let scratch = AVAudioPCMBuffer(pcmFormat: inputPCM, frameCapacity: 16384),
         let buffer = AVAudioPCMBuffer(pcmFormat: pcm, frameCapacity: 1024),
         let format = AVAudioFormat(
-          commonFormat: .pcmFormatInt16, sampleRate: 48_000, channels: 2, interleaved: true)
+          commonFormat: .pcmFormatInt16, sampleRate: 48_000, channels: 2, interleaved: true),
+        let component = AudioComponentFindNext(nil, &description),
+        AudioComponentInstanceNew(component, &instance) == noErr, let instance
       else { throw CreatorPictureError.incompatible }
+      unit = instance
+      self.scratch = scratch
       self.format = format
-      self.speed = speed
       output = buffer
-      unit.isRenderingOffline = true
-      unit.maximumFramesToRender = 4096
-      try unit.outputBusses[0].setFormat(pcm)
-      try unit.inputBusses[0].setFormat(pcm)
-      speed.value = first.rate
-      render = unit.renderBlock
-      try unit.allocateRenderResources()
-      // Discard the processor's startup delay. The source supplies zeros
-      // after its last frame to flush the remaining sound.
-      let latency = Int((unit.latency * 48_000).rounded())
+      var callback = AURenderCallbackStruct(
+        inputProc: { context, _, _, _, frames, list in
+          let owner = Unmanaged<OfflineRetime>.fromOpaque(context).takeUnretainedValue()
+          guard let list else { return kAudio_ParamError }
+          do {
+            try owner.pull(Int(frames), into: list)
+            return noErr
+          } catch {
+            owner.failure = error
+            return kAudio_ParamError
+          }
+        }, inputProcRefCon: Unmanaged.passUnretained(self).toOpaque())
+      let size = UInt32(MemoryLayout<AudioStreamBasicDescription>.size)
+      guard
+        AudioUnitSetProperty(
+          unit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Output, 0,
+          pcm.streamDescription, size) == noErr,
+        AudioUnitSetProperty(
+          unit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Input, 0,
+          inputPCM.streamDescription, size) == noErr,
+        AudioUnitSetProperty(
+          unit, kAudioUnitProperty_SetRenderCallback, kAudioUnitScope_Input,
+          0, &callback, UInt32(MemoryLayout.size(ofValue: callback))) == noErr,
+        AudioUnitInitialize(unit) == noErr
+      else { throw CreatorPictureError.incompatible }
+      try setRate(first.rate)
+      var delay: Double = 0
+      var bytes = UInt32(MemoryLayout.size(ofValue: delay))
+      guard
+        AudioUnitGetProperty(
+          unit, kAudioUnitProperty_Latency, kAudioUnitScope_Global, 0,
+          &delay, &bytes) == noErr, delay.isFinite, (0...10).contains(delay)
+      else { throw CreatorPictureError.incompatible }
+      let latency = Int((delay * 48_000).rounded())
       while rendered < latency {
         try process(min(Int(buffer.frameCapacity), latency - rendered))
       }
     }
 
-    deinit { unit.deallocateRenderResources() }
+    deinit {
+      AudioUnitUninitialize(unit)
+      AudioComponentInstanceDispose(unit)
+    }
+
+    private func setRate(_ value: Float) throws {
+      // At both extremes, the 48 kHz grid can round adjacent sections
+      // outward by a sample. Keep the parameter inside the unit's bounds.
+      let rate = ratio == 1 ? value : max(0.25, min(4, value / ratio))
+      guard AudioUnitSetParameter(unit, speed, kAudioUnitScope_Global, 0, rate, 0) == noErr
+      else { throw CreatorPictureError.timing }
+    }
 
     private func pull(_ count: Int, into list: UnsafeMutablePointer<AudioBufferList>) throws {
       let planes = UnsafeMutableAudioBufferListPointer(list)
-      guard planes.count == 2, let left = planes[0].mData?.assumingMemoryBound(to: Float.self),
+      guard planes.count == 2, count <= scratch.frameCapacity else {
+        throw CreatorPictureError.incompatible
+      }
+      scratch.frameLength = AVAudioFrameCount(count)
+      for i in 0..<2 where planes[i].mData == nil {
+        planes[i] = UnsafeMutableAudioBufferListPointer(scratch.mutableAudioBufferList)[i]
+      }
+      guard let left = planes[0].mData?.assumingMemoryBound(to: Float.self),
         let right = planes[1].mData?.assumingMemoryBound(to: Float.self),
         planes.allSatisfy({ $0.mDataByteSize >= count * 4 })
       else { throw CreatorPictureError.incompatible }
@@ -741,19 +794,10 @@ private final class RetimedAudio {
       timestamp.mFlags = .sampleTimeValid
       timestamp.mSampleTime = Double(rendered)
       var flags = AudioUnitRenderActionFlags()
-      var failure: Error?
       output.frameLength = AVAudioFrameCount(count)
-      let status = render(&flags, &timestamp, output.frameLength, 0, output.mutableAudioBufferList)
-      {
-        [self] _, _, frames, _, list in
-        do {
-          try pull(Int(frames), into: list)
-          return noErr
-        } catch {
-          failure = error
-          return kAudio_ParamError
-        }
-      }
+      let status = AudioUnitRender(
+        unit, &flags, &timestamp, 0, output.frameLength,
+        output.mutableAudioBufferList)
       if let failure { throw failure }
       guard status == noErr else { throw CreatorPictureError.timing }
       rendered += count
@@ -779,7 +823,7 @@ private final class RetimedAudio {
       cursor += count
       if cursor == section.end {
         sections.removeFirst()
-        if let next = sections.first { speed.value = next.rate }
+        if let next = sections.first { try setRate(next.rate) }
       }
       return result
     }

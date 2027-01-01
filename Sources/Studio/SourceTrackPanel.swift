@@ -214,10 +214,13 @@ private actor ChannelReader {
   private static let hz: Int32 = 48000
   private final class Input {
     private let next: () throws -> CMSampleBuffer?
+    private var nativeReader: AVAssetReader?
     private var sample: CMSampleBuffer?
-    init(asset: AVURLAsset, track: AVAssetTrack, duration: Double, singleTrack: URL?) async throws {
+    init(asset: AVURLAsset, track: AVAssetTrack, duration: Double, offline: Bool, singleTrack: URL?)
+      async throws
+    {
       #if os(macOS)
-        if PreviewOutput.requiresOfflineAudio {
+        if offline {
           let file = try await OfflineAudio.file(for: track)
           let range = CMTimeRange(
             start: .zero, duration: CMTime(seconds: duration, preferredTimescale: ChannelReader.hz))
@@ -240,11 +243,16 @@ private actor ChannelReader {
       guard reader.canAdd(output) else { throw ImportError.unsupported }
       reader.add(output)
       guard reader.startReading() else { throw reader.error ?? ImportError.unsupported }
+      nativeReader = reader
       next = {
         if let sample = output.copyNextSampleBuffer() { return sample }
         guard reader.status == .completed else { throw reader.error ?? ImportError.unsupported }
         return nil
       }
+    }
+
+    deinit {
+      if nativeReader?.status == .reading { nativeReader?.cancelReading() }
     }
 
     func read(start: Int, length: Int, map: [(Int, Int)], buffer: AVAudioPCMBuffer) throws {
@@ -301,31 +309,26 @@ private actor ChannelReader {
     var feeds: [(Input, [(Int, Int)])] = []
     var temporary: [URL] = []
     defer { for file in temporary { try? FileManager.default.removeItem(at: file) } }
+    #if os(macOS)
+      let offline = PreviewOutput.requiresOfflineAudio
+    #else
+      let offline = false
+    #endif
     for (key, positions) in Dictionary(grouping: inputs.indices, by: { inputs[$0].track }) {
       try Task.checkCancellation()
       let track = tracks[key]
       var singleTrack: URL?
       #if os(macOS)
-        if tracks.count > 1, PreviewOutput.requiresOfflineAudio {
-          // AVAudioFile has no track selector. Keep the original packets and
-          // timestamps, including any silence before a late microphone start.
+        if tracks.count > 1, offline {
           let file = url.deletingLastPathComponent().appendingPathComponent(UUID().uuidString + ".mov")
           temporary.append(file)
-          let asset = AVMutableComposition()
-          guard let audio = asset.addMutableTrack(
-            withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)
-          else { throw ImportError.unsupported }
-          let time = try await track.load(.timeRange)
-          try audio.insertTimeRange(time, of: track, at: time.start)
-          guard let session = AVAssetExportSession(
-            asset: asset, presetName: AVAssetExportPresetPassthrough)
-          else { throw ImportError.unsupported }
-          try await session.export(to: file, as: .mov)
+          try await OfflineAudio.isolate(track, to: file)
           singleTrack = file
         }
       #endif
       let input = try await Input(
-        asset: source.asset, track: track, duration: source.duration, singleTrack: singleTrack)
+        asset: source.asset, track: track, duration: source.duration, offline: offline,
+        singleTrack: singleTrack)
       feeds.append((input, positions.map { (inputs[$0].channel, $0) }))
     }
     let frames = Int((source.duration * Double(Self.hz)).rounded())

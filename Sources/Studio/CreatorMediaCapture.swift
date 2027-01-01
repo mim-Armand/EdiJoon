@@ -311,11 +311,11 @@ private enum MediaInputs {
       #if os(macOS)
         let session = MacRecorder()
         recorder = session
-        includesMicrophone = microphone != nil
         @MainActor func authorizedInput() async throws -> RecordingMicrophone? {
           guard studio.projectID == project else { throw CancellationError() }
           let input = try await RecordingMicrophone.authorize(microphone, using: session)
           guard studio.projectID == project else { throw CancellationError() }
+          includesMicrophone = input != nil
           return input
         }
         try await session.screen(

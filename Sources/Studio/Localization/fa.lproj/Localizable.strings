@@ -1333,3 +1333,4 @@
 "The audio output is unavailable. Reconnect the device and try playback again." = "خروجی صدا در دسترس نیست. دستگاه را دوباره وصل کنید و پخش را از نو امتحان کنید.";
 "Couldn’t decode this audio offline. Convert it to WAV or AIFF and try again." = "رمزگشایی آفلاین این صدا ممکن نشد. فایل را به WAV یا AIFF تبدیل کنید و دوباره امتحان کنید.";
 "The audio file ended before the edit finished." = "فایل صوتی پیش از پایان ویرایش تمام شد.";
+"The selected display is unavailable. Unlock your Mac or choose another display and try again." = "نمایشگر انتخابی در دسترس نیست. قفل مک را باز کنید یا نمایشگر دیگری را انتخاب کنید و دوباره امتحان کنید.";

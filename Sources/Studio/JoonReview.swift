@@ -463,6 +463,7 @@ private struct SharingPanel: View {
   @State private var media = false
   @State private var busy = false
   @State private var file: URL?
+  @State private var excerptHasAudio = true
   @State private var preview: AVPlayer?
   @State private var issue = ""
   @State private var text = ""
@@ -498,7 +499,8 @@ private struct SharingPanel: View {
                 } else {
                   Button("Play excerpt", systemImage: "play.fill") {
                     do {
-                      let player = try PreviewOutput.player(for: AVPlayerItem(url: file))
+                      let player = try PreviewOutput.player(
+                        for: AVPlayerItem(url: file), hasAudio: excerptHasAudio)
                       issue = ""
                       preview = player
                       player.play()
@@ -545,12 +547,17 @@ private struct SharingPanel: View {
     task = Task { @MainActor in
       do {
         try await MediaExport.write(clips, format: format, to: url, range: range) { _ in }
+        #if os(macOS)
+          let audio = try? await AVURLAsset(url: url).loadTracks(withMediaType: .audio)
+        #endif
         if Task.isCancelled {
           try? FileManager.default.removeItem(at: url)
           return
         }
         file = url
-        #if os(iOS)
+        #if os(macOS)
+          excerptHasAudio = audio?.isEmpty != true
+        #else
           preview = try PreviewOutput.player(for: AVPlayerItem(url: url))
         #endif
       } catch { if !Task.isCancelled { issue = error.localizedDescription } }

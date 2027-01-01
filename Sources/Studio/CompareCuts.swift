@@ -139,8 +139,8 @@ struct ComparePanel: View {
   }
   private func open() {
     stop()
-    first.replaceCurrentItem(with: nil)
-    second.replaceCurrentItem(with: nil)
+    PreviewOutput.detach(first)
+    PreviewOutput.detach(second)
     comparison = nil
     version = nil
     guard let id = choice else { return }

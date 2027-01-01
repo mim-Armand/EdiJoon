@@ -46,7 +46,7 @@ import SwiftUI
   func reset() {
     generation &+= 1
     pause()
-    player.replaceCurrentItem(with: nil)
+    PreviewOutput.detach(player)
     pendingItem = nil
     preview = nil
     revision = nil
