@@ -74,6 +74,21 @@ struct CompactPlan: Sendable {
     }
   }
 
+  private static func trim(
+    _ media: MediaSource, frames: Range<Int>, rate: FrameRate, to file: URL
+  ) async throws {
+    let movie = media.hasVideo
+    guard let session = AVAssetExportSession(
+      asset: media.asset,
+      presetName: movie ? AVAssetExportPresetHighestQuality : AVAssetExportPresetAppleM4A)
+    else { throw CompactError.unavailable }
+    let duration = try await media.asset.load(.duration)
+    session.timeRange = CMTimeRange(
+      start: rate.time(frames.lowerBound), end: min(duration, rate.time(frames.upperBound)))
+    session.metadata = []
+    try await session.export(to: file, as: movie ? .mov : .m4a)
+  }
+
   static func write(
     _ snapshot: ProjectSnapshot, to url: URL, margin: Int,
     progress: @escaping @Sendable (Double) async -> Void
@@ -109,17 +124,22 @@ struct CompactPlan: Sendable {
         let movie = media.hasVideo
         let file = folder.appendingPathComponent("Take-\(i+1)").appendingPathExtension(
           movie ? "mov" : "m4a")
-        guard
-          let session = AVAssetExportSession(
-            asset: media.asset,
-            presetName: movie ? AVAssetExportPresetHighestQuality : AVAssetExportPresetAppleM4A)
-        else { throw CompactError.unavailable }
-        let duration = try await media.asset.load(.duration)
-        session.timeRange = CMTimeRange(
-          start: rate.time(part.span.lowerBound),
-          end: min(duration, rate.time(part.span.upperBound)))
-        session.metadata = []
-        try await session.export(to: file, as: movie ? .mov : .m4a)
+        #if os(macOS)
+          if media.hasAudio && PreviewOutput.requiresOfflineAudio {
+            // Transcoding with an export session can create a default audio
+            // queue too. Export the unedited source interval on the file mixer.
+            let raw = Clip(
+              id: 1, art: newID, title: media.name, duration: rate.time(part.span.count).seconds,
+              gain: 1, sourceStart: rate.time(part.span.lowerBound).seconds,
+              sourceFrames: media.frameCount(at: rate), media: media, rate: rate)
+            let format = media.format.map { VideoFormat(rate: rate, size: $0.size) }
+            try await MediaExport.write([raw], format: format, to: file) { _ in }
+          } else {
+            try await trim(media, frames: part.span, rate: rate, to: file)
+          }
+        #else
+          try await trim(media, frames: part.span, rate: rate, to: file)
+        #endif
         result = try await MediaSource.open(file)
         guard result.frameCount(at: rate) >= part.span.count, result.hasVideo == media.hasVideo,
           result.hasAudio == media.hasAudio

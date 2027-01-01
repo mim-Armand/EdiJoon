@@ -27,7 +27,7 @@ final class SoundProcessing {
     self.sections = sections
     self.pan = pan
   }
-  private func prepare(_ f: AudioStreamBasicDescription) {
+  func prepare(_ f: AudioStreamBasicDescription) {
     floatPCM =
       f.mFormatID == kAudioFormatLinearPCM && f.mFormatFlags & kAudioFormatFlagIsFloat != 0
       && f.mBitsPerChannel == 32 && f.mSampleRate > 0
@@ -78,7 +78,7 @@ final class SoundProcessing {
     return low
   }
 
-  private func process(_ list: UnsafeMutablePointer<AudioBufferList>, count: Int, time: CMTimeRange)
+  func process(_ list: UnsafeMutablePointer<AudioBufferList>, count: Int, time: CMTimeRange)
   {
     guard count > 0 else { return }
     let buffers = UnsafeMutableAudioBufferListPointer(list)

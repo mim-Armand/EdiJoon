@@ -434,7 +434,8 @@ struct ReviewPlayer: View {
         #endif
         do {
           let item = try await CreatorRender.item(for: studio.clips, format: studio.format)
-          let p = AVPlayer(playerItem: item)
+          try Task.checkCancellation()
+          let p = try PreviewOutput.player(for: item)
           await p.seek(to: studio.rate.time(frame), toleranceBefore: .zero, toleranceAfter: .zero)
           guard !Task.isCancelled else { return }
           player = p
@@ -496,9 +497,12 @@ private struct SharingPanel: View {
                   VideoPlayer(player: preview).frame(height: 168)
                 } else {
                   Button("Play excerpt", systemImage: "play.fill") {
-                    let player = AVPlayer(url: file)
-                    preview = player
-                    player.play()
+                    do {
+                      let player = try PreviewOutput.player(for: AVPlayerItem(url: file))
+                      issue = ""
+                      preview = player
+                      player.play()
+                    } catch { issue = error.localizedDescription }
                   }
                 }
                 ShareLink(item: file) { Label("Share this excerpt", systemImage: "film") }
@@ -547,7 +551,7 @@ private struct SharingPanel: View {
         }
         file = url
         #if os(iOS)
-          preview = AVPlayer(url: url)
+          preview = try PreviewOutput.player(for: AVPlayerItem(url: url))
         #endif
       } catch { if !Task.isCancelled { issue = error.localizedDescription } }
       if !Task.isCancelled { busy = false }

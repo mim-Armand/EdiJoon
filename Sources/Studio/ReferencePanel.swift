@@ -264,16 +264,19 @@ struct ReferencePanel: View {
     let start = ContinuousClock.now
     let playback = rate > 0 ? player : nil
     if let playback {
-      #if os(iOS)
-        do { try AVAudioSession.sharedInstance().prepareEditorPlayback() } catch {
-          self.error = error.localizedDescription
-          speed = 0
-          return
+      do {
+        #if os(iOS)
+          try AVAudioSession.sharedInstance().prepareEditorPlayback()
+        #endif
+        if let pendingItem {
+          try PreviewOutput.attach(pendingItem, to: playback)
+          self.pendingItem = nil
+          self.error = ""
         }
-      #endif
-      if let pendingItem {
-        playback.replaceCurrentItem(with: pendingItem)
-        self.pendingItem = nil
+      } catch {
+        self.error = error.localizedDescription
+        speed = 0
+        return
       }
       await playback.seek(
         to: studio.rate.time(initial), toleranceBefore: .zero, toleranceAfter: .zero)

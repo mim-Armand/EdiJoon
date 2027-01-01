@@ -3,7 +3,7 @@
   @preconcurrency import ScreenCaptureKit
 
   @MainActor final class RecordingScreen: NSObject, MacRecording.Screen {
-    typealias DiscoveryReply = @MainActor (SCShareableContent?, Error?) -> Void
+    typealias DiscoveryReply = @MainActor ([SCDisplay]?, Error?) -> Void
     private let discover: (@escaping DiscoveryReply) -> Void
     private var discovering: DiscoveryReply?
     private var destination: URL?
@@ -20,7 +20,7 @@
       discover: @escaping (@escaping DiscoveryReply) -> Void = { reply in
         SCShareableContent.getExcludingDesktopWindows(false, onScreenWindowsOnly: true) {
           content, error in
-          Task { @MainActor in reply(content, error) }
+          Task { @MainActor in reply(content?.displays, error) }
         }
       }
     ) {
@@ -29,17 +29,19 @@
 
     // ScreenCaptureKit can't cancel discovery. Give each request its own
     // reply so Stop can release the editor and any late callback is harmless.
-    private func shareableContent() async throws -> SCShareableContent {
+    private func shareableDisplays() async throws -> [SCDisplay] {
       defer { discovering = nil }
       return try await withCheckedThrowingContinuation { continuation in
-        var pending: CheckedContinuation<SCShareableContent, Error>? = continuation
-        let reply: DiscoveryReply = { content, error in
+        var pending: CheckedContinuation<[SCDisplay], Error>? = continuation
+        let reply: DiscoveryReply = { displays, error in
           guard let current = pending else { return }
           pending = nil
-          if let content {
-            current.resume(returning: content)
+          if let error {
+            current.resume(throwing: error)
+          } else if let displays {
+            current.resume(returning: displays)
           } else {
-            current.resume(throwing: error ?? CocoaError(.fileReadUnknown))
+            current.resume(throwing: CocoaError(.fileReadUnknown))
           }
         }
         discovering = reply
@@ -48,19 +50,24 @@
     }
 
     func start(
-      to url: URL, display: UInt32, microphone: String?,
+      to url: URL, display: UInt32, authorizeMicrophone: MacRecording.AuthorizeMicrophone,
       completion: @escaping @MainActor (Result<URL, Error>) -> Void
     ) async throws {
       guard destination == nil else { throw CocoaError(.fileWriteUnknown) }
       destination = url
       do {
         try Task.checkCancellation()
-        let content = try await shareableContent()
+        let displays = try await shareableDisplays()
         try Task.checkCancellation()
         guard !stopRequested else { throw CancellationError() }
-        guard let target = content.displays.first(where: { $0.displayID == display }) else {
+        guard let target = displays.first(where: { $0.displayID == display }) else {
           throw CocoaError(.fileReadUnknown)
         }
+        // Ask about audio only after screen access and the selected display
+        // are confirmed. Stop can arrive while the permission sheet is up.
+        let microphone = try await authorizeMicrophone()?.deviceID
+        try Task.checkCancellation()
+        guard !stopRequested else { throw CancellationError() }
         let filter = SCContentFilter(display: target, excludingWindows: [])
         let config = SCStreamConfiguration()
         let scale = min(

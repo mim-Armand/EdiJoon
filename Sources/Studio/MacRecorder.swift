@@ -210,6 +210,14 @@
       to url: URL, display: UInt32, microphone: RecordingMicrophone?,
       completion: @escaping MacRecording.Completion
     ) async throws {
+      try await screen(
+        to: url, display: display, authorizeMicrophone: { microphone }, completion: completion)
+    }
+
+    func screen(
+      to url: URL, display: UInt32, authorizeMicrophone: MacRecording.AuthorizeMicrophone,
+      completion: @escaping MacRecording.Completion
+    ) async throws {
       try Task.checkCancellation()
       guard camera == nil else { throw Interrupted() }
       let take = try begin(url, ext: "mp4", completion: completion)
@@ -217,7 +225,9 @@
       screenCapture = capture
       do {
         try await withTaskCancellationHandler {
-          try await capture.start(to: take.file, display: display, microphone: microphone?.deviceID) {
+          try await capture.start(
+            to: take.file, display: display, authorizeMicrophone: authorizeMicrophone
+          ) {
             [weak self] in self?.finish(take, result: $0)
           }
         } onCancel: {

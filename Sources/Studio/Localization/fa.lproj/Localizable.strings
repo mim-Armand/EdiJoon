@@ -1330,3 +1330,6 @@
 
 "This camera cannot preview video separately from its microphone. Choose a different camera." = "پیش‌نمایش تصویر این دوربین بدون روشن شدن میکروفون آن ممکن نیست. دوربین دیگری انتخاب کنید.";
 "The first take uses the system microphone. You can choose another after allowing access when you record." = "برای اولین برداشت از میکروفون پیش‌فرض سیستم استفاده می‌شود. پس از دادن اجازهٔ دسترسی هنگام ضبط، می‌توانید میکروفون دیگری انتخاب کنید.";
+"The audio output is unavailable. Reconnect the device and try playback again." = "خروجی صدا در دسترس نیست. دستگاه را دوباره وصل کنید و پخش را از نو امتحان کنید.";
+"Couldn’t decode this audio offline. Convert it to WAV or AIFF and try again." = "رمزگشایی آفلاین این صدا ممکن نشد. فایل را به WAV یا AIFF تبدیل کنید و دوباره امتحان کنید.";
+"The audio file ended before the edit finished." = "فایل صوتی پیش از پایان ویرایش تمام شد.";

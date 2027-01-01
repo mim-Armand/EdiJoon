@@ -553,17 +553,17 @@ private struct AngleSwitcher: View {
 
   private func play() {
     guard let sound = assembly.sources[assembly.sound] else { return }
-    #if os(iOS)
-      do { try AVAudioSession.sharedInstance().prepareEditorPlayback() } catch {
-        issue = error.localizedDescription
-        return
-      }
-    #endif
-    if cursor >= last { cursor = 0 }
-    preview = nil
-    let item = AVPlayerItem(asset: sound.asset)
-    item.forwardPlaybackEndTime = assembly.rate.time(assembly.interval.upperBound)
-    player = AVPlayer(playerItem: item)
+    do {
+      #if os(iOS)
+        try AVAudioSession.sharedInstance().prepareEditorPlayback()
+      #endif
+      let item = AVPlayerItem(asset: sound.asset)
+      item.forwardPlaybackEndTime = assembly.rate.time(assembly.interval.upperBound)
+      player = try PreviewOutput.player(for: item)
+      if cursor >= last { cursor = 0 }
+      preview = nil
+      issue = ""
+    } catch { issue = error.localizedDescription }
   }
 
   private func stop() {

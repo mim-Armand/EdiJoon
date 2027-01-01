@@ -1,4 +1,5 @@
 import AVFoundation
+import AudioToolbox
 import CoreImage
 
 struct PictureRetime: Equatable, Sendable {
@@ -240,7 +241,7 @@ actor PictureRetimer {
     videoComposition.renderSize = size
     videoComposition.frameDuration = rate.frameDuration
 
-    var sound: AVMutableCompositionTrack?
+    var sound: (original: AVAssetTrack, scaled: AVMutableCompositionTrack)?
     if motion, clip.hasAudio,
       let track = try await media.asset.loadTracks(withMediaType: .audio).first
     {
@@ -262,7 +263,7 @@ actor PictureRetimer {
           destination.scaleTimeRange(
             CMTimeRange(start: .zero, duration: source.duration), toDuration: duration)
         }
-        sound = destination
+        sound = (track, destination)
       }
     }
     try Task.checkCancellation()
@@ -313,9 +314,19 @@ actor PictureRetimer {
       guard writer.canAdd(input) else { throw CreatorPictureError.incompatible }
       writer.add(input)
       audioInput = input
+      var offline: (() throws -> CMSampleBuffer?)?
+      #if os(macOS)
+        if PreviewOutput.requiresOfflineAudio {
+          let sourceAudio = try await OfflineAudio(
+            asset: media.asset, track: sound.original, range: source, channels: 2)
+          let retimed = try OfflineRetime(
+            source: sourceAudio, plan: plan, input: source.duration, output: duration)
+          offline = retimed.next
+        }
+      #endif
       audio = try RetimedAudio(
-        asset: asset, track: sound, pitch: pitch, reverse: reversed ? pcmURL : nil,
-        duration: duration)
+        asset: asset, track: sound.scaled, pitch: pitch, reverse: reversed ? pcmURL : nil,
+        duration: duration, offline: offline)
     }
     try Task.checkCancellation()
     guard writer.startWriting() else { throw writer.error ?? CreatorPictureError.incompatible }
@@ -486,8 +497,8 @@ private final class RetimedPictures {
 /// Read scaled sound once, so the pitch processor has continuous input.
 /// Only reverse playback needs disk staging. Chunks retain stereo pairing.
 private final class RetimedAudio {
-  let reader: AVAssetReader
-  let output: AVAssetReaderAudioMixOutput
+  private let reader: AVAssetReader?
+  private let forward: () throws -> CMSampleBuffer?
   var file: FileHandle?
   var format: CMAudioFormatDescription?
   var remaining = 0
@@ -497,21 +508,34 @@ private final class RetimedAudio {
 
   init(
     asset: AVAsset, track: AVAssetTrack, pitch: AVAudioTimePitchAlgorithm, reverse: URL?,
-    duration: CMTime
+    duration: CMTime, offline: (() throws -> CMSampleBuffer?)?
   ) throws {
-    reader = try AVAssetReader(asset: asset)
-    reader.timeRange = CMTimeRange(start: .zero, duration: duration)
-    output = AVAssetReaderAudioMixOutput(
-      audioTracks: [track],
-      audioSettings: [
-        AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: 48000,
-        AVNumberOfChannelsKey: 2, AVLinearPCMBitDepthKey: 16, AVLinearPCMIsFloatKey: false,
-        AVLinearPCMIsBigEndianKey: false, AVLinearPCMIsNonInterleaved: false,
-      ])
-    output.audioTimePitchAlgorithm = pitch
-    guard reader.canAdd(output) else { throw CreatorPictureError.incompatible }
-    reader.add(output)
-    guard reader.startReading() else { throw reader.error ?? CreatorPictureError.incompatible }
+    if let offline {
+      reader = nil
+      forward = offline
+    } else {
+      let reader = try AVAssetReader(asset: asset)
+      self.reader = reader
+      reader.timeRange = CMTimeRange(start: .zero, duration: duration)
+      let output = AVAssetReaderAudioMixOutput(
+        audioTracks: [track],
+        audioSettings: [
+          AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: 48000,
+          AVNumberOfChannelsKey: 2, AVLinearPCMBitDepthKey: 16, AVLinearPCMIsFloatKey: false,
+          AVLinearPCMIsBigEndianKey: false, AVLinearPCMIsNonInterleaved: false,
+        ])
+      output.audioTimePitchAlgorithm = pitch
+      guard reader.canAdd(output) else { throw CreatorPictureError.incompatible }
+      reader.add(output)
+      guard reader.startReading() else { throw reader.error ?? CreatorPictureError.incompatible }
+      forward = {
+        let sample = output.copyNextSampleBuffer()
+        if sample == nil && reader.status != .completed {
+          throw reader.error ?? CreatorPictureError.timing
+        }
+        return sample
+      }
+    }
     if let url = reverse {
       guard FileManager.default.createFile(atPath: url.path, contents: nil) else {
         throw CocoaError(.fileWriteUnknown)
@@ -520,17 +544,17 @@ private final class RetimedAudio {
       file = handle
       remaining = Int(duration.convertScale(sampleRate, method: .roundHalfAwayFromZero).value)
       try handle.truncate(atOffset: UInt64(remaining * stride))
-      while reader.status == .reading {
+      while true {
         try Task.checkCancellation()
-        try autoreleasepool {
-          guard let sample = output.copyNextSampleBuffer() else { return }
+        let more = try autoreleasepool {
+          guard let sample = try forward() else { return false }
           if format == nil { format = sample.formatDescription }
           let offset = Int(
             sample.presentationTimeStamp.convertScale(sampleRate, method: .roundHalfAwayFromZero)
               .value)
           let start = max(0, offset)
           let frames = min(remaining, offset + sample.numSamples) - start
-          guard frames > 0 else { return }
+          guard frames > 0 else { return true }
           guard let buffer = sample.dataBuffer else { throw CreatorPictureError.incompatible }
           var bytes = Data(count: frames * stride)
           let status = bytes.withUnsafeMutableBytes { storage in
@@ -541,25 +565,21 @@ private final class RetimedAudio {
           guard status == noErr else { throw CreatorPictureError.incompatible }
           try handle.seek(toOffset: UInt64(start * stride))
           try handle.write(contentsOf: bytes)
+          return true
         }
+        if !more { break }
       }
-      guard reader.status == .completed, format != nil else {
-        throw reader.error ?? CreatorPictureError.timing
-      }
+      guard format != nil else { throw CreatorPictureError.timing }
     }
   }
 
   deinit {
     try? file?.close()
-    if reader.status == .reading { reader.cancelReading() }
+    if let reader, reader.status == .reading { reader.cancelReading() }
   }
 
   func next() throws -> CMSampleBuffer? {
-    guard let file, let format else {
-      let sample = output.copyNextSampleBuffer()
-      if let error = reader.error { throw error }
-      return sample
-    }
+    guard let file, let format else { return try forward() }
     guard remaining > 0 else { return nil }
     let count = min(8192, remaining)
     remaining -= count
@@ -571,6 +591,14 @@ private final class RetimedAudio {
       var pairs = raw.bindMemory(to: UInt32.self)
       pairs.reverse()
     }
+    let sample = try Self.stereo(bytes, at: cursor, format: format)
+    cursor += count
+    return sample
+  }
+
+  static func stereo(_ bytes: Data, at cursor: Int, format: CMAudioFormatDescription) throws
+    -> CMSampleBuffer
+  {
     var block: CMBlockBuffer?
     guard
       CMBlockBufferCreateWithMemoryBlock(
@@ -589,11 +617,171 @@ private final class RetimedAudio {
     guard
       CMAudioSampleBufferCreateReadyWithPacketDescriptions(
         allocator: kCFAllocatorDefault,
-        dataBuffer: block, formatDescription: format, sampleCount: count,
-        presentationTimeStamp: CMTime(value: Int64(cursor), timescale: sampleRate),
+        dataBuffer: block, formatDescription: format, sampleCount: bytes.count / 4,
+        presentationTimeStamp: CMTime(value: Int64(cursor), timescale: 48000),
         packetDescriptions: nil, sampleBufferOut: &sample) == noErr, let sample
     else { throw CreatorPictureError.incompatible }
-    cursor += count
     return sample
   }
 }
+
+#if os(macOS)
+  /// Host only the time processor. An independent offline audio unit pulls
+  /// from decoded file samples and has no connection to any audio device.
+  private final class OfflineRetime {
+    private struct Section {
+      let end: Int
+      let rate: Float
+    }
+
+    private let source: OfflineAudio
+    private let unit: AUAudioUnit
+    private let speed: AUParameter
+    private let render: AURenderBlock
+    private let output: AVAudioPCMBuffer
+    private let format: AVAudioFormat
+    private var sections: ArraySlice<Section>
+    private var sample: CMSampleBuffer?
+    private var offset = 0
+    private var rendered = 0
+    private var cursor = 0
+
+    init(source: OfflineAudio, plan: PictureRetime, input: CMTime, output duration: CMTime) throws {
+      self.source = source
+      let spans = try plan.ramp?.sections(duration: duration.seconds) ?? [0.0..<1.0]
+      var schedule: [Section] = []
+      var before = 0
+      var after = 0
+      // Match SpeedRamp.scaleAudio's 48 kHz grid. Use the rounded movie
+      // duration even for constant speeds, so the last picture stays in sync.
+      for span in spans.reversed() {
+        let x = span.upperBound
+        let end = Int((duration.seconds * (plan.ramp?.outputFraction(x) ?? x) * 48_000).rounded())
+        let stop = Int((input.seconds * x * 48_000).rounded())
+        guard stop > before, end > after else { throw CreatorPictureError.timing }
+        schedule.append(Section(end: end, rate: Float(stop - before) / Float(end - after)))
+        before = stop
+        after = end
+      }
+      sections = schedule[...]
+      let preserve = plan.preservePitch && schedule.contains { $0.rate != 1 }
+      let unit = try AUAudioUnit(
+        componentDescription: AudioComponentDescription(
+          componentType: kAudioUnitType_FormatConverter,
+          componentSubType: preserve ? kAudioUnitSubType_NewTimePitch : kAudioUnitSubType_Varispeed,
+          componentManufacturer: kAudioUnitManufacturer_Apple, componentFlags: 0,
+          componentFlagsMask: 0))
+      self.unit = unit
+      let address = preserve ? kNewTimePitchParam_Rate : kVarispeedParam_PlaybackRate
+      guard let speed = unit.parameterTree?.parameter(withAddress: AUParameterAddress(address)),
+        let first = schedule.first,
+        schedule.allSatisfy({ (speed.minValue...speed.maxValue).contains($0.rate) }),
+        let pcm = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 2),
+        let buffer = AVAudioPCMBuffer(pcmFormat: pcm, frameCapacity: 1024),
+        let format = AVAudioFormat(
+          commonFormat: .pcmFormatInt16, sampleRate: 48_000, channels: 2, interleaved: true)
+      else { throw CreatorPictureError.incompatible }
+      self.format = format
+      self.speed = speed
+      output = buffer
+      unit.isRenderingOffline = true
+      unit.maximumFramesToRender = 4096
+      try unit.outputBusses[0].setFormat(pcm)
+      try unit.inputBusses[0].setFormat(pcm)
+      speed.value = first.rate
+      render = unit.renderBlock
+      try unit.allocateRenderResources()
+      // Discard the processor's startup delay. The source supplies zeros
+      // after its last frame to flush the remaining sound.
+      let latency = Int((unit.latency * 48_000).rounded())
+      while rendered < latency {
+        try process(min(Int(buffer.frameCapacity), latency - rendered))
+      }
+    }
+
+    deinit { unit.deallocateRenderResources() }
+
+    private func pull(_ count: Int, into list: UnsafeMutablePointer<AudioBufferList>) throws {
+      let planes = UnsafeMutableAudioBufferListPointer(list)
+      guard planes.count == 2, let left = planes[0].mData?.assumingMemoryBound(to: Float.self),
+        let right = planes[1].mData?.assumingMemoryBound(to: Float.self),
+        planes.allSatisfy({ $0.mDataByteSize >= count * 4 })
+      else { throw CreatorPictureError.incompatible }
+      var written = 0
+      while written < count {
+        if sample == nil { sample = try source.next() }
+        guard let sample else {
+          left.advanced(by: written).update(repeating: 0, count: count - written)
+          right.advanced(by: written).update(repeating: 0, count: count - written)
+          break
+        }
+        let n = min(count - written, sample.numSamples - offset)
+        try sample.withAudioBufferList { buffers, _ in
+          guard n > 0, buffers.count == 1, buffers[0].mNumberChannels == 2,
+            buffers[0].mDataByteSize >= (offset + n) * 8,
+            let data = buffers[0].mData?.assumingMemoryBound(to: Float.self)
+          else { throw CreatorPictureError.incompatible }
+          for i in 0..<n {
+            left[written + i] = data[2 * (offset + i)]
+            right[written + i] = data[2 * (offset + i) + 1]
+          }
+        }
+        written += n
+        offset += n
+        if offset == sample.numSamples {
+          self.sample = nil
+          offset = 0
+        }
+      }
+    }
+
+    private func process(_ count: Int) throws {
+      try Task.checkCancellation()
+      var timestamp = AudioTimeStamp()
+      timestamp.mFlags = .sampleTimeValid
+      timestamp.mSampleTime = Double(rendered)
+      var flags = AudioUnitRenderActionFlags()
+      var failure: Error?
+      output.frameLength = AVAudioFrameCount(count)
+      let status = render(&flags, &timestamp, output.frameLength, 0, output.mutableAudioBufferList)
+      {
+        [self] _, _, frames, _, list in
+        do {
+          try pull(Int(frames), into: list)
+          return noErr
+        } catch {
+          failure = error
+          return kAudio_ParamError
+        }
+      }
+      if let failure { throw failure }
+      guard status == noErr else { throw CreatorPictureError.timing }
+      rendered += count
+    }
+
+    func next() throws -> CMSampleBuffer? {
+      guard let section = sections.first else { return nil }
+      let count = min(Int(output.frameCapacity), section.end - cursor)
+      try process(count)
+      guard let channels = output.floatChannelData else { throw CreatorPictureError.incompatible }
+      var bytes = Data(count: count * 4)
+      try bytes.withUnsafeMutableBytes { raw in
+        let pairs = raw.bindMemory(to: Int16.self)
+        for i in 0..<count {
+          for c in 0..<2 {
+            let value = channels[c][i]
+            guard value.isFinite else { throw CreatorPictureError.incompatible }
+            pairs[2 * i + c] = Int16(min(32767, max(-32768, (value * 32768).rounded())))
+          }
+        }
+      }
+      let result = try RetimedAudio.stereo(bytes, at: cursor, format: format.formatDescription)
+      cursor += count
+      if cursor == section.end {
+        sections.removeFirst()
+        if let next = sections.first { speed.value = next.rate }
+      }
+      return result
+    }
+  }
+#endif

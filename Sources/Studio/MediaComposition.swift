@@ -6,6 +6,30 @@ struct MediaComposition: @unchecked Sendable {
   let asset: AVComposition
   let videoComposition: AVVideoComposition?
   let audioMix: AVAudioMix?
+  // Preserve the edits before AVAudioMix splits boosted and panned clips
+  // across duplicate tracks. Offline rendering must process each clip once.
+  let audioPlan: [Int: [MediaComposer.Edit]]?
+
+  init(
+    asset: AVComposition, videoComposition: AVVideoComposition?, audioMix: AVAudioMix?,
+    audioPlan: [Int: [MediaComposer.Edit]]? = nil
+  ) {
+    self.asset = asset
+    self.videoComposition = videoComposition
+    self.audioMix = audioMix
+    #if os(macOS)
+      self.audioPlan = audioPlan
+    #else
+      self.audioPlan = nil
+    #endif
+  }
+
+  struct AudioFile {
+    let mappings: [CMTimeMapping]
+    let sampleRate: Double
+    let channels: UInt32
+    let end: Double
+  }
 }
 
 /// The custom compositor uses the same timing and geometry as the built-in
@@ -70,12 +94,13 @@ struct VideoGeometry {
 /// Own all metadata and composition mutation away from the UI. Segment
 /// assembly runs once per edit, never from a timer, seek or playhead update.
 actor MediaComposer {
-  private struct Track {
+  fileprivate struct Track {
     let id: CMPersistentTrackID
     let available: CMTimeRange
     let geometry: VideoGeometry?
     var mono = false
     var proxy: URL?
+    var audioFile: MediaComposition.AudioFile?
   }
 
   private struct Tracks {
@@ -111,7 +136,11 @@ actor MediaComposer {
           && descriptions.allSatisfy {
             CMAudioFormatDescriptionGetStreamBasicDescription($0)?.pointee.mChannelsPerFrame == 1
           }
-        audio = Track(id: track.trackID, available: time, geometry: nil, mono: mono)
+        var sound = Track(id: track.trackID, available: time, geometry: nil, mono: mono)
+        #if os(macOS)
+          sound.audioFile = try? await OfflineAudio.file(for: track)
+        #endif
+        audio = sound
       } else {
         audio = nil
       }
@@ -122,8 +151,10 @@ actor MediaComposer {
 
   /// Track starts can differ within a file. Preserve their offset from the
   /// file clock and leave any missing part of a track as silence or black.
-  private struct Edit {
+  struct Edit {
     let segment: AVCompositionTrackSegment
+    let source: MediaSource
+    let audioFile: MediaComposition.AudioFile?
     let geometry: VideoGeometry?
     let look: VideoLook
     let gain: Float
@@ -134,7 +165,7 @@ actor MediaComposer {
     let fadeOut: CMTimeRange?
     var target: CMTimeRange { segment.timeMapping.target }
 
-    init?(
+    fileprivate init?(
       _ clip: Clip, track: Track, frames: Range<Int>, source: MediaSource,
       fadeIn: Int = 0, fadeOut: Int = 0
     ) {
@@ -150,6 +181,8 @@ actor MediaComposer {
       let available = shifted.intersection(track.available)
       guard available.isValid, !available.isEmpty, available.duration.isNumeric else { return nil }
       let destination = clip.rate.time(frames.lowerBound) + (available.start - shifted.start)
+      self.source = source
+      audioFile = track.audioFile
       segment = AVCompositionTrackSegment(
         url: track.proxy ?? source.url, trackID: track.id, sourceTimeRange: available,
         targetTimeRange: CMTimeRange(start: destination, duration: available.duration))
@@ -254,7 +287,7 @@ actor MediaComposer {
       guard let audio = try makeAudio(sound, in: asset, until: rate.time(last)),
         let frozen = asset.copy() as? AVComposition
       else { throw CompositionError.invalidTimeline }
-      return MediaComposition(asset: frozen, videoComposition: nil, audioMix: audio)
+      return MediaComposition(asset: frozen, videoComposition: nil, audioMix: audio, audioPlan: sound)
     }
     guard let last = clips.map(\.end).max(), last > 0 else {
       throw CompositionError.invalidTimeline
@@ -271,7 +304,7 @@ actor MediaComposer {
       guard let frozen = asset.copy() as? AVComposition else {
         throw CompositionError.invalidTimeline
       }
-      return MediaComposition(asset: frozen, videoComposition: video, audioMix: audio)
+      return MediaComposition(asset: frozen, videoComposition: video, audioMix: audio, audioPlan: sound)
     }
     let runs = clips.programSpans
 
@@ -297,7 +330,7 @@ actor MediaComposer {
     guard let frozen = asset.copy() as? AVComposition else {
       throw CompositionError.invalidTimeline
     }
-    return MediaComposition(asset: frozen, videoComposition: video, audioMix: audio)
+    return MediaComposition(asset: frozen, videoComposition: video, audioMix: audio, audioPlan: sound)
   }
 
   /// Extend only the audio source ranges into their spare handles. Reuse at

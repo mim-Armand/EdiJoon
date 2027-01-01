@@ -117,6 +117,8 @@ actor WaveformReader {
         try await readFile(url, track: track, rate: rate, peaks: &peaks)
       } catch {
         try Task.checkCancellation()
+        // Don't let a codec fallback open a duplex audio queue in the background.
+        guard !PreviewOutput.requiresOfflineAudio else { throw error }
         // Discard partial peaks before retrying movie codecs that require the asset reader.
         peaks = [Float](repeating: 0, count: count)
         try readTrack(asset, track: track, rate: rate, peaks: &peaks)
