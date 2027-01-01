@@ -43,18 +43,17 @@
 
     private func connect() async throws {
       guard channel == nil else { return }
-      let helper = Bundle.main.bundleURL.deletingLastPathComponent().appendingPathComponent(
-        "EdiJoon Recorder.app")
+      let helper: (url: URL, hash: Data)
       do {
-        try await Task.detached(priority: .userInitiated) {
-          try RecorderSocket.validateHelper(helper)
+        helper = try await Task.detached(priority: .userInitiated) {
+          try RecorderRuntime.prepare()
         }.value
       } catch {
         throw Failure(
           message: String(
             localized:
-              "Keep EdiJoon and its matching signed EdiJoon Recorder in the same folder to record.")
-        )
+              "EdiJoon couldn’t prepare its built-in recorder. Check available storage or reinstall EdiJoon."
+          ))
       }
       try Task.checkCancellation()
       guard !closing, timeout == nil else { throw CancellationError() }
@@ -70,10 +69,10 @@
       config.createsNewApplicationInstance = true
       config.allowsRunningApplicationSubstitution = false
       config.arguments = [id.uuidString, String(getpid())]
-      let app = try await NSWorkspace.shared.openApplication(at: helper, configuration: config)
+      let app = try await NSWorkspace.shared.openApplication(at: helper.url, configuration: config)
       let pid = app.processIdentifier
       let socket = try await Task.detached(priority: .userInitiated) {
-        try RecorderSocket.accept(listener, from: helper, pid: pid)
+        try RecorderSocket.accept(listener, from: helper.hash, pid: pid)
       }.value
       attach(RecorderChannel(fd: socket))
     }

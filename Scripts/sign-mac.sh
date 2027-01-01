@@ -1,9 +1,8 @@
 #!/bin/zsh
-# Sign both local apps with stable designated requirements
-# across rebuilds, without granting audio input to the editor.
+# Seal the nested recorder before the editor. Only the recorder needs input.
 set -eu
 app=${1:?Pass the built EdiJoon.app path}
-recorder="${app:h}/EdiJoon Recorder.app"
+recorder="$app/Contents/Helpers/EdiJoon Recorder.app"
 resources="${0:A:h:h}/Resources"
 identity=${EDIJOON_MAC_SIGN_IDENTITY:-}
 if [[ -z "$identity" ]]; then

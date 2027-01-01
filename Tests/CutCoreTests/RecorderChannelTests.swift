@@ -30,7 +30,7 @@
         try RecorderSocket.connect(id: id, to: url, pid: getpid())
       }
       #expect(throws: (any Error).self) {
-        try RecorderSocket.accept(fd, from: url, pid: getpid() + 1)
+        try RecorderSocket.accept(fd, from: Data([1]), pid: getpid() + 1)
       }
       if case .success(let peer) = await client.result {
         Darwin.close(peer)

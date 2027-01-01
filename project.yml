@@ -52,11 +52,15 @@ targets:
     platform: macOS
     dependencies:
       - target: Recorder
-        embed: false
+        embed: true
         link: false
+        codeSign: true
+        copy:
+          destination: wrapper
+          subpath: Contents/Helpers
     settings:
       base:
-        CURRENT_PROJECT_VERSION: 10
+        CURRENT_PROJECT_VERSION: 11
         CODE_SIGN_ENTITLEMENTS: Resources/EdiJoon-macOS.entitlements
         ENABLE_DEBUG_DYLIB: NO
   Recorder:
@@ -83,4 +87,4 @@ targets:
         SKIP_INSTALL: YES
         SWIFT_VERSION: "5.0"
         MARKETING_VERSION: "0.1"
-        CURRENT_PROJECT_VERSION: 10
+        CURRENT_PROJECT_VERSION: 11

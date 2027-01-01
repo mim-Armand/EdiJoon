@@ -20,21 +20,20 @@ import ScreenCaptureKit
   func applicationDidFinishLaunching(_ notification: Notification) {
     let args = CommandLine.arguments
     guard args.count == 3, let id = UUID(uuidString: args[1]), let pid = pid_t(args[2]),
-      let editor = NSRunningApplication(processIdentifier: pid)?.bundleURL,
-      editor.deletingLastPathComponent().resolvingSymlinksInPath().path
-        == Bundle.main.bundleURL.deletingLastPathComponent().resolvingSymlinksInPath().path,
-      let identifier = Bundle(url: editor)?.bundleIdentifier
+      let editor = NSRunningApplication(processIdentifier: pid)?.bundleURL
     else {
       NSApp.terminate(nil)
       return
     }
-    media = URL.applicationSupportDirectory.appendingPathComponent(identifier, isDirectory: true)
-      .appendingPathComponent("Creator/Media", isDirectory: true)
     Task {
       do {
         let fd = try await Task.detached(priority: .userInitiated) {
           try RecorderSocket.connect(id: id, to: editor, pid: pid)
         }.value
+        media = URL.applicationSupportDirectory.appendingPathComponent(
+          RecorderSocket.editorID, isDirectory: true
+        )
+        .appendingPathComponent("Creator/Media", isDirectory: true)
         let link = RecorderChannel(fd: fd)
         channel = link
         self.start(link)
