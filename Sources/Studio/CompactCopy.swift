@@ -90,13 +90,24 @@ struct CompactPlan: Sendable {
   }
 
   #if os(macOS)
-    static func trimOffline(
-      _ media: MediaSource, frames: Range<Int>, rate: FrameRate, to file: URL
-    ) async throws {
+    @discardableResult
+    static func trimOnMac(
+      _ media: MediaSource, frames: Range<Int>, rate: FrameRate, to file: URL, offlineAudio: Bool
+    ) async throws -> Bool {
       let span = CMTimeRange(start: rate.time(frames.lowerBound), duration: rate.time(frames.count))
-      guard let sound = media.audioTimeRange?.intersection(span), sound.duration > .zero else {
-        throw CompactError.short
+      let sound = media.audioTimeRange?.intersection(span)
+      // The SDR compositor and the generic highest-quality preset can both
+      // discard the source's dynamic range or its alpha channel.
+      if media.hasVideo, let picture = try await CompactPicture.inspect(media.asset) {
+        let audible = sound.flatMap { $0.duration > .zero ? $0 : nil }
+        try await ExportWorker().trim(media, picture: picture, span: span, sound: audible, to: file)
+        return audible != nil
       }
+      guard offlineAudio && media.hasAudio else {
+        try await trim(media, frames: frames, rate: rate, to: file)
+        return media.hasAudio
+      }
+      guard let sound, sound.duration > .zero else { throw CompactError.short }
       // Keep silent heads and tails as empty edits. Fades and crossfade
       // handles in a reopened project depend on the actual recording bounds.
       let audio = CMTimeRange(start: sound.start - span.start, duration: sound.duration)
@@ -106,6 +117,7 @@ struct CompactPlan: Sendable {
         media: media, rate: rate)
       let format = media.format.map { VideoFormat(rate: rate, size: $0.size) }
       try await MediaExport.write([raw], format: format, to: file, compactAudioRange: audio) { _ in }
+      return true
     }
   #endif
 
@@ -145,17 +157,16 @@ struct CompactPlan: Sendable {
         let file = folder.appendingPathComponent("Take-\(i+1)").appendingPathExtension(
           movie ? "mov" : "m4a")
         #if os(macOS)
-          if media.hasAudio && PreviewOutput.requiresOfflineAudio {
-            try await trimOffline(media, frames: part.span, rate: rate, to: file)
-          } else {
-            try await trim(media, frames: part.span, rate: rate, to: file)
-          }
+          let expectsAudio = try await trimOnMac(
+            media, frames: part.span, rate: rate, to: file,
+            offlineAudio: media.hasAudio && PreviewOutput.requiresOfflineAudio)
         #else
+          let expectsAudio = media.hasAudio
           try await trim(media, frames: part.span, rate: rate, to: file)
         #endif
         result = try await MediaSource.open(file)
         guard result.frameCount(at: rate) >= part.span.count, result.hasVideo == media.hasVideo,
-          result.hasAudio == media.hasAudio
+          result.hasAudio == expectsAudio
         else { throw CompactError.short }
       }
       let shift = part.span.lowerBound

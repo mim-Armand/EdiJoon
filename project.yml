@@ -52,7 +52,7 @@ targets:
     platform: macOS
     settings:
       base:
-        CURRENT_PROJECT_VERSION: 13
+        CURRENT_PROJECT_VERSION: 14
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.video
         CODE_SIGN_ENTITLEMENTS: Resources/EdiJoon-macOS.entitlements
         ENABLE_APP_SANDBOX: YES

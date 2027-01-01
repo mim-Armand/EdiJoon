@@ -153,14 +153,36 @@ enum MediaExport {
 /// Synchronous sample-buffer reads stay on this job's serial executor. Bound
 /// memory by respecting writer backpressure and releasing each sample as soon
 /// as it is handed to AVFoundation. Never materialize a whole movie in Data.
-private actor ExportWorker {
+actor ExportWorker {
   private nonisolated let queue = DispatchSerialQueue(label: "EdiJoon.export", qos: .userInitiated)
   nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
 
-  private struct Stream {
+  struct Stream {
     let output: CompositionSamples
     let input: AVAssetWriterInput
+    var pictureBounds: CMTimeRange?
     var finished = false
+
+    func next() throws -> CMSampleBuffer? {
+      guard let pictureBounds else { return try output.next() }
+      // Writer session boundaries hide samples outside the edit but don't
+      // remove their data. Never write preroll or postroll to a compact copy.
+      while let sample = try output.next() {
+        try Task.checkCancellation()
+        // A compressed reader also emits empty edit boundary markers.
+        guard sample.numSamples > 0 else { continue }
+        let time = sample.presentationTimeStamp
+        guard time.isNumeric else { throw ExportFailure.encoding }
+        if time >= pictureBounds.end { continue }
+        if time < pictureBounds.start {
+          guard sample.duration.isNumeric, time + sample.duration > pictureBounds.start else {
+            continue
+          }
+        }
+        return sample
+      }
+      return nil
+    }
   }
 
   func encode(
@@ -206,8 +228,16 @@ private actor ExportWorker {
       let input = AVAssetWriterInput(mediaType: .audio, outputSettings: settings)
       streams.append(Stream(output: output, input: input))
     }
+    try await write(streams, from: cut.asset, interval: interval, writer: writer, progress: progress)
+  }
+
+  func write(
+    _ sources: [Stream], from asset: AVAsset, interval: CMTimeRange, writer: AVAssetWriter,
+    progress: @escaping @Sendable (Double) async -> Void
+  ) async throws {
+    var streams = sources
     let reader = try CompositionSamples.reader(
-      for: streams.map(\.output), asset: cut.asset, range: interval, failure: ExportFailure.format)
+      for: streams.map(\.output), asset: asset, range: interval, failure: ExportFailure.format)
     for stream in streams {
       guard writer.canAdd(stream.input) else { throw ExportFailure.format }
       writer.add(stream.input)
@@ -234,7 +264,7 @@ private actor ExportWorker {
         advanced = true
         let stream = streams[i]
         try autoreleasepool {
-          guard let sample = try stream.output.next() else {
+          guard let sample = try stream.next() else {
             if let error = reader?.error { throw error }
             stream.input.markAsFinished()
             streams[i].finished = true
