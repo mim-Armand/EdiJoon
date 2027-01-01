@@ -12,6 +12,7 @@ import Observation
   @discardableResult
   @MainActor func start(_ source: MediaSource) -> Task<Void, Never>? {
     guard source.hasAudio, !source.isOffline, work == nil else { return work }
+    failed = false
     let url = source.url
     let duration = source.duration
     let key = source.previewID
@@ -28,7 +29,15 @@ import Observation
         self?.envelope = result
         if let key { await MediaPreviewCache.shared.save(result, key: key) }
       } catch {
-        if Task.isCancelled { self?.work = nil } else { self?.failed = true }
+        if Task.isCancelled {
+          self?.work = nil
+        } else {
+          self?.failed = true
+          #if os(macOS)
+            // Retry on the next explicit request after an output change.
+            if error is AudioProcessingUnavailable { self?.work = nil }
+          #endif
+        }
       }
     }
     return work
@@ -118,7 +127,6 @@ actor WaveformReader {
         try Task.checkCancellation()
         // Some movie codecs are only supported by the asset reader.
         // Retry only on a safe system output and discard partial peaks.
-        try MacPreviewOutput.checkProcessing()
         peaks = [Float](repeating: 0, count: count)
         try readTrack(asset, track: track, rate: rate, peaks: &peaks)
       }
@@ -221,6 +229,9 @@ actor WaveformReader {
     output.alwaysCopiesSampleData = false
     guard reader.canAdd(output) else { throw Failure.unsupportedPCM }
     reader.add(output)
+    #if os(macOS)
+      try MacPreviewOutput.checkProcessing()
+    #endif
     guard reader.startReading() else { throw reader.error ?? Failure.unreadable }
     defer { if reader.status == .reading { reader.cancelReading() } }
 

@@ -441,6 +441,8 @@ struct TimelineRoom: View {
       }
       #if os(macOS)
         .onReceive(MacPreviewOutput.shared.interrupted) { stopped in
+          // The single Mac editor also hosts library and comparison previews.
+          // Explain a lost route for any of them, but only reset its own player.
           if stopped.contains(where: { $0 === playback.player }) {
             studio.playing = false
             playback.reset()
