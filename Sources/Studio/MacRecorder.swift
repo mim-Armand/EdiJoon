@@ -52,7 +52,7 @@
         throw Failure(
           message: String(
             localized:
-              "EdiJoon couldn’t prepare its built-in recorder. Check available storage or reinstall EdiJoon."
+              "EdiJoon couldn’t prepare its built-in recorder. Reopen EdiJoon and check available storage."
           ))
       }
       try Task.checkCancellation()
@@ -71,10 +71,27 @@
       config.arguments = [id.uuidString, String(getpid())]
       let app = try await NSWorkspace.shared.openApplication(at: helper.url, configuration: config)
       let pid = app.processIdentifier
-      let socket = try await Task.detached(priority: .userInitiated) {
-        try RecorderSocket.accept(listener, from: helper.hash, pid: pid)
-      }.value
-      attach(RecorderChannel(fd: socket))
+      do {
+        let socket = try await Task.detached(priority: .userInitiated) {
+          try RecorderSocket.accept(listener, from: helper.hash, pid: pid)
+        }.value
+        let link = RecorderChannel(fd: socket)
+        guard !Task.isCancelled, !closing else {
+          link.close()
+          throw CancellationError()
+        }
+        attach(link)
+      } catch {
+        // This instance was launched for this request only. It has received
+        // no recording commands and may still be waiting for authentication.
+        if !app.isTerminated { app.terminate() }
+        guard !Task.isCancelled, !closing else { throw CancellationError() }
+        throw Failure(
+          message: String(
+            localized:
+              "EdiJoon couldn’t connect to its recorder. If you moved or updated EdiJoon, quit and reopen it."
+          ))
+      }
     }
 
     private func attach(_ channel: RecorderChannel) {

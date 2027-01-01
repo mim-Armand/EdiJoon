@@ -64,7 +64,12 @@
           // Ensure the helper observes the accepted socket's owner even if
           // it connected before NSWorkspace's launch callback ran.
           var ready: UInt8 = 1
-          guard Darwin.send(fd, &ready, 1, 0) == 1 else { throw CocoaError(.fileWriteUnknown) }
+          // Wait for the recorder to authenticate this editor as well. If
+          // the app has been replaced since launch, fail before sending a command.
+          guard Darwin.send(fd, &ready, 1, 0) == 1,
+            try readable(fd, until: deadline),
+            Darwin.recv(fd, &ready, 1, 0) == 1, ready == 1
+          else { throw CocoaError(.fileReadNoPermission) }
           return fd
         } catch {
           Darwin.close(fd)
@@ -92,6 +97,7 @@
         guard SecCodeCopySelf([], &own) == errSecSuccess, let own,
           SecCodeCheckValidity(own, [], identity) == errSecSuccess
         else { throw CocoaError(.fileReadNoPermission) }
+        guard Darwin.send(fd, &ready, 1, 0) == 1 else { throw CocoaError(.fileWriteUnknown) }
         return fd
       } catch {
         Darwin.close(fd)
