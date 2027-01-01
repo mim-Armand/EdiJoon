@@ -81,9 +81,15 @@ struct DeliveryPanel: View {
           Text("Compact portable copy")
         } footer: {
           Text("Whole source files keep their metadata, which can include locations.")
+          #if os(macOS)
+            Text(
+              "This copy includes the current sequence and its source intervals, even hidden picture and muted sound. Copied ProRes frames can retain embedded metadata. Unused media, alternate cuts and saved stills stay here."
+            )
+          #else
           Text(
             "Only this sequence travels. Used recordings include their picture and sound, including muted or hidden material. Trimmed recordings are re-encoded. Unused library entries, alternate cuts and saved stills stay here."
           )
+          #endif
         }
       }
       if !queue.issue.isEmpty { Text(queue.issue).foregroundStyle(.orange) }

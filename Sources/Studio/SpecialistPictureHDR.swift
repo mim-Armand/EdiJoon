@@ -97,20 +97,24 @@ enum SpecialistHDR {
     return !descriptions.isEmpty
       && descriptions.allSatisfy { description in
         let profile = PictureProfile(description)
-        guard CMFormatDescriptionGetMediaSubType(description) == kCMVideoCodecType_HEVC,
-          profile.primaries == AVVideoColorPrimaries_ITU_R_2020,
-          profile.transfer == AVVideoTransferFunction_ITU_R_2100_HLG,
-          profile.matrix == AVVideoYCbCrMatrix_ITU_R_2020,
-          let atoms = CMFormatDescriptionGetExtension(
-            description,
-            extensionKey: kCMFormatDescriptionExtension_SampleDescriptionExtensionAtoms)
-            as? [String: Any],
-          let config = atoms["hvcC"] as? Data, config.count >= 19
-        else { return false }
-        // HEVCDecoderConfigurationRecord carries bitDepthLumaMinus8 and
-        // bitDepthChromaMinus8. A tag alone does not prove a 10-bit encode.
-        return config[17] & 7 == 2 && config[18] & 7 == 2
+        return profile.primaries == AVVideoColorPrimaries_ITU_R_2020
+          && profile.transfer == AVVideoTransferFunction_ITU_R_2100_HLG
+          && profile.matrix == AVVideoYCbCrMatrix_ITU_R_2020
+          && isMain10(description)
       }
+  }
+
+  static func isMain10(_ description: CMFormatDescription) -> Bool {
+    guard CMFormatDescriptionGetMediaSubType(description) == kCMVideoCodecType_HEVC,
+      let atoms = CMFormatDescriptionGetExtension(
+        description,
+        extensionKey: kCMFormatDescriptionExtension_SampleDescriptionExtensionAtoms)
+        as? [String: Any],
+      let config = atoms["hvcC"] as? Data, config.count >= 19
+    else { return false }
+    // HEVCDecoderConfigurationRecord carries bitDepthLumaMinus8 and
+    // bitDepthChromaMinus8. A tag alone does not prove a 10-bit encode.
+    return config[17] & 7 == 2 && config[18] & 7 == 2
   }
 }
 

@@ -66,6 +66,7 @@
 		36A4904826083DC486BBF018 /* Icons.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = EA4AD005449BD31D343E0E6E /* Icons.xcassets */; };
 		3AC07A19AD9286253149A268 /* JoonArtwork.swift in Sources */ = {isa = PBXBuildFile; fileRef = 85A9297009588DEA943214E2 /* JoonArtwork.swift */; };
 		3B7345561FF6542134440E06 /* App.swift in Sources */ = {isa = PBXBuildFile; fileRef = 752E5B84F22CCC24282AEEE1 /* App.swift */; };
+		3B820EDD73A53B1B61BA06DA /* CompactPicture.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0E61638FF0027174B21CE7F1 /* CompactPicture.swift */; };
 		3B9CBE4230C01625A1662957 /* RecordingCamera.swift in Sources */ = {isa = PBXBuildFile; fileRef = 005FD26E3319A2BC4B953A65 /* RecordingCamera.swift */; };
 		3C4A12BAAABF990F6C938A1B /* SpecialistDeliveryPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = E68B0F6AEF84F5AC8967E9A3 /* SpecialistDeliveryPanel.swift */; };
 		3E237440FA0CC6D4CC7FEBDF /* SpecialistDeliveryMasters.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8573B5DF1CAF1EDFC1BF1ADB /* SpecialistDeliveryMasters.swift */; };
@@ -164,6 +165,7 @@
 		90E7E1156C41385E4C438905 /* MediaSource.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4F69F9F462C9848976A3010F /* MediaSource.swift */; };
 		91840358DA6AEB369386DB55 /* SpecialistPictureColor.swift in Sources */ = {isa = PBXBuildFile; fileRef = CBABFAE2B519EACEC0354DC7 /* SpecialistPictureColor.swift */; };
 		935C87B2DEA90A244C157D35 /* MediaExport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C9EB10242847870D849E26E /* MediaExport.swift */; };
+		93F9205EC4B875360239D232 /* CompactPicture.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0E61638FF0027174B21CE7F1 /* CompactPicture.swift */; };
 		9463B6F9F4ADB83C129A4897 /* RecentProjectsPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2397714F663F97FA86A4B4D4 /* RecentProjectsPage.swift */; };
 		9618E40FB94122217A8B682C /* SpecialistDeliveryVersions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 12C2A0DF3245A1B12451E303 /* SpecialistDeliveryVersions.swift */; };
 		973DFBB0C1BD2B12D405B17E /* Agent.swift in Sources */ = {isa = PBXBuildFile; fileRef = 44AE85A24BAA458927745EE0 /* Agent.swift */; };
@@ -295,6 +297,7 @@
 		0A990E1AFF6BCFDEA185FE10 /* ProjectCarePanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectCarePanel.swift; sourceTree = "<group>"; };
 		0C46B4A87AECFA7224B58510 /* Capture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Capture.swift; sourceTree = "<group>"; };
 		0DD83B9D676AC17076F48F53 /* ProjectViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectViews.swift; sourceTree = "<group>"; };
+		0E61638FF0027174B21CE7F1 /* CompactPicture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CompactPicture.swift; sourceTree = "<group>"; };
 		0EBCAF825E0D0AA32E0CB88B /* es */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = es; path = es.lproj/Localizable.strings; sourceTree = "<group>"; };
 		0FFD9AAAE47EBB07106F5427 /* ProjectWorkspace.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectWorkspace.swift; sourceTree = "<group>"; };
 		10EFC3415CF1B117F2C0245D /* fa */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = fa; path = fa.lproj/Localizable.strings; sourceTree = "<group>"; };
@@ -480,6 +483,7 @@
 				05CABD6FEECC86DF8E97AE8D /* CaptionFile.swift */,
 				0C46B4A87AECFA7224B58510 /* Capture.swift */,
 				D307CD87BBDC7F70F9D9AF1C /* CompactCopy.swift */,
+				0E61638FF0027174B21CE7F1 /* CompactPicture.swift */,
 				AF19AD917F68EEB243CB6DB3 /* CompareCuts.swift */,
 				25CC3E08751DB52F9ECDAB0B /* Components.swift */,
 				D295A1507C0DAD2CB9394A3C /* CompositePreview.swift */,
@@ -771,6 +775,7 @@
 				751092472605A0B566AB1F4C /* CaptionFile.swift in Sources */,
 				7197B0B4A96B2FF9481E99B4 /* Capture.swift in Sources */,
 				86C95195E8EDF635235B79FF /* CompactCopy.swift in Sources */,
+				93F9205EC4B875360239D232 /* CompactPicture.swift in Sources */,
 				1E9AE696CAB0837C3109E06D /* CompareCuts.swift in Sources */,
 				5A2A4F455A2452FC2C8C861F /* Components.swift in Sources */,
 				26BF0A979495BC1AA05D7F69 /* CompositePreview.swift in Sources */,
@@ -908,6 +913,7 @@
 				4E7361BE0B19B2F20128A409 /* CaptionFile.swift in Sources */,
 				F55BB0DB4A2526D98709238C /* Capture.swift in Sources */,
 				D830817997665935BA943FCC /* CompactCopy.swift in Sources */,
+				3B820EDD73A53B1B61BA06DA /* CompactPicture.swift in Sources */,
 				1CDBF5EB33F31D6F9D0F043C /* CompareCuts.swift in Sources */,
 				70DB36DC09591DEF4EE1553F /* Components.swift in Sources */,
 				E5298F19CC339B38F1D7EA7D /* CompositePreview.swift in Sources */,
@@ -1124,7 +1130,7 @@
 				CLANG_CXX_LANGUAGE_STANDARD = "c++20";
 				CODE_SIGN_ENTITLEMENTS = "Resources/EdiJoon-macOS.entitlements";
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 13;
+				CURRENT_PROJECT_VERSION = 14;
 				ENABLE_APP_SANDBOX = YES;
 				ENABLE_DEBUG_DYLIB = NO;
 				ENABLE_HARDENED_RUNTIME = YES;
@@ -1298,7 +1304,7 @@
 				CLANG_CXX_LANGUAGE_STANDARD = "c++20";
 				CODE_SIGN_ENTITLEMENTS = "Resources/EdiJoon-macOS.entitlements";
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 13;
+				CURRENT_PROJECT_VERSION = 14;
 				ENABLE_APP_SANDBOX = YES;
 				ENABLE_DEBUG_DYLIB = NO;
 				ENABLE_HARDENED_RUNTIME = YES;

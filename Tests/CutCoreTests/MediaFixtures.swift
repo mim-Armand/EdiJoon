@@ -1,4 +1,4 @@
-import AVFoundation
+@preconcurrency import AVFoundation
 import Foundation
 
 @testable import StudioApp
@@ -61,18 +61,43 @@ enum MediaFixtures {
     return url
   }
 
-  /// Mux PCM and H.264 directly. A second export pass can round the movie
-  /// duration to a 600 Hz timescale, losing the final fractional frame.
-  private static func writeMovie(rate: FrameRate, size: CGSize) async throws -> URL {
-    let duration = rate.time(60)
+  // Read each short test tone before opening the video encoder. Waiting
+  // synchronously on many AVAssetReaders can exhaust the cooperative pool.
+  // Each immutable source track belongs to a single reader on this queue.
+  private static let toneQueue = DispatchQueue(label: "EdiJoon.tests.tone")
+
+  static func tonePackets(duration: CMTime) async throws -> (
+    CMFormatDescription, ArraySlice<CMSampleBuffer>
+  ) {
     let sound = AVURLAsset(url: try tone(duration: duration))
     guard let track = try await sound.loadTracks(withMediaType: .audio).first,
       let format = try await track.load(.formatDescriptions).first
     else { throw Failure.missingTrack }
-    let reader = try AVAssetReader(asset: sound)
-    let samples = AVAssetReaderTrackOutput(track: track, outputSettings: nil)
-    guard reader.canAdd(samples) else { throw Failure.audioBuffer }
-    reader.add(samples)
+    let packets: ArraySlice<CMSampleBuffer> = try await withCheckedThrowingContinuation { reply in
+      toneQueue.async {
+        reply.resume(
+          with: Result {
+            let reader = try AVAssetReader(asset: sound)
+            let samples = AVAssetReaderTrackOutput(track: track, outputSettings: nil)
+            guard reader.canAdd(samples) else { throw Failure.audioBuffer }
+            reader.add(samples)
+            guard reader.startReading() else { throw reader.error ?? Failure.audioBuffer }
+            var values = ArraySlice<CMSampleBuffer>()
+            while let sample = samples.copyNextSampleBuffer() { values.append(sample) }
+            guard reader.status == .completed else { throw reader.error ?? Failure.audioBuffer }
+            return values
+          })
+      }
+    }
+    return (format, packets)
+  }
+
+  /// Mux PCM and H.264 directly. A second export pass can round the movie
+  /// duration to a 600 Hz timescale, losing the final fractional frame.
+  private static func writeMovie(rate: FrameRate, size: CGSize) async throws -> URL {
+    let duration = rate.time(60)
+    let (format, packets) = try await tonePackets(duration: duration)
+    var samples = packets
     let audio = AVAssetWriterInput(mediaType: .audio, outputSettings: nil, sourceFormatHint: format)
     let url = directory.appendingPathComponent("\(UUID()).mov")
     let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
@@ -96,8 +121,6 @@ enum MediaFixtures {
     writer.add(input)
     guard writer.canAdd(audio) else { throw Failure.audioBuffer }
     writer.add(audio)
-    guard reader.startReading() else { throw reader.error ?? Failure.audioBuffer }
-    defer { if reader.status == .reading { reader.cancelReading() } }
     guard writer.startWriting() else { throw writer.error ?? Failure.videoWriter }
     defer { if writer.status == .writing { writer.cancelWriting() } }
     writer.startSession(atSourceTime: .zero)
@@ -111,10 +134,9 @@ enum MediaFixtures {
       guard ContinuousClock.now < deadline else { throw Failure.writerTimeout }
       var advanced = false
       if !audioDone && audio.isReadyForMoreMediaData {
-        if let sample = samples.copyNextSampleBuffer() {
+        if let sample = samples.popFirst() {
           guard audio.append(sample) else { throw writer.error ?? Failure.audioBuffer }
         } else {
-          guard reader.status == .completed else { throw reader.error ?? Failure.audioBuffer }
           audio.markAsFinished()
           audioDone = true
         }

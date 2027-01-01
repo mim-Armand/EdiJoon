@@ -108,7 +108,7 @@ final class MediaSource: Hashable, @unchecked Sendable {
     return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
   }
 
-  private static func audioExtent(of track: AVAssetTrack) async throws -> CMTimeRange {
+  static func audioExtent(of track: AVAssetTrack) async throws -> CMTimeRange {
     let time = try await track.load(.timeRange)
     // QuickTime edit lists can put an empty segment inside the advertised
     // track extent. Use the first and last samples on the asset clock.

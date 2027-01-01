@@ -40,7 +40,8 @@ private func movieWithShortSoundtrack(at url: URL) async throws -> MediaSource {
       try? FileManager.default.removeItem(at: trimmed)
     }
     let source = try await movieWithShortSoundtrack(at: original)
-    try await CompactPlan.trimOffline(source, frames: 3..<54, rate: .standard, to: trimmed)
+    try await CompactPlan.trimOnMac(
+      source, frames: 3..<54, rate: .standard, to: trimmed, offlineAudio: true)
     let studio = Studio(independent: true, empty: true)
     try studio.importMedia([try await MediaSource.open(trimmed)])
     #expect(studio.clip.frames == 51)

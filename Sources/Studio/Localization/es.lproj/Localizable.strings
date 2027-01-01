@@ -1238,6 +1238,7 @@
 "← →   Step     Space   Play     M   Move     B   Split     K   Mark" = "← →   Avanzar     Espacio   Reproducir     M   Mover     B   Dividir     K   Marcar";
 "≈ " = "≈ ";
 "Whole source files keep their metadata, which can include locations." = "Los archivos completos conservan sus metadatos, que pueden incluir la ubicación.";
+"This copy includes the current sequence and its source intervals, even hidden picture and muted sound. Copied ProRes frames can retain embedded metadata. Unused media, alternate cuts and saved stills stay here." = "La copia incluye la secuencia actual y los fragmentos originales que utiliza, incluso la imagen oculta y el sonido silenciado. Los fotogramas ProRes copiados pueden conservar metadatos incrustados. Los medios sin usar, las versiones alternativas y los fotogramas guardados se quedan aquí.";
 "Relink detached sound or ungroup affected clips before changing their timing." = "Vuelve a vincular el audio separado o desagrupa los clips afectados antes de cambiar su duración.";
 "Remove only the marked frames" = "Eliminar solo los fotogramas marcados";
 "Stop screen recording before recording a voiceover." = "Detén la grabación de pantalla antes de grabar una narración.";

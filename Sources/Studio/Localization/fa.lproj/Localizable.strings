@@ -1261,6 +1261,7 @@
 "%@ · %lld frames" = "%@ • %lld فریم";
 "%@, frame" = "%@، فریم";
 "Whole source files keep their metadata, which can include locations." = "فرادادهٔ فایل‌های کامل حفظ می‌شود و ممکن است شامل موقعیت مکانی باشد.";
+"This copy includes the current sequence and its source intervals, even hidden picture and muted sound. Copied ProRes frames can retain embedded metadata. Unused media, alternate cuts and saved stills stay here." = "این نسخه شامل سکانس فعلی و بخش‌های استفاده‌شده از فایل‌های اصلی است، حتی تصویر پنهان و صدای بی‌صداشده. فریم‌های کپی‌شدهٔ ProRes ممکن است فرادادهٔ جاسازی‌شده را حفظ کنند. رسانه‌های استفاده‌نشده، تدوین‌های جایگزین و عکس‌های ذخیره‌شده اینجا می‌مانند.";
 "Relink detached sound or ungroup affected clips before changing their timing." = "پیش از تغییر زمان‌بندی، صدای جداشده را پیوند دهید یا کلیپ‌های مربوط را از گروه خارج کنید.";
 "Remove only the marked frames" = "فقط فریم‌های علامت‌گذاری‌شده حذف شوند";
 "Stop screen recording before recording a voiceover." = "برای ضبط گفتار ابتدا ضبط صفحه را متوقف کنید.";
