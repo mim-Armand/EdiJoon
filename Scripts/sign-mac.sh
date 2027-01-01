@@ -8,7 +8,7 @@ resources="${0:A:h:h}/Resources"
 identity=${EDIJOON_MAC_SIGN_IDENTITY:-}
 if [[ -z "$identity" ]]; then
     available=$(security find-identity -v -p codesigning)
-    identities=(${(f)"$(print -r -- "$available" | awk '/"Apple Development: / { print $2 }')"})
+    identities=(${(f)"$(print -r -- "$available" | awk '/"Apple Development: / && !seen[$2]++ { print $2 }')"})
     if (( ${#identities} > 1 )); then
         echo "Set EDIJOON_MAC_SIGN_IDENTITY to the hash of one Apple Development identity." >&2
         exit 1
@@ -20,10 +20,16 @@ if [[ "$identity" == - ]]; then
 fi
 codesign --force --sign "$identity" --timestamp=none --options runtime --entitlements "$resources/Recorder.entitlements" "$recorder"
 codesign --force --sign "$identity" --timestamp=none --options runtime --entitlements "$resources/EdiJoon-macOS.entitlements" "$app"
+team=""
+version=$(plutil -extract CFBundleVersion raw "$app/Contents/Info.plist")
 for bundle in "$app" "$recorder"; do
+    test "$(plutil -extract CFBundleVersion raw "$bundle/Contents/Info.plist")" = "$version"
     codesign --verify --deep --strict "$bundle"
     codesign -dv "$bundle" 2>&1 | grep -q 'flags=.*runtime'
     if [[ "$identity" != - ]]; then
+        current=$(codesign -dv "$bundle" 2>&1 | sed -n 's/^TeamIdentifier=//p')
+        [[ -n "$current" && "$current" != "not set" && ( -z "$team" || "$team" == "$current" ) ]] || exit 1
+        team=$current
         codesign -dr - "$bundle" 2>&1 | grep -q '^designated => identifier .*anchor apple'
     fi
 done

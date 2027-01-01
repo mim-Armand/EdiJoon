@@ -30,10 +30,25 @@ case "$mode" in
             app="$job/macOS/Build/Products/Release/EdiJoon.app"
             Scripts/sign-mac.sh "$app"
             if [[ $mode == bundle ]]; then
-                for name in "EdiJoon Recorder.app" "EdiJoon.app"; do
-                    ditto "${app:h}/$name" "$PWD/$name"
-                    codesign --verify --deep --strict "$PWD/$name"
+                # Never overlay an older bundle. In particular, build 9
+                # included a now-obsolete XPC service in the editor.
+                dest="${EDIJOON_BUNDLE_DIR:-$PWD}"
+                mkdir -p "$dest"
+                apps=("EdiJoon Recorder.app" "EdiJoon.app")
+                stage=$(mktemp -d "$dest/.EdiJoon-stage.XXXXXXXX")
+                for name in "${apps[@]}"; do
+                    ditto "${app:h}/$name" "$stage/$name"
+                    codesign --verify --deep --strict "$stage/$name"
                 done
+                for name in "${apps[@]}"; do
+                    if [[ -e "$dest/$name" ]]; then
+                        mv "$dest/$name" "$stage/Previous $name"
+                    fi
+                    mv "$stage/$name" "$dest/$name"
+                done
+                if ! rmdir "$stage" 2>/dev/null; then
+                    echo "Previous local apps preserved in $stage"
+                fi
             else
                 echo "$app/Contents/MacOS/EdiJoon"
             fi

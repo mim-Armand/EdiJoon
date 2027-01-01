@@ -4,6 +4,27 @@
   // Each connection owns one camera, screen or voice session. Only the
   // explicit authorization message may ask macOS for microphone access.
   enum MacRecording {
+    // Only time the camera while it is free to deliver the next preview.
+    // A busy editor may hold a frame for longer than the entire timeout.
+    struct PreviewProgress {
+      private(set) var receivedFrame = false
+      private var waitingSince: ContinuousClock.Instant?
+
+      mutating func sent() {
+        receivedFrame = true
+        waitingSince = nil
+      }
+
+      mutating func acknowledged(at time: ContinuousClock.Instant = .now) {
+        waitingSince = time
+      }
+
+      func isStalled(at time: ContinuousClock.Instant = .now) -> Bool {
+        guard let waitingSince else { return false }
+        return waitingSince.duration(to: time) >= .seconds(6)
+      }
+    }
+
     /// Request 100 ms of frames per channel. A disabled input can report
     /// zero channels or a zero sample rate even when the output looks valid.
     static func voiceBufferSize(sampleRate: Double, channels: UInt32) -> UInt32? {
@@ -26,7 +47,8 @@
           self.frames = frames
           lastProgress = now
         }
-        return lastProgress.duration(to: now) >= .seconds(3)
+        // Allow a slow input to negotiate its format before the first tap.
+        return lastProgress.duration(to: now) >= .seconds(self.frames == 0 ? 10 : 3)
       }
     }
 

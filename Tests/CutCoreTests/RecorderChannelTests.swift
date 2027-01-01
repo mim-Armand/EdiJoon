@@ -18,6 +18,32 @@
   }
 
   @Suite(.timeLimit(.minutes(1))) @MainActor struct RecorderChannelTests {
+    @Test func wrongProcessCannotCompleteTheRecorderHandshake() async throws {
+      let id = UUID()
+      let fd = try RecorderSocket.listen(id: id)
+      defer {
+        Darwin.close(fd)
+        RecorderSocket.remove(id: id)
+      }
+      let url = Bundle.main.bundleURL
+      let client = Task.detached {
+        try RecorderSocket.connect(id: id, to: url, pid: getpid())
+      }
+      #expect(throws: (any Error).self) {
+        try RecorderSocket.accept(fd, from: url, pid: getpid() + 1)
+      }
+      if case .success(let peer) = await client.result {
+        Darwin.close(peer)
+        Issue.record("Unexpected connection to a mismatched process")
+      }
+    }
+
+    @Test func unrelatedBundleCannotServeAsRecorder() {
+      #expect(throws: (any Error).self) {
+        try RecorderSocket.validateHelper(Bundle.main.bundleURL)
+      }
+    }
+
     @Test func simultaneousLargeMessagesPreserveOrderInBothDirections() async throws {
       let (a, b) = try recorderSockets()
       let editor = RecorderChannel(fd: a)
@@ -114,10 +140,12 @@
       }
       let (stream, events) = AsyncStream<Void>.makeStream()
       var count = 0
-      channel.start(receive: { _ in Issue.record("Unexpected message") }) {
-        count += 1
-        events.finish()
-      }
+      channel.start(
+        receive: { _ in Issue.record("Unexpected message") },
+        disconnected: {
+          count += 1
+          events.finish()
+        })
       channel.send(.image(Data(count: 3 * 1024 * 1024)))
       // Read only the header, leaving the writer blocked on the payload.
       let length = await Task.detached {

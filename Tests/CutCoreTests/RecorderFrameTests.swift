@@ -7,6 +7,18 @@
   @testable import StudioApp
 
   struct RecorderFrameTests {
+    @Test func slowEditorDoesNotLookLikeCameraDisconnection() {
+      let now = ContinuousClock.now
+      var preview = MacRecording.PreviewProgress()
+      preview.sent()
+      #expect(!preview.isStalled(at: now + .seconds(20)))
+      preview.acknowledged(at: now + .seconds(21))
+      #expect(!preview.isStalled(at: now + .seconds(26)))
+      #expect(preview.isStalled(at: now + .seconds(27)))
+      preview.sent()
+      #expect(!preview.isStalled(at: now + .seconds(40)))
+    }
+
     @Test func previewExcludesPaddingAndPreservesPixelAndRowOrder() throws {
       let settings: [String: Any] = [
         kCVPixelBufferIOSurfacePropertiesKey as String: [:] as [String: Any],

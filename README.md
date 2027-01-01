@@ -257,7 +257,7 @@ Scripts/build.sh ios
 Scripts/build.sh render
 ```
 
-Set `EDIJOON_SCRATCH` to a reusable absolute build directory if desired. The bundle command produces a locally signed Mac editor and its companion. The iOS command builds for Simulator. The render command writes Tandem screenshots to Design/Tandem. Local checks do not use GitHub Actions.
+Set `EDIJOON_SCRATCH` to a reusable absolute build directory if desired. The bundle command produces a locally signed Mac editor and its companion. Set `EDIJOON_BUNDLE_DIR` to install the pair in a separate folder. Copy both apps to a writable local folder before launching. A downloaded app opened in isolation can be relocated by macOS and lose sight of its companion. The current Mac prototype is for local use. A standalone Xcode archive omits the recorder. The iOS command builds for Simulator. The render command writes Tandem screenshots to Design/Tandem. Local checks do not use GitHub Actions.
 
 For Mac playback and recording tests, use the Xcode app target or `Scripts/build.sh bundle`. Both apps require hardened runtime and the same Apple signing team. Only the recorder has the audio input entitlement. The script selects a unique Apple Development identity. Set `EDIJOON_MAC_SIGN_IDENTITY` to a particular identity hash if necessary. Without a certificate, ad hoc builds support playback only. For Xcode, select the same development team and Apple Development certificate for both targets. The SwiftPM executable supports tests and rendering.
 

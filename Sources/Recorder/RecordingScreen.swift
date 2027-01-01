@@ -74,11 +74,7 @@ import AVFoundation
             }
             guard let starting = self.starting else { return }
             if let error {
-              if self.stoppedBySystem {
-                self.stopError = self.stopError ?? error
-              } else {
-                self.finish(.failure(error))
-              }
+              self.finish(.failure(self.stopError ?? error))
               return
             }
             self.starting = nil

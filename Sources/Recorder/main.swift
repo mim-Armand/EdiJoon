@@ -14,14 +14,15 @@ import ScreenCaptureKit
   private var destination: URL?
   private var activity: NSObjectProtocol?
   private var previewWatch: Task<Void, Never>?
-  private var lastPreview: ContinuousClock.Instant?
+  private var preview = MacRecording.PreviewProgress()
   private var acknowledge: (() -> Void)?
 
   func applicationDidFinishLaunching(_ notification: Notification) {
     let args = CommandLine.arguments
-    let editor = Bundle.main.bundleURL.deletingLastPathComponent().appendingPathComponent(
-      "EdiJoon.app")
     guard args.count == 3, let id = UUID(uuidString: args[1]), let pid = pid_t(args[2]),
+      let editor = NSRunningApplication(processIdentifier: pid)?.bundleURL,
+      editor.deletingLastPathComponent().resolvingSymlinksInPath().path
+        == Bundle.main.bundleURL.deletingLastPathComponent().resolvingSymlinksInPath().path,
       let identifier = Bundle(url: editor)?.bundleIdentifier
     else {
       NSApp.terminate(nil)
@@ -75,7 +76,9 @@ import ScreenCaptureKit
     case .screenPreview(let display):
       Task { channel?.send(.image(try? await displayPreview(display))) }
     case .ack:
-      acknowledge?()
+      guard let ack = acknowledge else { return }
+      preview.acknowledged()
+      ack()
       acknowledge = nil
     case .camera(let path, let mic):
       do {
@@ -85,10 +88,10 @@ import ScreenCaptureKit
           to: file, microphone: mic,
           started: { [weak self] in
             Task { @MainActor in self?.channel?.send(.started(nil)) }
-          }
-        ) { [weak self] result in
-          Task { @MainActor in self?.finish(file, result: result) }
-        }
+          },
+          completion: { [weak self] result in
+            Task { @MainActor in self?.finish(file, result: result) }
+          })
       } catch { channel?.send(.started(error.localizedDescription)) }
     case .screen(let path, let display, let mic):
       Task { await recordScreen(path, display: display, microphone: mic) }
@@ -145,7 +148,7 @@ import ScreenCaptureKit
             ack()
             return
           }
-          self.lastPreview = .now
+          self.preview.sent()
           self.acknowledge = ack
           self.channel?.send(.frame(width, height, data))
         }
@@ -157,7 +160,7 @@ import ScreenCaptureKit
       guard !closed else { throw CancellationError() }
       // Do not offer Record until a real frame has passed the converter.
       let deadline = ContinuousClock.now + .seconds(6)
-      while lastPreview == nil {
+      while !preview.receivedFrame {
         guard !closed, .now < deadline else { throw CocoaError(.featureUnsupported) }
         try await Task.sleep(for: .milliseconds(40))
       }
@@ -165,8 +168,8 @@ import ScreenCaptureKit
       previewWatch = Task { [weak self] in
         while !Task.isCancelled {
           do { try await Task.sleep(for: .seconds(1)) } catch { return }
-          guard let self, !self.closed, let last = self.lastPreview else { return }
-          if last.duration(to: .now) >= .seconds(6) {
+          guard let self, !self.closed else { return }
+          if self.preview.isStalled() {
             self.channel?.send(.previewLost)
             return
           }
@@ -174,6 +177,9 @@ import ScreenCaptureKit
       }
     } catch {
       camera?.stop(close: true)
+      camera = nil
+      closed = true
+      clearTake()
       channel?.send(
         .prepared(
           (error as? CocoaError)?.code == .fileReadNoPermission

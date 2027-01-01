@@ -6,6 +6,7 @@
   /// recorder independently, so playback never needs microphone capability.
   @MainActor final class MacRecorder {
     private var channel: RecorderChannel?
+    private var pending: RecorderMessage?
     private var reply: CheckedContinuation<RecorderMessage, Error>?
     private static let sessions = NSHashTable<MacRecorder>(options: [
       .weakMemory, .objectPointerPersonality,
@@ -131,7 +132,9 @@
 
     private func request(_ message: RecorderMessage) async throws -> RecorderMessage {
       try Task.checkCancellation()
-      guard !closing, reply == nil else { throw Interrupted() }
+      guard !closing, pending == nil, started == nil else { throw Interrupted() }
+      pending = message
+      defer { pending = nil }
       try await connect()
       try Task.checkCancellation()
       guard let channel, !closing, timeout == nil else { throw CancellationError() }
@@ -210,26 +213,15 @@
       _ url: URL, _ message: RecorderMessage, started: @escaping @MainActor () -> Void,
       completion: @escaping @MainActor (Result<URL, Error>) -> Void
     ) {
-      guard !closing, take == nil else {
-        completion(.failure(CocoaError(.userCancelled)))
+      // Camera preview and voiceover authorization already established
+      // the session. Never spawn another helper while starting a take.
+      guard !closing, pending == nil, take == nil, let channel else {
+        completion(.failure(Interrupted()))
         return
       }
       take = (url, completion)
-      if let channel {
-        self.started = started
-        channel.send(message)
-        return
-      }
-      Task {
-        do {
-          try await connect()
-          guard !closing, timeout == nil, let channel else { throw CancellationError() }
-          self.started = started
-          channel.send(message)
-        } catch {
-          complete(url.path, problem: error.localizedDescription)
-        }
-      }
+      self.started = started
+      channel.send(message)
     }
 
     private var started: (@MainActor () -> Void)?
@@ -255,7 +247,12 @@
         guard let take else { return }
         if let issue { complete(take.url.path, problem: issue) } else if timeout == nil { ready?() }
       default:
-        reply?.resume(returning: event)
+        switch (pending, event) {
+        case (.inputs, .devices), (.access, .allowed), (.prepare, .prepared),
+          (.screenPreview, .image), (.screen, .started):
+          reply?.resume(returning: event)
+        default: return
+        }
         reply = nil
       }
     }

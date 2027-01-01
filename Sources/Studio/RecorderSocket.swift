@@ -16,7 +16,10 @@
       let identity = try requirement(helperID)
       let flags = SecCSFlags(
         rawValue: kSecCSStrictValidate | kSecCSCheckAllArchitectures | kSecCSCheckNestedCode)
-      guard SecStaticCodeCheckValidity(helper.code, flags, identity) == errSecSuccess else {
+      guard SecStaticCodeCheckValidity(helper.code, flags, identity) == errSecSuccess,
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String,
+        Bundle(url: url)?.object(forInfoDictionaryKey: "CFBundleVersion") as? String == version
+      else {
         throw CocoaError(.fileReadNoPermission)
       }
     }

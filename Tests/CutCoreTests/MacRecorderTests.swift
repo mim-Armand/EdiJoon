@@ -20,6 +20,7 @@
     private func receive(_ request: RecorderMessage) {
       switch request {
       case .inputs:
+        channel.send(.started("Unrelated reply"))
         channel.send(.devices(AVAuthorizationStatus.authorized.rawValue, ["selected": "USB"]))
       case .prepare(let camera):
         channel.send(.prepared(camera == "preview" ? nil : "unavailable"))

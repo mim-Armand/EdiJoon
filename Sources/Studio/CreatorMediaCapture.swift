@@ -201,13 +201,27 @@ struct PendingTakeManifest {
     files = manifest.read()
   }
 
+  // Run synchronously in the completion callback, before macOS can
+  // process Quit or the editor can move to another document.
+  func preserve(_ url: URL) {
+    guard !files.contains(url) else { return }
+    files.append(url)
+    try? manifest.save(files)
+  }
+
+  func dismiss(_ file: URL) throws {
+    guard !importing.contains(file) else { throw CaptureFailure.unavailable }
+    let remaining = files.filter { $0 != file }
+    try manifest.save(remaining)
+    files = remaining
+  }
+
   func discardFailed(_ url: URL) {
     guard !files.contains(url), !importing.contains(url) else { return }
     #if os(macOS)
       // File output may have finished even if the stream or connection failed.
       if MacRecorder.hasData(url) {
-        files.append(url)
-        try? manifest.save(files)
+        preserve(url)
         return
       }
     #endif
@@ -305,7 +319,9 @@ private enum MediaInputs {
           [weak self] result in
           guard let self, self.url == destination else { return }
           switch result {
-          case .success(let file): Task { await self.finished(file) }
+          case .success(let file):
+            PendingTakes.shared.preserve(file)
+            Task { await self.finished(file) }
           case .failure(let error): self.fail(error)
           }
         }
@@ -595,6 +611,14 @@ struct MediaCapturePanel: View {
             } label: {
               Label("Add \(file.lastPathComponent)", systemImage: "plus.circle")
             }
+            #if os(macOS)
+              HStack {
+                Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([file]) }
+                Button("Dismiss and keep file") {
+                  do { try inbox.dismiss(file) } catch { message = error.localizedDescription }
+                }
+              }.buttonStyle(.borderless)
+            #endif
           }
         }
       }
@@ -707,7 +731,7 @@ struct MediaCapturePanel: View {
           if startingCamera && !saving {
             ProgressView("Starting camera…").controlSize(.small)
           }
-          Button(startingCamera ? "Cancel" : "Stop and save", systemImage: "stop.circle.fill") {
+          Button("Stop and save", systemImage: "stop.circle.fill") {
             saving = true
             feed.stop()
           }.disabled(saving)
@@ -845,6 +869,10 @@ struct MediaCapturePanel: View {
       #endif
       let completed: @MainActor (Result<URL, Error>) -> Void = { [feed] result in
         _ = feed
+        switch result {
+        case .success(let url): inbox.preserve(url)
+        case .failure: inbox.discardFailed(file)
+        }
         Task { @MainActor in
           defer {
             recording = false
@@ -852,7 +880,6 @@ struct MediaCapturePanel: View {
             saving = false
           }
           do {
-            if case .failure = result { inbox.discardFailed(file) }
             try await inbox.add(
               result.get(), studio: studio, project: project, expectingAudio: microphone != nil)
             message = String(localized: "Camera recording saved in Media library.")

@@ -22,8 +22,8 @@
     @Test func aRunningEngineThatNeverDeliversFramesTimesOut() {
       let start = ContinuousClock.now
       var progress = MacRecording.VoiceProgress(start: start)
-      let starting = progress.isStalled(frames: 0, at: start + .milliseconds(2_999))
-      let stalled = progress.isStalled(frames: 0, at: start + .seconds(3))
+      let starting = progress.isStalled(frames: 0, at: start + .milliseconds(9_999))
+      let stalled = progress.isStalled(frames: 0, at: start + .seconds(10))
       #expect(!starting)
       #expect(stalled)
     }
