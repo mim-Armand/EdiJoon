@@ -6,6 +6,8 @@ import SwiftUI
 /// together so a late seek, error or end notification cannot affect a new cut.
 @MainActor final class MediaPlayback: ObservableObject {
   let player = AVPlayer()
+  private var pendingItem: AVPlayerItem?
+  var hasPreparedMedia: Bool { pendingItem != nil || player.currentItem != nil }
   @Published private(set) var active = false
   @Published private(set) var canvas: CGSize?
   @Published private(set) var preparing = false
@@ -45,6 +47,7 @@ import SwiftUI
     generation &+= 1
     pause()
     player.replaceCurrentItem(with: nil)
+    pendingItem = nil
     preview = nil
     revision = nil
     offlineAudio = false
@@ -84,7 +87,13 @@ import SwiftUI
       canvas = timeline.videoComposition?.renderSize
       item.videoComposition = timeline.videoComposition
       item.audioMix = timeline.audioMix
-      player.replaceCurrentItem(with: item)
+      #if os(macOS)
+        // A paused timeline uses the still renderer. Keep the assembled item
+        // and its proxy leases ready without opening any playback hardware.
+        pendingItem = item
+      #else
+        try PreviewOutput.attach(item, to: player)
+      #endif
       revision = version
       preparing = false
       if studio.playing { play(studio, selection: selection()) }
@@ -107,8 +116,27 @@ import SwiftUI
       return
     }
     guard studio.playing, studio.imported, !active, !preparing,
-      studio.revision == revision, let item = player.currentItem
+      studio.revision == revision
     else { return }
+    #if os(macOS)
+      if pendingItem == nil && !repeating {
+        MacPreviewOutput.shared.refresh()
+        guard player.currentItem != nil else {
+          fail(studio, MacPreviewOutput.OutputUnavailable().localizedDescription)
+          return
+        }
+      }
+    #endif
+    if let pendingItem {
+      do {
+        try PreviewOutput.attach(pendingItem, to: player)
+        self.pendingItem = nil
+      } catch {
+        fail(studio, error.localizedDescription)
+        return
+      }
+    }
+    guard let item = player.currentItem else { return }
     #if os(iOS)
       if !repeating {
         do {

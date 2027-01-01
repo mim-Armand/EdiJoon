@@ -414,7 +414,7 @@ struct ReviewPlayer: View {
         guard studio.imported, !studio.clips.isEmpty else { return }
         do {
           let item = try await CreatorRender.item(for: studio.clips, format: studio.format)
-          let p = AVPlayer(playerItem: item)
+          let p = try PreviewOutput.player(for: item)
           await p.seek(to: studio.rate.time(frame), toleranceBefore: .zero, toleranceAfter: .zero)
           if !Task.isCancelled { player = p }
         } catch { if !Task.isCancelled { issue = error.localizedDescription } }
@@ -514,7 +514,14 @@ private struct SharingPanel: View {
           return
         }
         file = url
-        preview = AVPlayer(url: url)
+        let item = AVPlayerItem(url: url)
+        #if os(macOS)
+          let tracks = try await item.asset.loadTracks(withMediaType: .audio)
+          try Task.checkCancellation()
+          preview = try PreviewOutput.player(for: item, hasAudio: !tracks.isEmpty)
+        #else
+          preview = try PreviewOutput.player(for: item)
+        #endif
       } catch { if !Task.isCancelled { issue = error.localizedDescription } }
       if !Task.isCancelled { busy = false }
     }

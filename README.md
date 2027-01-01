@@ -106,6 +106,12 @@ Refresh when you reconnect. If versions diverge, open a shared copy or deliberat
 
 ## Voice, sound and subtitles
 
+On Mac, only **Record after 3 seconds**, **Record camera** or **Record screen** can request the microphone. Camera and screen takes require **Include microphone**. Previewing the camera, enabling the toggle or opening Voiceover leaves the microphone off.
+
+Some Mac audio interfaces combine input and output. Before a microphone decision, macOS can request access even when preparing ordinary playback on these devices. If **Sound off** appears by the transport, choose headphones or speakers there or in **Monitor → Preview sound**. The choice affects EdiJoon previews only. It never changes system audio settings or exported sound.
+
+For meters, audio processing and exports with sound, macOS uses the system output. If prompted to choose a different output, select an output-only device such as Mac speakers under **System Settings → Sound → Output** and retry. You can switch back when finished. No microphone permission is needed.
+
 Place the playhead where the narration should start. In **Voice & sound → Record voiceover**, connect headphones if you want to hear yourself. Start the three-second countdown, watch the input meter, then stop and listen. You can discard a take and try again. Add the take before leaving the panel to keep it on a new audio track. Undo removes that edit in one step.
 
 Open a recording in **Voice & sound**. Draw the volume curve with a finger, Pencil or pointer, or set a level at an exact frame. To lower music under dialogue, select the music and choose an overlapping voice track. Automatic ducking detects louder passages on that track and adds editable volume points. Use a track with isolated speech for best results. **Cleanup** reduces low-level noise, hum, sibilance and room tails. **Tone** adjusts EQ, compression and peak limiting. Listen to the clip and switch Bypass to compare, then apply your changes. **Master loudness** measures the stereo mix and suggests a gain change toward your target, subject to a −1 dBFS sample peak ceiling and the mixer’s gain limit. Measure again after applying.

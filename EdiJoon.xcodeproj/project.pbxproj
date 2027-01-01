@@ -58,6 +58,7 @@
 		324EA66FF6333004D349BF60 /* ExchangePanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6307DC787802577BAFDAAB9B /* ExchangePanel.swift */; };
 		32E2CE21D35BFD6C974922B0 /* SceneEdits.swift in Sources */ = {isa = PBXBuildFile; fileRef = D7D4A07611F687C5010B6D1F /* SceneEdits.swift */; };
 		33F2772CAE00C0A2916317A6 /* FrameFeedback.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7C96BF78DBB26C1E47F3B09 /* FrameFeedback.swift */; };
+		349678D2DDD2D513E8EA669E /* PreviewOutput.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA09933B373782FF1578E780 /* PreviewOutput.swift */; };
 		35BD1AC5EB495391E1C6807E /* SuggestedRoughCut.swift in Sources */ = {isa = PBXBuildFile; fileRef = 01F76D5B1D4A2BC766DADD4E /* SuggestedRoughCut.swift */; };
 		36A4904826083DC486BBF018 /* Icons.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = EA4AD005449BD31D343E0E6E /* Icons.xcassets */; };
 		3AC07A19AD9286253149A268 /* JoonArtwork.swift in Sources */ = {isa = PBXBuildFile; fileRef = 85A9297009588DEA943214E2 /* JoonArtwork.swift */; };
@@ -78,6 +79,7 @@
 		4E7361BE0B19B2F20128A409 /* CaptionFile.swift in Sources */ = {isa = PBXBuildFile; fileRef = 05CABD6FEECC86DF8E97AE8D /* CaptionFile.swift */; };
 		53072CB1A92FFC9275EF606E /* TimelineMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 49A7F2E03073F1C7654F3D1F /* TimelineMonitor.swift */; };
 		54368B328668E2DA6A465B2E /* ProjectCarePanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0A990E1AFF6BCFDEA185FE10 /* ProjectCarePanel.swift */; };
+		5539976B1C56CAE63F7D6232 /* PreviewOutput.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA09933B373782FF1578E780 /* PreviewOutput.swift */; };
 		56607DE7DDE8A09D0C9B3BAF /* Agent.swift in Sources */ = {isa = PBXBuildFile; fileRef = 44AE85A24BAA458927745EE0 /* Agent.swift */; };
 		56A5D77848CFCAA4DAACA840 /* WelcomeScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B2117E3212C4368A5277BDB /* WelcomeScreen.swift */; };
 		56AE1726F8471568F695A260 /* CreatorAudioPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 144DD8CE4A0E2E8B96F5D1F8 /* CreatorAudioPanel.swift */; };
@@ -372,6 +374,7 @@
 		A59133B13CFFD26772556106 /* CreatorState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CreatorState.swift; sourceTree = "<group>"; };
 		A5F8EFE4FBF26E3A6D2682A5 /* MediaPlayback.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MediaPlayback.swift; sourceTree = "<group>"; };
 		A7B1A8E41A2541E2F848C5AE /* MediaPicture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MediaPicture.swift; sourceTree = "<group>"; };
+		AA09933B373782FF1578E780 /* PreviewOutput.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PreviewOutput.swift; sourceTree = "<group>"; };
 		AAE5CECE71C1B66235B043A0 /* Waveform.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Waveform.swift; sourceTree = "<group>"; };
 		ACC6630BA954B9CB2D040198 /* ThumbnailPicker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ThumbnailPicker.swift; sourceTree = "<group>"; };
 		AF19AD917F68EEB243CB6DB3 /* CompareCuts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CompareCuts.swift; sourceTree = "<group>"; };
@@ -515,6 +518,7 @@
 				CADE6DDB90BE42CDC1AC6136 /* PrecisionControls.swift */,
 				61894D25DF304D4090B1107F /* PrecisionEdit.swift */,
 				87383B65E4ACA18734224674 /* PrecisionSurface.swift */,
+				AA09933B373782FF1578E780 /* PreviewOutput.swift */,
 				405952813BD5A5422FBDCBF8 /* PrivacyReview.swift */,
 				C5FD1B611C461486352A4B76 /* ProjectActionPanel.swift */,
 				FA4C3CAFCCF18F886F415B27 /* ProjectBrowser.swift */,
@@ -792,6 +796,7 @@
 				5DE7BE3A95AFE7CEEF3FCC9E /* PrecisionControls.swift in Sources */,
 				44FE4245DF9FBF94F3D72DF6 /* PrecisionEdit.swift in Sources */,
 				EAC2ADC277B435FE4411F6E6 /* PrecisionSurface.swift in Sources */,
+				349678D2DDD2D513E8EA669E /* PreviewOutput.swift in Sources */,
 				711FB626AE18605EAA616CD1 /* PrivacyReview.swift in Sources */,
 				655AD54FE5DF0DC8DD7024AD /* ProjectActionPanel.swift in Sources */,
 				6A74E6283A7E59ABF15FEFCD /* ProjectBrowser.swift in Sources */,
@@ -922,6 +927,7 @@
 				A5A6C9E2BE8969B5982F3D1F /* PrecisionControls.swift in Sources */,
 				09C32A3E83753A14B39A42B3 /* PrecisionEdit.swift in Sources */,
 				1453365AD1CD9210F5AD0860 /* PrecisionSurface.swift in Sources */,
+				5539976B1C56CAE63F7D6232 /* PreviewOutput.swift in Sources */,
 				6C460E8C5AB61C24B7B382A2 /* PrivacyReview.swift in Sources */,
 				AC461C532BDC0616A5414EE7 /* ProjectActionPanel.swift in Sources */,
 				F5BC0F2DE4D58A186637ADAD /* ProjectBrowser.swift in Sources */,
@@ -1074,7 +1080,7 @@
 				CLANG_CXX_LANGUAGE_STANDARD = "c++20";
 				CODE_SIGN_ENTITLEMENTS = "Resources/EdiJoon-macOS.entitlements";
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 7;
+				CURRENT_PROJECT_VERSION = 8;
 				ENABLE_HARDENED_RUNTIME = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				HEADER_SEARCH_PATHS = "$(SRCROOT)/Sources/CutCore/include";
@@ -1245,7 +1251,7 @@
 				CLANG_CXX_LANGUAGE_STANDARD = "c++20";
 				CODE_SIGN_ENTITLEMENTS = "Resources/EdiJoon-macOS.entitlements";
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 7;
+				CURRENT_PROJECT_VERSION = 8;
 				ENABLE_HARDENED_RUNTIME = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				HEADER_SEARCH_PATHS = "$(SRCROOT)/Sources/CutCore/include";
