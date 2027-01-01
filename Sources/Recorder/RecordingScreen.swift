@@ -1,5 +1,5 @@
 import AVFoundation
-import ScreenCaptureKit
+@preconcurrency import ScreenCaptureKit
 
 @MainActor final class RecordingScreen: NSObject {
   private var destination: URL?
@@ -7,8 +7,10 @@ import ScreenCaptureKit
   private var output: SCRecordingOutput?
   private var stopRequested = false
   private var stoppedBySystem = false
+  private var stopError: Error?
+  private var finalization: Task<Void, Never>?
+  private var starting: CheckedContinuation<Void, Error>?
   private var completion: (@MainActor (Result<URL, Error>) -> Void)?
-  private var earlyResult: Result<URL, Error>?
 
   func start(
     to url: URL, display: UInt32, microphone: String?,
@@ -58,21 +60,32 @@ import ScreenCaptureKit
       self.output = output
       stream = source
       try Task.checkCancellation()
-      try await source.startCapture()
-      // The output can fail to open even though the stream started. In
-      // that case the caller should receive a single failed start reply.
-      if case .failure(let error) = earlyResult {
-        try? await source.stopCapture()
-        throw error
-      }
       self.completion = completion
-      if let earlyResult {
-        finish(earlyResult)
-      } else if stopRequested || Task.isCancelled {
-        stopCapture()
+      // A terminal output callback can arrive before the stream's start
+      // reply. Either path can settle the pending request, exactly once.
+      try await withCheckedThrowingContinuation { (reply: CheckedContinuation<Void, Error>) in
+        starting = reply
+        source.startCapture { [weak self, weak source] error in
+          Task { @MainActor in
+            guard let source else { return }
+            guard let self, self.stream === source else {
+              if error == nil { try? await source.stopCapture() }
+              return
+            }
+            guard let starting = self.starting else { return }
+            if let error {
+              self.finish(.failure(self.stopError ?? error))
+              return
+            }
+            self.starting = nil
+            starting.resume()
+            if self.stopRequested { self.stopCapture() }
+          }
+        }
       }
+      if Task.isCancelled, stream === source { stop() }
     } catch {
-      reset()
+      if destination == url { reset() }
       throw error
     }
   }
@@ -80,42 +93,57 @@ import ScreenCaptureKit
   func stop() {
     guard destination != nil, !stopRequested else { return }
     stopRequested = true
+    waitForOutput()
     // A request during startCapture must wait for the stream to be running.
-    if completion != nil { stopCapture() }
+    if starting == nil { stopCapture() }
   }
 
   private func stopCapture() {
     guard let stream, !stoppedBySystem else { return }
-    stopRequested = true
-    Task {
-      do {
-        try await stream.stopCapture()
-        // The output delegate signals when the MP4 has finished writing.
-      } catch {
-        if self.stream === stream && !stoppedBySystem { finish(.failure(error)) }
+    stream.stopCapture { [weak self, weak stream] error in
+      Task { @MainActor in
+        guard let self, let stream, self.stream === stream, let error else { return }
+        self.stopError = self.stopError ?? error
       }
     }
   }
 
+  // Stopping the stream and closing the MP4 are separate operations. Give
+  // the file delegate time to finish even if stopping the stream failed.
+  private func waitForOutput() {
+    guard let stream, finalization == nil else { return }
+    finalization = Task { [weak self, weak stream] in
+      // Finish before the editor's 30-second connection timeout.
+      do { try await Task.sleep(for: .seconds(25)) } catch { return }
+      guard let self, let stream, self.stream === stream else { return }
+      if !self.stoppedBySystem { Task { try? await stream.stopCapture() } }
+      self.finish(.failure(self.stopError ?? CocoaError(.fileWriteUnknown)))
+    }
+  }
+
   private func finish(_ result: Result<URL, Error>) {
-    // A delegate can fail before startCapture returns. Report that failure
-    // just once, even if startCapture itself also throws.
-    guard let completion else {
-      if earlyResult == nil { earlyResult = result }
+    guard let completion else { return }
+    let pending = starting
+    reset()
+    if let pending, case .failure(let error) = result {
+      pending.resume(throwing: error)
       return
     }
-    reset()
+    pending?.resume()
     completion(result)
   }
 
   private func reset() {
+    finalization?.cancel()
+    finalization = nil
+    stopError = nil
+    starting = nil
     stream = nil
     output = nil
     destination = nil
     stopRequested = false
     stoppedBySystem = false
     completion = nil
-    earlyResult = nil
   }
 }
 
@@ -130,23 +158,21 @@ extension RecordingScreen: SCStreamDelegate, SCRecordingOutputDelegate {
   nonisolated func recordingOutput(_ output: SCRecordingOutput, didFailWithError error: Error) {
     Task { @MainActor in
       guard self.output === output else { return }
-      let active = completion == nil ? nil : stream
+      let active = stopRequested ? nil : stream
       finish(.failure(error))
       try? await active?.stopCapture()
     }
   }
 
   nonisolated func stream(_ stream: SCStream, didStopWithError error: Error) {
-    // Stopping from the menu bar is a normal finish. The MP4 can still
-    // be flushing, so wait for the recording output delegate.
     Task { @MainActor in
       guard self.stream === stream else { return }
-      if (error as? SCStreamError)?.code == .userStopped {
-        stoppedBySystem = true
-        stopRequested = true
-      } else {
-        finish(.failure(error))
-      }
+      stoppedBySystem = true
+      stopRequested = true
+      // A menu bar stop is normal. Preserve other stream errors if the
+      // recording output never reports a definitive success or failure.
+      if (error as? SCStreamError)?.code != .userStopped { stopError = error }
+      waitForOutput()
     }
   }
 }

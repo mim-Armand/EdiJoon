@@ -1,13 +1,17 @@
 #if os(macOS)
   import AVFoundation
-  import IOSurface
   import SwiftUI
 
-  /// The editor can play audio but cannot open a microphone. Each explicit
-  /// capture session has its own private connection, including during preview.
+  /// macOS checks the responsible app's entitlements. Launch the signed
+  /// recorder independently, so playback never needs microphone capability.
   @MainActor final class MacRecorder {
-    private let connection: NSXPCConnection
-    private let events = Events()
+    private var channel: RecorderChannel?
+    private var pending: RecorderMessage?
+    private var reply: CheckedContinuation<RecorderMessage, Error>?
+    private static let sessions = NSHashTable<MacRecorder>(options: [
+      .weakMemory, .objectPointerPersonality,
+    ])
+    static var isCapturing: Bool { sessions.allObjects.contains { $0.take != nil } }
     private var take: (url: URL, completion: @MainActor (Result<URL, Error>) -> Void)?
     private var closing = false
     private var startingScreen = false
@@ -27,22 +31,58 @@
       }
     }
 
-    init(connection: NSXPCConnection = NSXPCConnection(serviceName: MacRecording.service)) {
-      self.connection = connection
-      events.owner = self
-      connection.remoteObjectInterface = NSXPCInterface(with: RecorderCommands.self)
-      connection.exportedInterface = NSXPCInterface(with: RecorderEvents.self)
-      connection.exportedObject = events
-      connection.interruptionHandler = { [weak connection] in connection?.invalidate() }
-      connection.invalidationHandler = { [weak self] in
-        Task { @MainActor in self?.interrupted() }
-      }
-      connection.resume()
+    init(channel: RecorderChannel? = nil) {
+      Self.sessions.add(self)
+      if let channel { attach(channel) }
     }
 
     deinit {
       timeout?.cancel()
-      connection.invalidate()
+      channel?.close()
+    }
+
+    private func connect() async throws {
+      guard channel == nil else { return }
+      let helper = Bundle.main.bundleURL.deletingLastPathComponent().appendingPathComponent(
+        "EdiJoon Recorder.app")
+      do {
+        try await Task.detached(priority: .userInitiated) {
+          try RecorderSocket.validateHelper(helper)
+        }.value
+      } catch {
+        throw Failure(
+          message: String(
+            localized:
+              "Keep EdiJoon and its matching signed EdiJoon Recorder in the same folder to record.")
+        )
+      }
+      try Task.checkCancellation()
+      guard !closing, timeout == nil else { throw CancellationError() }
+      let id = UUID()
+      let listener = try RecorderSocket.listen(id: id)
+      defer {
+        Darwin.close(listener)
+        RecorderSocket.remove(id: id)
+      }
+      let config = NSWorkspace.OpenConfiguration()
+      config.activates = false
+      config.addsToRecentItems = false
+      config.createsNewApplicationInstance = true
+      config.allowsRunningApplicationSubstitution = false
+      config.arguments = [id.uuidString, String(getpid())]
+      let app = try await NSWorkspace.shared.openApplication(at: helper, configuration: config)
+      let pid = app.processIdentifier
+      let socket = try await Task.detached(priority: .userInitiated) {
+        try RecorderSocket.accept(listener, from: helper, pid: pid)
+      }.value
+      attach(RecorderChannel(fd: socket))
+    }
+
+    private func attach(_ channel: RecorderChannel) {
+      self.channel = channel
+      channel.start(
+        receive: { [weak self] in self?.receive($0) },
+        disconnected: { [weak self] in self?.interrupted() })
     }
 
     static func hasData(_ file: URL) -> Bool {
@@ -57,7 +97,8 @@
     private func interrupted() {
       if !closing { previewLost?() }
       closing = true
-      // The pending start request receives its own error from NSXPC.
+      reply?.resume(throwing: Interrupted())
+      reply = nil
       guard !startingScreen, let take else { return }
       timeout?.cancel()
       self.take = nil
@@ -65,78 +106,94 @@
     }
 
     func inputs() async throws -> (status: AVAuthorizationStatus, devices: [String: String]) {
-      let result: (Int, [String: String]) = try await request { remote, reply in
-        remote.inputs { status, names in reply((status, names)) }
+      guard case .devices(let status, let devices) = try await request(.inputs) else {
+        throw Interrupted()
       }
-      return (AVAuthorizationStatus(rawValue: result.0) ?? .restricted, result.1)
+      return (AVAuthorizationStatus(rawValue: status) ?? .restricted, devices)
     }
 
-    static func requestMicrophone() async throws -> Bool {
-      let recorder = MacRecorder()
-      defer { recorder.connection.invalidate() }
-      return try await recorder.request { remote, reply in remote.microphoneAccess(reply: reply) }
+    func requestMicrophone() async throws -> Bool {
+      guard case .allowed(let granted) = try await request(.access) else { throw Interrupted() }
+      return granted
     }
 
-    private func request<T>(_ send: (RecorderCommands, @escaping (T) -> Void) -> Void) async throws
-      -> T
-    {
+    func screenPreview(display: UInt32) async throws -> CGImage {
+      guard case .image(let data) = try await request(.screenPreview(display)), let data,
+        let image = NSBitmapImageRep(data: data)?.cgImage
+      else {
+        throw Failure(
+          message: String(
+            localized:
+              "Allow EdiJoon Recorder in Privacy & Security → Screen & System Audio Recording to preview your display."
+          ))
+      }
+      return image
+    }
+
+    private func request(_ message: RecorderMessage) async throws -> RecorderMessage {
       try Task.checkCancellation()
+      guard !closing, pending == nil, started == nil else { throw Interrupted() }
+      pending = message
+      defer { pending = nil }
+      try await connect()
+      try Task.checkCancellation()
+      guard let channel, !closing, timeout == nil else { throw CancellationError() }
       return try await withTaskCancellationHandler {
-        try Task.checkCancellation()
-        return try await withCheckedThrowingContinuation { continuation in
-          let proxy = connection.remoteObjectProxyWithErrorHandler { _ in
-            continuation.resume(throwing: Interrupted())
-          }
-          guard let remote = proxy as? RecorderCommands else {
-            continuation.resume(throwing: CocoaError(.featureUnsupported))
-            return
-          }
-          send(remote) { continuation.resume(returning: $0) }
+        try await withCheckedThrowingContinuation { continuation in
+          reply = continuation
+          channel.send(message)
         }
       } onCancel: {
-        // Signal the service while its permission or display query is still
-        // suspended. A capture already finalizing keeps its completion path.
         Task { @MainActor in self.stop(close: true) }
       }
     }
 
     func prepare(camera: String) async throws {
-      let issue: String? = try await request { remote, reply in
-        remote.prepare(camera: camera, reply: reply)
+      guard case .prepared(let issue) = try await request(.prepare(camera)) else {
+        throw Interrupted()
       }
       if let issue {
         if issue == "cameraAccess" {
           throw Failure(
-            message: String(localized: "Allow access in Privacy & Security to use this input."))
+            message: String(
+              localized: "Allow EdiJoon Recorder in Privacy & Security → Camera to use this input.")
+          )
         }
         throw Failure(message: issue)
       }
     }
 
-    // Register completion before sending start, so a very short or interrupted
-    // take cannot finish before its owner has installed the callback.
     func start(
       to url: URL, microphone: RecordingMicrophone?,
+      started: @escaping @MainActor () -> Void = {},
       completion: @escaping @MainActor (Result<URL, Error>) -> Void
     ) {
-      begin(url, completion: completion) { remote, reply in
-        remote.recordCamera(to: url.path, microphone: microphone?.deviceID, reply: reply)
-      }
+      begin(url, .camera(url.path, microphone?.deviceID), started: started, completion: completion)
     }
 
     func screen(
       to url: URL, display: UInt32, microphone: RecordingMicrophone?,
       completion: @escaping @MainActor (Result<URL, Error>) -> Void
     ) async throws {
+      guard !closing, take == nil else { throw Interrupted() }
       startingScreen = true
       defer { startingScreen = false }
       take = (url, completion)
       do {
-        let issue: String? = try await request { remote, reply in
-          remote.recordScreen(
-            to: url.path, display: display, microphone: microphone?.deviceID, reply: reply)
+        guard
+          case .started(let issue) = try await request(
+            .screen(url.path, display, microphone?.deviceID))
+        else { throw Interrupted() }
+        if let issue {
+          if issue == "screenAccess" {
+            throw Failure(
+              message: String(
+                localized:
+                  "Allow EdiJoon Recorder in Privacy & Security → Screen & System Audio Recording, then try again."
+              ))
+          }
+          throw Failure(message: issue)
         }
-        if let issue { throw Failure(message: issue) }
         if closing && !Task.isCancelled { throw Interrupted() }
       } catch {
         take = nil
@@ -149,37 +206,54 @@
       started: @escaping @MainActor () -> Void = {},
       completion: @escaping @MainActor (Result<URL, Error>) -> Void
     ) {
-      begin(url, started: started, completion: completion) { remote, reply in
-        remote.recordVoice(to: url.path, monitor: monitor, limit: limit, reply: reply)
-      }
+      begin(url, .voice(url.path, monitor, limit), started: started, completion: completion)
     }
 
     private func begin(
-      _ url: URL, started: @escaping @MainActor () -> Void = {},
-      completion: @escaping @MainActor (Result<URL, Error>) -> Void,
-      send: (RecorderCommands, @escaping (String?) -> Void) -> Void
+      _ url: URL, _ message: RecorderMessage, started: @escaping @MainActor () -> Void,
+      completion: @escaping @MainActor (Result<URL, Error>) -> Void
     ) {
-      guard !closing, take == nil else {
-        completion(.failure(CocoaError(.userCancelled)))
+      // Camera preview and voiceover authorization already established
+      // the session. Never spawn another helper while starting a take.
+      guard !closing, pending == nil, take == nil, let channel else {
+        completion(.failure(Interrupted()))
         return
       }
       take = (url, completion)
-      let proxy = connection.remoteObjectProxyWithErrorHandler { [weak self] _ in
-        Task { @MainActor in self?.interrupted() }
-      }
-      guard let remote = proxy as? RecorderCommands else {
-        complete(url.path, problem: CocoaError(.featureUnsupported).localizedDescription)
-        return
-      }
-      send(remote) { [weak self] problem in
-        Task { @MainActor in
-          guard let self, self.take?.url == url else { return }
-          if let problem {
-            self.complete(url.path, problem: problem)
-          } else if self.timeout == nil {
-            started()
-          }
+      self.started = started
+      channel.send(message)
+    }
+
+    private var started: (@MainActor () -> Void)?
+    private func receive(_ event: RecorderMessage) {
+      switch event {
+      case .frame(let width, let height, let data):
+        defer { channel?.send(.ack) }
+        guard let preview,
+          let surface = RecorderFrame.unpack(width: width, height: height, data: data)
+        else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        preview.contents = surface
+        CATransaction.commit()
+      case .meter(let elapsed, let peak): level?(elapsed, peak)
+      case .finished(let path, let issue): complete(path, problem: issue)
+      case .previewLost:
+        previewLost?()
+        stop(close: true)
+      case .started(let issue) where started != nil:
+        let ready = started
+        started = nil
+        guard let take else { return }
+        if let issue { complete(take.url.path, problem: issue) } else if timeout == nil { ready?() }
+      default:
+        switch (pending, event) {
+        case (.inputs, .devices), (.access, .allowed), (.prepare, .prepared),
+          (.screenPreview, .image), (.screen, .started):
+          reply?.resume(returning: event)
+        default: return
         }
+        reply = nil
       }
     }
 
@@ -187,8 +261,9 @@
       guard let take, path == take.url.path else { return }
       timeout?.cancel()
       timeout = nil
+      started = nil
       self.take = nil
-      if closing { connection.invalidate() }
+      if closing { channel?.close() }
       if let problem {
         take.completion(.failure(Failure(message: problem)))
       } else {
@@ -199,37 +274,14 @@
     func stop(close: Bool = false) {
       guard !closing else { return }
       closing = close
-      (connection.remoteObjectProxy as? RecorderCommands)?.stop(close: close)
-      if close && take == nil { connection.invalidate() }
+      channel?.send(.stop(close))
+      if close && take == nil { channel?.close() }
       guard let url = take?.url, timeout == nil else { return }
-      // A disconnected output or wedged file delegate must not leave the
-      // panel in "saving" indefinitely. Preserve any bytes already written.
       timeout = Task { [weak self] in
         do { try await Task.sleep(for: .seconds(30)) } catch { return }
         guard let self, self.take?.url == url else { return }
-        self.connection.invalidate()
+        self.channel?.close()
         self.interrupted()
-      }
-    }
-
-    private final class Events: NSObject, RecorderEvents {
-      @MainActor weak var owner: MacRecorder?
-
-      func frame(_ surface: IOSurface, reply: @escaping () -> Void) {
-        Task { @MainActor in
-          defer { reply() }
-          guard let layer = owner?.preview else { return }
-          CATransaction.begin()
-          CATransaction.setDisableActions(true)
-          layer.contents = surface
-          CATransaction.commit()
-        }
-      }
-      func meter(_ seconds: Double, peak: Float) {
-        Task { @MainActor in owner?.level?(seconds, peak) }
-      }
-      func finished(_ path: String, problem: String?) {
-        Task { @MainActor in owner?.complete(path, problem: problem) }
       }
     }
   }

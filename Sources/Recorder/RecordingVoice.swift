@@ -14,17 +14,17 @@ private final class VoiceTakeWriter: Sendable {
   private let storage: Mutex<State>
   init(file: AVAudioFile) { storage = Mutex(State(file: file)) }
 
-  func install(on input: AVAudioInputNode, format: AVAudioFormat) {
+  func install(on input: AVAudioInputNode, bufferSize: AVAudioFrameCount) {
     // The input is already connected to the mixer in its hardware format.
-    let frames = AVAudioFrameCount((format.sampleRate * 0.1).rounded())
-    input.installTap(onBus: 0, bufferSize: frames, format: nil) { [self] buffer, _ in
+    input.installTap(onBus: 0, bufferSize: bufferSize, format: nil) { [self] buffer, _ in
       accept(buffer)
     }
   }
 
   private func accept(_ buffer: AVAudioPCMBuffer) {
+    guard buffer.frameLength > 0 else { return }
     var peak: Float = 0
-    if let channels = buffer.floatChannelData, buffer.frameLength > 0 {
+    if let channels = buffer.floatChannelData {
       for i in 0..<Int(buffer.format.channelCount) {
         var sample: Float = 0
         let data = buffer.format.isInterleaved ? channels[0].advanced(by: i) : channels[i]
@@ -74,15 +74,23 @@ private final class VoiceTakeWriter: Sendable {
     }
     let engine = AVAudioEngine()
     let input = engine.inputNode
+    let hardware = input.inputFormat(forBus: 0)
+    guard
+      let bufferSize = MacRecording.voiceBufferSize(
+        sampleRate: hardware.sampleRate, channels: hardware.channelCount)
+    else { throw CocoaError(.fileReadUnknown) }
+    // Input nodes cannot convert formats. Reject a route change between
+    // these reads before connecting a stale format to the engine.
     let format = input.outputFormat(forBus: 0)
-    guard format.sampleRate > 0, format.channelCount > 0 else { throw CocoaError(.fileReadUnknown) }
+    guard format.sampleRate == hardware.sampleRate, format.channelCount == hardware.channelCount
+    else { throw CocoaError(.fileReadUnknown) }
     let file = try AVAudioFile(
       forWriting: url, settings: format.settings, commonFormat: format.commonFormat,
       interleaved: format.isInterleaved)
     let writer = VoiceTakeWriter(file: file)
     engine.connect(input, to: engine.mainMixerNode, format: format)
     engine.mainMixerNode.outputVolume = monitor ? 0.5 : 0
-    writer.install(on: input, format: format)
+    writer.install(on: input, bufferSize: bufferSize)
     self.writer = writer
     self.engine = engine
     destination = url
@@ -103,14 +111,17 @@ private final class VoiceTakeWriter: Sendable {
       }
     }
     sampling = Task { [weak self] in
+      var progress = MacRecording.VoiceProgress()
       while !Task.isCancelled {
         do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
         guard let self, self.writer === writer else { return }
         let reading = writer.read()
         let elapsed = Double(reading.frames) / format.sampleRate
         level(elapsed, reading.peak)
-        if reading.failed || !engine.isRunning || elapsed >= limit - 0.15 {
-          self.stop(interrupted: !engine.isRunning || reading.failed)
+        let interrupted =
+          reading.failed || !engine.isRunning || progress.isStalled(frames: reading.frames)
+        if interrupted || elapsed >= limit - 0.15 {
+          self.stop(interrupted: interrupted)
           return
         }
       }

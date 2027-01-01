@@ -2,9 +2,7 @@ import AVFoundation
 import Darwin
 import SwiftUI
 
-#if os(macOS)
-  import ScreenCaptureKit
-#else
+#if os(iOS)
   import ReplayKit
 #endif
 
@@ -38,17 +36,23 @@ struct CaptureStopBadge: View {
 }
 
 private enum CaptureFailure: LocalizedError {
-  case access, microphone, combinedCamera, unavailable, interrupted, changed
+  case access, microphone, combinedCamera, unavailable, interrupted, changed, missingAudio
   var errorDescription: String? {
     switch self {
     case .access: String(localized: "Allow access in Privacy & Security to use this input.")
     case .microphone:
       String(
-        localized: "Allow microphone access for EdiJoon in Privacy & Security to record a take.")
+        localized:
+          "Allow microphone access for EdiJoon Recorder in Privacy & Security to record a take.")
     case .combinedCamera:
       String(
         localized:
           "This camera cannot preview video separately from its microphone. Choose a different camera."
+      )
+    case .missingAudio:
+      String(
+        localized:
+          "The microphone track is missing. You can still add the video under Takes waiting to be added."
       )
     case .changed:
       String(localized: "Project changed. Open Record to library to recover this take.")
@@ -67,12 +71,18 @@ struct RecordingMicrophone: Sendable {
   private init(_ deviceID: String) { self.deviceID = deviceID }
 
   #if os(macOS)
+    @MainActor static func authorize(_ selection: String?, using session: MacRecorder) async throws
+      -> Self?
+    {
+      try await authorize(
+        selection, status: { try await session.inputs().status },
+        request: { try await session.requestMicrophone() })
+    }
+
     @MainActor static func authorize(
       _ selection: String?,
-      status: () async throws -> AVAuthorizationStatus = {
-        try await MacRecorder().inputs().status
-      },
-      request: @MainActor () async throws -> Bool = { try await MacRecorder.requestMicrophone() }
+      status: () async throws -> AVAuthorizationStatus,
+      request: @MainActor () async throws -> Bool
     ) async throws -> Self? {
       try Task.checkCancellation()
       guard let selection else { return nil }
@@ -191,21 +201,34 @@ struct PendingTakeManifest {
     files = manifest.read()
   }
 
-  func discardFailed(_ url: URL, error: Error? = nil) {
+  // Run synchronously in the completion callback, before macOS can
+  // process Quit or the editor can move to another document.
+  func preserve(_ url: URL) {
+    guard !files.contains(url) else { return }
+    files.append(url)
+    try? manifest.save(files)
+  }
+
+  func dismiss(_ file: URL) throws {
+    guard !importing.contains(file) else { throw CaptureFailure.unavailable }
+    let remaining = files.filter { $0 != file }
+    try manifest.save(remaining)
+    files = remaining
+  }
+
+  func discardFailed(_ url: URL) {
     guard !files.contains(url), !importing.contains(url) else { return }
     #if os(macOS)
-      // A failed XPC connection cannot tell us whether the file was finalized.
-      // Journal an existing take for recovery instead of deleting it.
-      if error is MacRecorder.Interrupted && MacRecorder.hasData(url) {
-        files.append(url)
-        try? manifest.save(files)
+      // File output may have finished even if the stream or connection failed.
+      if MacRecorder.hasData(url) {
+        preserve(url)
         return
       }
     #endif
     manifest.discardFailed(url)
   }
 
-  func add(_ url: URL, studio: Studio?, project: UUID?) async throws {
+  func add(_ url: URL, studio: Studio?, project: UUID?, expectingAudio: Bool = false) async throws {
     guard importing.insert(url).inserted else { throw CaptureFailure.unavailable }
     defer { importing.remove(url) }
     // The recorder has finalized its container. Journal it before the first
@@ -213,6 +236,9 @@ struct PendingTakeManifest {
     if !files.contains(url) { files.append(url) }
     try manifest.save(files)
     let media = try await MediaSource.open(url)
+    if expectingAudio && !media.hasAudio {
+      throw CaptureFailure.missingAudio
+    }
     guard let studio, studio.projectID == project else { throw CaptureFailure.changed }
     try studio.addMedia([media], toLibraryOnly: true)
     files.removeAll { $0 == url }
@@ -268,9 +294,9 @@ private enum MediaInputs {
   private(set) weak var owner: Studio?
   private var project: UUID?
   private var url: URL?
+  private(set) var includesMicrophone = false
   #if os(macOS)
     private var recorder: MacRecorder?
-    private(set) var includesMicrophone = false
   #endif
 
   func begin(studio: Studio, microphone: String?, display: UInt32) async throws {
@@ -283,17 +309,19 @@ private enum MediaInputs {
     url = destination
     do {
       #if os(macOS)
-        let input = try await RecordingMicrophone.authorize(microphone)
+        let session = MacRecorder()
+        let input = try await RecordingMicrophone.authorize(microphone, using: session)
         try Task.checkCancellation()
         guard studio.projectID == project else { throw CancellationError() }
-        let session = MacRecorder()
         recorder = session
         includesMicrophone = input != nil
         try await session.screen(to: destination, display: display, microphone: input) {
           [weak self] result in
           guard let self, self.url == destination else { return }
           switch result {
-          case .success(let file): Task { await self.finished(file) }
+          case .success(let file):
+            PendingTakes.shared.preserve(file)
+            Task { await self.finished(file) }
           case .failure(let error): self.fail(error)
           }
         }
@@ -316,7 +344,7 @@ private enum MediaInputs {
         if Task.isCancelled || studio.projectID != project { stop() }
       }
     } catch {
-      PendingTakes.shared.discardFailed(destination, error: error)
+      PendingTakes.shared.discardFailed(destination)
       reset()
       throw error
     }
@@ -344,7 +372,8 @@ private enum MediaInputs {
     guard file == url else { return }
     finishing = true
     do {
-      try await PendingTakes.shared.add(file, studio: owner, project: project)
+      try await PendingTakes.shared.add(
+        file, studio: owner, project: project, expectingAudio: includesMicrophone)
       message = String(localized: "Screen recording saved in Media library.")
       reset()
     } catch {
@@ -355,7 +384,7 @@ private enum MediaInputs {
     }
   }
   private func fail(_ error: Error) {
-    if let url { PendingTakes.shared.discardFailed(url, error: error) }
+    if let url { PendingTakes.shared.discardFailed(url) }
     message = error.localizedDescription
     reset()
   }
@@ -520,6 +549,7 @@ struct MediaCapturePanel: View {
   @State private var feed: CameraFeed?
   @State private var preparing: Task<Void, Never>?
   @State private var recording = false
+  @State private var startingCamera = false
   @State private var saving = false
   @State private var message = ""
   @State private var display: UInt32 = 0
@@ -581,6 +611,14 @@ struct MediaCapturePanel: View {
             } label: {
               Label("Add \(file.lastPathComponent)", systemImage: "plus.circle")
             }
+            #if os(macOS)
+              HStack {
+                Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([file]) }
+                Button("Dismiss and keep file") {
+                  do { try inbox.dismiss(file) } catch { message = error.localizedDescription }
+                }
+              }.buttonStyle(.borderless)
+            #endif
           }
         }
       }
@@ -690,6 +728,9 @@ struct MediaCapturePanel: View {
             .accessibilityLabel("Camera preview")
         #endif
         if recording {
+          if startingCamera && !saving {
+            ProgressView("Starting camera…").controlSize(.small)
+          }
           Button("Stop and save", systemImage: "stop.circle.fill") {
             saving = true
             feed.stop()
@@ -751,19 +792,7 @@ struct MediaCapturePanel: View {
           preparing = Task {
             defer { preparing = nil }
             do {
-              let content = try await SCShareableContent.excludingDesktopWindows(
-                false, onScreenWindowsOnly: true)
-              guard let target = content.displays.first(where: { $0.displayID == display }) else {
-                throw CaptureFailure.unavailable
-              }
-              let config = SCStreamConfiguration()
-              config.capturesAudio = false
-              config.captureMicrophone = false
-              config.width = 720
-              config.height = 720 * target.height / max(1, target.width)
-              preview = try await SCScreenshotManager.captureImage(
-                contentFilter: SCContentFilter(display: target, excludingWindows: []),
-                configuration: config)
+              preview = try await MacRecorder().screenPreview(display: display)
             } catch { message = error.localizedDescription }
           }
         }.disabled(screen.recording || preparing != nil).onChange(of: display) { preview = nil }
@@ -785,7 +814,9 @@ struct MediaCapturePanel: View {
               try await screen.begin(
                 studio: studio, microphone: microphoneEnabled ? mic : nil, display: display)
               #if os(macOS)
-                if !Task.isCancelled { await updateMicrophoneOptions() }
+                if !Task.isCancelled && microphoneStatus != .authorized {
+                  await updateMicrophoneOptions()
+                }
               #endif
             } catch { message = error.localizedDescription }
           }
@@ -808,11 +839,13 @@ struct MediaCapturePanel: View {
       preparing = Task {
         defer { preparing = nil }
         do {
-          let microphone = try await RecordingMicrophone.authorize(selection)
+          let microphone = try await RecordingMicrophone.authorize(selection, using: feed)
           try Task.checkCancellation()
           guard self.feed === feed, project == studio.projectID else { return }
           startRecording(feed, microphone: microphone)
-          if microphone != nil { await updateMicrophoneOptions() }
+          if microphone != nil && microphoneStatus != .authorized {
+            await updateMicrophoneOptions()
+          }
         } catch is CancellationError {
         } catch {
           message = error.localizedDescription
@@ -831,20 +864,35 @@ struct MediaCapturePanel: View {
       recording = true
       message = ""
       // Keep the connection alive while a dismissed panel finishes its file.
-      feed.start(to: file, microphone: microphone) { [feed] result in
+      #if os(macOS)
+        startingCamera = true
+      #endif
+      let completed: @MainActor (Result<URL, Error>) -> Void = { [feed] result in
         _ = feed
+        switch result {
+        case .success(let url): inbox.preserve(url)
+        case .failure: inbox.discardFailed(file)
+        }
         Task { @MainActor in
           defer {
             recording = false
+            startingCamera = false
             saving = false
           }
           do {
-            if case .failure(let error) = result { inbox.discardFailed(file, error: error) }
-            try await inbox.add(result.get(), studio: studio, project: project)
+            try await inbox.add(
+              result.get(), studio: studio, project: project, expectingAudio: microphone != nil)
             message = String(localized: "Camera recording saved in Media library.")
           } catch { message = error.localizedDescription }
         }
       }
+      #if os(macOS)
+        feed.start(
+          to: file, microphone: microphone, started: { startingCamera = false },
+          completion: completed)
+      #else
+        feed.start(to: file, microphone: microphone, completion: completed)
+      #endif
     } catch {
       message = error.localizedDescription
       recording = false

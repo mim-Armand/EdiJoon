@@ -108,6 +108,7 @@ private enum VoiceoverFailure: LocalizedError {
   @Published var problem: String?
   @Published var playing = false
   #if os(macOS)
+    @Published private(set) var recoveredFile: URL?
     private var recorder: MacRecorder?
     private var discardPending = false
   #else
@@ -130,11 +131,15 @@ private enum VoiceoverFailure: LocalizedError {
       }
     #endif
     problem = nil
+    #if os(macOS)
+      recoveredFile = nil
+    #endif
     countdown = 3
     work = Task { [self] in
       do {
         #if os(macOS)
-          _ = try await RecordingMicrophone.authorize("")
+          let session = MacRecorder()
+          _ = try await RecordingMicrophone.authorize("", using: session)
         #else
           guard await AVCaptureDevice.requestAccess(for: .audio) else {
             countdown = nil
@@ -200,7 +205,6 @@ private enum VoiceoverFailure: LocalizedError {
           }
         #else
           let file = try CreatorFiles.newFile(ext: "caf", stem: "Voiceover")
-          let session = MacRecorder()
           recorder = session
           discardPending = false
           session.level = { [weak self] elapsed, level in
@@ -224,8 +228,17 @@ private enum VoiceoverFailure: LocalizedError {
             } else {
               do { url = try result.get() } catch {
                 if MacRecorder.hasData(file) {
-                  url = file
-                  problem = VoiceoverFailure.write.localizedDescription
+                  if let frames = try? AVAudioFile(forReading: file).length, frames > 0 {
+                    url = file
+                    problem = VoiceoverFailure.write.localizedDescription
+                  } else {
+                    // Leave partial bytes untouched if the file could not be finalized.
+                    recoveredFile = file
+                    problem = String(
+                      localized:
+                        "The interrupted voiceover could not be opened. Its file was kept for recovery."
+                    )
+                  }
                 } else {
                   try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
                   problem = error.localizedDescription
@@ -236,6 +249,7 @@ private enum VoiceoverFailure: LocalizedError {
         #endif
       } catch is CancellationError {
       } catch {
+        guard !Task.isCancelled else { return }
         discard()
         problem = error.localizedDescription
       }
@@ -389,6 +403,13 @@ struct VoiceoverPanel: View {
           Button("Discard and retake", role: .destructive) { confirm = true }.disabled(take.saving)
         }
         if let problem = take.problem { Text(problem).foregroundStyle(.orange) }
+        #if os(macOS)
+          if let file = take.recoveredFile {
+            Button("Show interrupted take in Finder") {
+              NSWorkspace.shared.activateFileViewerSelecting([file])
+            }
+          }
+        #endif
       } footer: {
         if !available {
           Text(
