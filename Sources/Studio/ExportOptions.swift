@@ -136,7 +136,7 @@ struct ExportCheck: Equatable, Sendable {
 
   // A marked range can include a stale render through a transition even
   // when the scene itself is just outside the selection.
-  private static func needsRefresh(
+  static func needsRefresh(
     _ clips: [Clip], frames: Range<Int>, picture: Bool, sound: Bool
   ) -> Bool {
     guard clips.contains(where: \.staleScene) else { return false }

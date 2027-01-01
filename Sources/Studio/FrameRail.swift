@@ -373,12 +373,39 @@ struct AudioDrawing {
       if let media = shot.clip.media {
         guard let envelope = media.waveform.envelope else { continue }
         if edges.isEmpty { edges = Self.columnTimes(map, count: count) }
-        let start = shot.clip.sourceStart
-        let end = min(media.duration, start + shot.clip.duration)
+        let audio = shot.clip.audio
+        let start = shot.clip.sourceStart - audio.delaySeconds
+        let lower = max(start, media.audioSeconds.lowerBound, audio.precision?.lower ?? 0)
+        let end = start + shot.clip.duration
+        let upper = min(end, media.audioSeconds.upperBound, audio.precision?.upper ?? 86400)
+        guard lower < upper else { continue }
         let offset = start - Double(shot.start) / map.rate.fps
+        // Find the first visible mute once, then sweep the sorted spans
+        // alongside the columns. A wide bar may contain several audible parts.
+        let muted = audio.redactedRanges
+        let visible = max(lower, edges[columns.lowerBound] + offset)
+        var cursor = 0
+        var high = muted.count
+        while cursor < high {
+          let mid = (cursor + high) / 2
+          if muted[mid].upperBound <= visible { cursor = mid + 1 } else { high = mid }
+        }
         for i in columns {
-          let peak = envelope.peak(
-            from: max(start, edges[i] + offset), to: min(end, edges[i + 1] + offset))
+          var from = max(lower, edges[i] + offset)
+          let to = min(upper, edges[i + 1] + offset)
+          // Ignore sub-nanosecond residue at shared frame/sample edges.
+          guard to - from > 1e-9 else { continue }
+          var peak = 0.0
+          while cursor < muted.count, muted[cursor].lowerBound < to {
+            let mute = muted[cursor]
+            if mute.lowerBound - from > 1e-9 {
+              peak = max(peak, envelope.peak(from: from, to: mute.lowerBound))
+            }
+            from = max(from, mute.upperBound)
+            if from > to { break }
+            cursor += 1
+          }
+          if to - from > 1e-9 { peak = max(peak, envelope.peak(from: from, to: to)) }
           add(peak * shot.clip.mixGain, at: i, mixed: mixed)
         }
         continue

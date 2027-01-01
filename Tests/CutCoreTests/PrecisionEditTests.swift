@@ -3,24 +3,49 @@ import Testing
 
 @testable import StudioApp
 
-@Test func rippleClearsDissolvesAtTheEditedJoinOnEitherSide() async throws {
+@Test func rippleClearsCrossfadesAndDissolvesAtTheEditedJoinOnEitherSide() async throws {
   let studio = Studio(independent: true, empty: true)
   try studio.importMedia([try await MediaFixtures.movie()])
   studio.seek(1)
   studio.split()
   let picture = PictureSettings(scale: 1.2, transition: .dissolve, transitionFrames: 6)
   try #require(studio.setPicture(picture, index: 0))
+  try #require(studio.setFade(id: studio.clips[0].id, kind: .crossfade, frames: 6))
   for allLayers in [false, true] {
-    for (index, frames) in [(0, 25..<30), (1, 30..<35)] {
+    for (index, frames) in [(0, 24..<30), (1, 30..<36)] {
       let range = try #require(
         ClipRange(index: index, frames: frames, kind: .video, studio: studio))
       try #require(studio.ripple(range, allLayers: allLayers))
       #expect(studio.clips[0].picture.transition == .cut)
       #expect(studio.clips[0].picture.scale == 1.2)
+      #expect(studio.clips[0].crossfade == 0)
       studio.undo()
       #expect(studio.clips[0].picture == picture)
+      #expect(studio.clips[0].crossfade == 6)
     }
   }
+}
+
+@Test func allTrackRippleRetainsCuesAndMarkersBeyondTheLastShot() async throws {
+  let studio = Studio(independent: true, empty: true)
+  try studio.importMedia([try await MediaFixtures.movie()])
+  var state = studio.editing
+  state.overlays = [
+    TextOverlay.make(.caption, from: 50, to: 80, text: "Across the end"),
+    TextOverlay.make(.caption, from: 85, to: 90, text: "Later"),
+  ]
+  state.notes = [EditNote(kind: .timeline, title: "Next", detail: "", frame: 99)]
+  state.items[studio.clips[0].id] = ClipOptions(
+    picture: PictureSettings(transition: .fade, transitionFrames: 4))
+  try #require(studio.setState(state))
+  let range = try #require(ClipRange(index: 0, frames: 5..<10, kind: .video, studio: studio))
+  try #require(studio.ripple(range, allLayers: true))
+  #expect(studio.lookup.end == 55)
+  #expect(studio.overlays.map { $0.start..<$0.end } == [45..<75, 80..<85])
+  #expect(studio.orderedNotes.map(\.frame) == [94])
+  #expect(studio.clips.last?.picture.transition == .fade)
+  studio.undo()
+  #expect(studio.editing == state)
 }
 
 @Test func rippleAndTranscriptKeepTheUnchangedCrossfadeAfterASplit() async throws {

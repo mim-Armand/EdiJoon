@@ -138,6 +138,7 @@ struct EditingTools: View {
   @State private var searching = false
   @State private var query = ""
   @FocusState private var searchFocused: Bool
+  @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
   private let accent = TimelineDesign.tandem.focus
 
   private var results: [StudioTool] {
@@ -152,6 +153,7 @@ struct EditingTools: View {
       Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
       TextField("Search by task", text: $query)
         .textFieldStyle(.plain).focused($searchFocused)
+        .accessibilityIdentifier("toolSearch")
         .autocorrectionDisabled()
         .onSubmit {
           let matches = results
@@ -161,17 +163,36 @@ struct EditingTools: View {
           }
         }
       if !query.isEmpty {
-        Button("Clear search", systemImage: "xmark.circle.fill") {
+        Button {
           query = ""
           searchFocused = true
-        }.buttonStyle(.plain).labelStyle(.iconOnly).frame(minWidth: 36, minHeight: 40)
+        } label: {
+          Image(systemName: "xmark.circle.fill").frame(width: 44, height: 44).contentShape(.rect)
+        }.buttonStyle(.plain).accessibilityLabel("Clear search")
       }
     }
     .padding(.horizontal, 12).frame(minHeight: 44)
     .background(.white.opacity(0.08), in: .rect(cornerRadius: 12))
     .padding(.horizontal, 18).padding(.vertical, 6)
     .background(.regularMaterial)
-    .onAppear { searchFocused = true }
+    .defaultFocus($searchFocused, true)
+    .task {
+      // Let the replacement scroll view install its text field before
+      // requesting first responder on macOS.
+      await Task.yield()
+      if !Task.isCancelled && path.isEmpty { searchFocused = true }
+    }
+    .task(id: query) {
+      guard voiceOver, !query.isEmpty else { return }
+      do { try await Task.sleep(for: .milliseconds(450)) } catch { return }
+      guard searchFocused, path.isEmpty else { return }
+      let matches = results
+      let message =
+        matches.isEmpty
+        ? String(localized: "No matching tools")
+        : String(localized: "Matching tools: \(matches.count)")
+      AccessibilityNotification.Announcement(message).post()
+    }
   }
 
   var body: some View {
@@ -211,6 +232,9 @@ struct EditingTools: View {
           let items = results
           if items.isEmpty {
             ContentUnavailableView("No matching tools", systemImage: "magnifyingglass")
+          } else if searching, studio.clips.isEmpty, items.allSatisfy(\.needsClips) {
+            Label("Add a clip to the timeline to use these tools.", systemImage: "film")
+              .font(.subheadline).foregroundStyle(.secondary)
           }
           LazyVGrid(
             columns: [

@@ -207,7 +207,11 @@ extension StudioTool {
         "Green screen", "Chroma key", "Blur", "HDR", "HLG", "Waveform", "Vectorscope",
         "RGB parade", "Color management", "Frame blending", "Cube", "Lookup table",
       ]
-    case .buses: commands = ["Dialogue", "Music", "Effects", "Sample timing", "WAV", "Audio stems"]
+    case .buses:
+      commands = [
+        "Dialogue", "Music", "Effects", "Sample timing", "Precision audio", "Queue WAV stems",
+        "Audio stems",
+      ]
     case .transcript: commands = ["Speech", "Captions", "Room tone"]
     case .selects: commands = ["Selects", "Favorite takes", "Transcript"]
     case .privacy: commands = ["Redaction", "Blur faces", "Mute speech", "Sensitive information"]

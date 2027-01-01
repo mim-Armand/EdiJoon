@@ -275,7 +275,6 @@ struct ImportBatch: Sendable {
 }
 
 @MainActor final class MediaImport: ObservableObject {
-  @Published var choosing = false
   @Published private(set) var total = 0
   @Published private(set) var completed = 0
   @Published var problem: String?

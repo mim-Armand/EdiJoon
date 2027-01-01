@@ -3,6 +3,76 @@ import Testing
 
 @testable import StudioApp
 
+@Test @MainActor func fileSelectionCannotBeDeliveredToANewProjectOrNewPicker() throws {
+  let studio = Studio(independent: true)
+  let projects = ProjectWorkspace()
+  projects.choose(.media, for: studio, libraryOnly: true)
+  let old = try #require(projects.fileRequest)
+  try #require(studio.startEmptyProject())
+  #expect(projects.finishPicker(old, for: studio) == nil)
+  #expect(!projects.choosingFile)
+  projects.choose(.replacement(6), for: studio)
+  let replacement = try #require(projects.fileRequest)
+  projects.choosingFile = false
+  projects.choose(.media, for: studio, libraryOnly: true)
+  let current = try #require(projects.fileRequest)
+  #expect(projects.finishPicker(replacement, for: studio) == nil)
+  #expect(projects.choosingFile)
+  projects.choosingFile = false
+  #expect(projects.finishPicker(current, for: studio)?.libraryOnly == true)
+  #expect(projects.finishPicker(current, for: studio) == nil)
+}
+
+@Test func foldedAudioPicksTheContributorAfterSampleTrimAndRedaction() async throws {
+  let source = try await MediaFixtures.audio()
+  let base = Clip(
+    id: 1, art: 8, title: "Base", duration: 1, gain: 1,
+    sourceFrames: source.frames, media: source)
+  var upper = base
+  upper.id = 2
+  upper.layer = 3
+  upper.audio.precision = SampleTiming(delay: 4800, lower: 0.2, upper: 0.7)
+  let muted = upper.audio.redact(0.4..<0.5)
+  try #require(muted)
+  let clips = [base, upper]
+  let lookup = TimelineIndex(clips)
+  for frame in 0..<30 {
+    let mixed = TrackRow(kind: .audio, layer: nil)
+    let audible = (9..<24).contains(frame) && !(15..<18).contains(frame)
+    #expect(lookup.target(mixed, at: frame, in: clips) == (audible ? 1 : 0))
+    #expect(lookup.target(TrackRow(kind: .audio, layer: 3), at: frame, in: clips) == 1)
+  }
+  upper.audio.precision = SampleTiming(lower: 0.21, upper: 0.49)
+  upper.audio.redact(0.21..<0.30)
+  #expect(!upper.audible(at: 6))
+  #expect(upper.audible(at: 9))
+  #expect(!upper.audible(at: 14))
+  upper.audio.precision?.lower = 0.205
+  #expect(upper.audible(at: 6))
+}
+
+@Test func groupedPlacementsRespectOtherTracksAfterUndoAndRelocking() throws {
+  let studio = Studio(motion: true, independent: true)
+  try #require(studio.addTrack(.linked, name: "Third"))
+  let clip = studio.clips[0]
+  let partner = studio.clips[1].id
+  let ids = Set([clip.id, partner])
+  try #require(studio.scene(.group, ids: ids))
+  let before = studio.clips
+  #expect(studio.canPlace(id: clip.id, layer: 2, at: 0))
+  #expect(!studio.canPlace(id: clip.id, layer: 2, at: 1))
+  try #require(studio.place(id: clip.id, layer: 2, at: 0))
+  #expect(studio.clips.first(where: { $0.id == partner })?.layer == 1)
+  studio.undo()
+  #expect(studio.clips == before)
+  var track = studio.editing.tracks[0]
+  track.locked = true
+  try #require(studio.updateTrack(track))
+  #expect(!studio.canPlace(id: clip.id, layer: 2, at: 0))
+  studio.undo()
+  #expect(studio.canPlace(id: clip.id, layer: 2, at: 0))
+}
+
 @Test func commandSearchCoversAllToolGroupsAndIgnoresExtraSpaces() {
   let tools = StudioTool.basic + StudioTool.creator + StudioTool.specialist
   #expect(tools == Array(StudioTool.allCases.dropFirst()))

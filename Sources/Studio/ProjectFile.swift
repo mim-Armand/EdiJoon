@@ -269,15 +269,19 @@ enum ProjectFile {
     /// Use the last edit boundary across all tracks, including gaps and audio tails.
     var frameCount: Int { clips.reduce(0) { max($0, $1.position + $1.frames) } }
 
+    func recording(_ source: Int) throws -> Reference {
+      guard (firstSource..<(firstSource + media.count)).contains(source) else {
+        throw Failure.invalid
+      }
+      return media[source - firstSource]
+    }
+
     private func length(of source: Int) throws -> Int {
       if media.isEmpty {
         guard Studio.reel.indices.contains(source) else { throw Failure.invalid }
         return Int(ceil(5 * (format?.rate ?? .standard).fps - 1e-7))
       }
-      guard (firstSource..<(firstSource + media.count)).contains(source) else {
-        throw Failure.invalid
-      }
-      return Int(media[source - firstSource].frames)
+      return Int(try recording(source).frames)
     }
 
     /// Validate the entire edit before opening referenced files or handing
@@ -387,8 +391,8 @@ enum ProjectFile {
         var options = EditingState()
         cut.fill(&options)
         for c in cut.clips {
-          guard !media.isEmpty, used.contains(c.art) else { throw Failure.invalid }
-          let file = media[c.art - firstSource]
+          guard used.contains(c.art) else { throw Failure.invalid }
+          let file = try recording(c.art)
           let available =
             file.still == true
             ? clock.frameLimit
@@ -956,7 +960,7 @@ enum ProjectFile {
       let clock = cut.format?.rate ?? .standard
       for part in cut.clips {
         let end = part.offset + part.length
-        let asset = archive.media[part.art - firstSource].assetID
+        let asset = try archive.recording(part.art).assetID
         let source = asset.flatMap { canonical[$0] } ?? part.art
         if end > (requirements[source]?[clock] ?? 0) {
           requirements[source, default: [:]][clock] = end

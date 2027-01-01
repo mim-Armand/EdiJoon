@@ -152,7 +152,6 @@ struct ProjectDialogs: ViewModifier {
   @ObservedObject var workspace: ProjectWorkspace
   let studio: Studio
   let skim: Skimmer
-  let importer: MediaImport
   @State private var exportRequest: ExportRequest?
   @State private var copyName: String?
   @State private var selectedProject: ProjectWorkspace.Switch?
@@ -231,8 +230,7 @@ struct ProjectDialogs: ViewModifier {
         }
         Button("Locate…") {
           DispatchQueue.main.async {
-            workspace.picker = .replacement(missing.id)
-            importer.choosing = true
+            workspace.choose(.replacement(missing.id), for: studio)
           }
         }
       } message: { missing in

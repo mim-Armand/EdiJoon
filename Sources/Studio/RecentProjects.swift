@@ -136,6 +136,9 @@ import Foundation
   private var sequence = 0
   private var clearedThrough = 0
   private var rank: [UUID: Int] = [:]
+  // Drafts outlive the bounded Recents list. Track their saved pixels
+  // independently of display rank and the package directory's timestamp.
+  private var draftCovers: [String: Int] = [:]
 
   init(defaults: UserDefaults = .standard) {
     self.defaults = defaults
@@ -152,6 +155,8 @@ import Foundation
   func record(_ url: URL, draft: Bool = false) async {
     sequence += 1
     let ticket = sequence
+    if draft { draftCovers[url.standardizedFileURL.path] = ticket }
+    defer { if draft { draftRevision &+= 1 } }
     let before = entries
     guard var item = await Entry.capture(url, draft: draft), ticket > clearedThrough else { return }
     if let existing = entries.first(where: { $0.matches(item) }) {
@@ -166,7 +171,6 @@ import Foundation
     let position = updated.firstIndex { rank[$0.id, default: 0] < ticket } ?? updated.endIndex
     updated.insert(item, at: position)
     publish(Array(updated.prefix(Self.limit)))
-    if draft { draftRevision &+= 1 }
   }
 
   // A portable project can keep the same directory and bookmark across saves.
@@ -174,13 +178,9 @@ import Foundation
 
   func coverVersion(_ item: ProjectItem) -> Int {
     switch item {
-    case .recent(let entry): return saveVersion(entry)
-    case .draft(let draft):
-      // An autosave can replace just the manifest inside a portable draft.
-      // Its enclosing directory may keep the same modification date.
-      let path = draft.url.path
-      guard let entry = entries.first(where: { $0.location.path == path }) else { return 0 }
-      return saveVersion(entry)
+    case .recent(let entry):
+      return entry.isDraft ? draftCovers[entry.location.path] ?? 0 : saveVersion(entry)
+    case .draft(let draft): return draftCovers[draft.url.standardizedFileURL.path] ?? 0
     }
   }
 
@@ -198,6 +198,17 @@ import Foundation
       return
     }
     defer { if item.isDraft { draftRevision &+= 1 } }
+    sequence += 1
+    let ticket = sequence
+    if item.isDraft {
+      if change == .rename || change == .delete {
+        switch item {
+        case .recent(let entry): draftCovers[entry.location.path] = nil
+        case .draft(let draft): draftCovers[draft.url.standardizedFileURL.path] = nil
+        }
+      }
+      if let url { draftCovers[url.standardizedFileURL.path] = ticket }
+    }
     let old: Entry?
     switch item {
     case .recent(let entry): old = entry
@@ -212,8 +223,6 @@ import Foundation
       return
     }
 
-    sequence += 1
-    let ticket = sequence
     guard var updated = await Entry.capture(url, draft: item.isDraft),
       let index = entries.firstIndex(where: { $0.id == old.id }),
       rank[old.id, default: 0] < ticket

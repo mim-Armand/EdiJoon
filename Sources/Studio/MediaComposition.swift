@@ -226,14 +226,10 @@ actor MediaComposer {
     guard let rate = format?.rate ?? clips.first?.rate, rate.isValid, format?.isValid != false,
       clips.allSatisfy({ $0.rate == rate })
     else { throw CompositionError.invalidTimeline }
-    // A proxy can discard highlights or change the recorded color profile.
-    // Resolve this before caching tracks because a later split of the same
-    // source may be the only one with an explicit profile or tone mapping.
+    // Also protect callers that supply their own preview URLs.
     var proxies = exporting || audioOnly ? [:] : previews
     if !proxies.isEmpty {
-      for clip in clips where clip.hasVideo && clip.picture.specialist?.needsWideInput == true {
-        if let id = clip.media?.id { proxies.removeValue(forKey: id) }
-      }
+      for id in PreviewPlan.originalIDs(clips) { proxies.removeValue(forKey: id) }
     }
     var sources: [UUID: Tracks] = [:]
     for clip in clips where !audioOnly || clip.hasAudio {

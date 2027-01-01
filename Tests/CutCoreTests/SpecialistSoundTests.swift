@@ -156,6 +156,7 @@ private func renderSamples(_ studio: Studio, master: MasterProfile? = nil) async
     TextOverlay.make(.caption, from: 10, to: 20, text: "B"),
     TextOverlay.make(.caption, from: 30, to: 40, text: "C"),
     TextOverlay.make(.title, from: 5, to: 25, text: "Lower third"),
+    TextOverlay.make(.credits, from: 0, to: 60, text: "Full length"),
   ]
   state.overlays = captions
   state.notes = [
@@ -169,7 +170,11 @@ private func renderSamples(_ studio: Studio, master: MasterProfile? = nil) async
   #expect(moved.lookup.end == 60)
   #expect(moved.overlays.first { $0.text == "B" }?.start == 30)
   #expect(moved.overlays.first { $0.text == "C" }?.start == 20)
-  #expect(moved.overlays.filter { $0.kind == .title }.count == 3)
+  let titles = moved.overlays.filter { $0.kind == .title }
+  #expect(titles.map { $0.start..<$0.end } == [5..<15, 30..<40])
+  #expect(titles.first?.id == captions[3].id)
+  #expect(moved.overlays.filter { $0.kind == .credits } == [captions[4]])
+  #expect(moved.overlays.last == captions[4])
   let note = try #require(moved.editing.notes?.first)
   #expect(note.at(moved.clips) == 37)
   #expect(moved.clips.contains { $0.position == 30 && $0.sourceOffset == 10 && $0.hasVideo })

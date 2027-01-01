@@ -53,6 +53,16 @@ private func output(_ ext: String) -> URL {
   }
   #expect(await check(30..<33, .wav))
   #expect(await check(33..<36, .mov))
+  let png = await ExportCheck.inspect(
+    clips, format: studio.format, options: MasterProfile.png.options, range: 33..<36, master: .png)
+  #expect(png.issues.contains(WorkshopError.sceneRefresh.localizedDescription))
+  let snapshot = ProjectSnapshot(
+    clips: clips, format: studio.format, playhead: 34, selected: 1, unmuteGains: [1, 1])
+  for full in [true, false] {
+    await #expect(throws: WorkshopError.self) {
+      try await CreatorRender.image(snapshot, full: full)
+    }
+  }
   #expect(await !check(33..<36, .wav))
   #expect(await !check(36..<60, .mov))
   clips[0].staleScene = false

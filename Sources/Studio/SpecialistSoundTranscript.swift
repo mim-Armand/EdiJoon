@@ -78,12 +78,17 @@ struct TranscriptMap {
 
   func mappedOverlays(_ overlays: [TextOverlay]) -> [TextOverlay]? {
     var result = [TextOverlay]()
+    var spans = [Range<Int>]()
     for item in overlays {
       let range = item.start..<item.end
-      for (i, slice) in parts(range).enumerated() {
-        let times = slice.moved(range.clamped(to: slice.source))
-        // Deleting the middle of a cue must not duplicate its text or
-        // restart a scrolling title when the surviving edges still touch.
+      spans.removeAll(keepingCapacity: true)
+      for slice in parts(range) {
+        spans.append(slice.moved(range.clamped(to: slice.source)))
+      }
+      // Search in source order, then rejoin each cue in playback order.
+      // Moving a passage inside a title must not restart its animation.
+      if spans.count > 1 { spans.sort { $0.lowerBound < $1.lowerBound } }
+      for (i, times) in spans.enumerated() {
         if i > 0 && result.last?.end == times.lowerBound {
           result[result.count - 1].end = times.upperBound
           continue
@@ -116,7 +121,8 @@ struct TranscriptMap {
 
 extension Studio {
   func transcriptDraft(keeping ranges: [Range<Int>]) -> Studio? {
-    guard let edit = mappedCut(keeping: ranges, keepSelection: false),
+    guard let map = TranscriptMap(keeping: ranges, end: lookup.end),
+      let edit = mappedCut(map, keepSelection: false),
       let draft = try? auditionCopy(),
       draft.applyScene(edit.clips, state: edit.state, joins: edit.joins)
     else { return nil }
@@ -126,12 +132,10 @@ extension Studio {
   // Transcript edits and all-track ripple both cut the entire program.
   // Compute a proposal once, so a live edit can commit in a single undo step
   // without rebuilding a preview or copying media grants.
-  func mappedCut(keeping ranges: [Range<Int>], keepSelection: Bool)
+  func mappedCut(_ map: TranscriptMap, keepSelection: Bool)
     -> (clips: [Clip], state: EditingState, joins: [Int: Int])?
   {
-    guard let map = TranscriptMap(keeping: ranges, end: lookup.end),
-      let overlays = map.mappedOverlays(editing.overlays)
-    else { return nil }
+    guard let overlays = map.mappedOverlays(editing.overlays) else { return nil }
     var state = editing
     state.selection = keepSelection ? editing.selection.flatMap(map.mappedSelection) : nil
     state.overlays = overlays

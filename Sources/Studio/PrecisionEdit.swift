@@ -196,8 +196,14 @@ extension Studio {
       && (!editing.items.isEmpty || !overlays.isEmpty || editing.notes != nil
         || editing.selection != nil)
     {
-      let kept = [0..<position, range.frames.upperBound..<lookup.end].filter { !$0.isEmpty }
-      guard let edit = mappedCut(keeping: kept, keepSelection: true),
+      // Imported captions and timeline markers can extend beyond the final
+      // shot. Shift that material too, without extending the playable cut.
+      let end = max(
+        lookup.end, overlays.lazy.map(\.end).max() ?? 0,
+        editing.notes?.lazy.map { $0.frame + 1 }.max() ?? 0)
+      let kept = [0..<position, range.frames.upperBound..<end].filter { !$0.isEmpty }
+      guard let map = TranscriptMap(keeping: kept, end: end),
+        let edit = mappedCut(map, keepSelection: true),
         applyScene(edit.clips, state: edit.state, joins: edit.joins)
       else { return false }
     } else if clips.allSatisfy({

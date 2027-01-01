@@ -28,6 +28,33 @@ extension URL {
       self == .project ? [.ediJoonProject, .ediJoonBundle] : [.movie, .audio, .image]
     }
   }
+  struct FileRequest {
+    let id = UUID()
+    let project: UUID
+    let picker: Picker
+    let libraryOnly: Bool
+  }
+  @Published private(set) var fileRequest: FileRequest?
+  @Published var choosingFile = false
+
+  func choose(_ picker: Picker, for studio: Studio, libraryOnly: Bool = false) {
+    guard !busy, !confirmSwitch else { return }
+    fileRequest = FileRequest(project: studio.projectID, picker: picker, libraryOnly: libraryOnly)
+    choosingFile = true
+  }
+
+  func dismissPicker() {
+    choosingFile = false
+    fileRequest = nil
+  }
+
+  // SwiftUI dismisses the picker before delivering the URLs. A project switch
+  // or a second picker can intervene, even when the clip IDs look the same.
+  func finishPicker(_ request: FileRequest?, for studio: Studio) -> FileRequest? {
+    guard let request, request.id == fileRequest?.id else { return nil }
+    dismissPicker()
+    return request.project == studio.projectID && !busy && !confirmSwitch ? request : nil
+  }
   enum Screen: Equatable { case welcome, empty, timeline }
   @Published private var newProject = false
   func screen(for studio: Studio) -> Screen {
@@ -91,7 +118,6 @@ extension URL {
 
   @Published var page: Page?
   @Published var management: ProjectOperation?
-  @Published var picker: Picker = .media
   @Published var confirmSwitch = false
   @Published var missing: MissingMedia?
   @Published var delivery: Delivery?
@@ -167,6 +193,7 @@ extension URL {
 
   func request(_ action: Switch, studio: Studio, skim: Skimmer) {
     guard !busy, !confirmSwitch else { return }
+    dismissPicker()
     studio.playing = false
     stopPending()
     checkpoint(studio, skim: skim)

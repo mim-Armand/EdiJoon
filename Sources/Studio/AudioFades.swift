@@ -35,6 +35,28 @@ extension Clip {
     return (position + audible.lowerBound - start)..<(position + audible.upperBound - start)
   }
 
+  /// A collapsed row prefers a contributor that can actually be heard.
+  /// Keep partly audible frames at the edge of a sample-accurate mute.
+  func audible(at frame: Int) -> Bool {
+    guard mixGain > 0, audio.busGain > 0, audioFrames.contains(frame) else { return false }
+    let ranges = audio.redactedRanges
+    guard !ranges.isEmpty else { return true }
+    let instant = sourceStart + Double(frame - position) / rate.fps - audio.delaySeconds
+    let lower = max(instant, media?.audioSeconds.lowerBound ?? 0, audio.precision?.lower ?? 0)
+    let upper = min(
+      instant + 1 / rate.fps, media?.audioSeconds.upperBound ?? 86400,
+      audio.precision?.upper ?? 86400)
+    guard upper > lower else { return false }
+    var lo = 0
+    var hi = ranges.count
+    while lo < hi {
+      let mid = (lo + hi) / 2
+      if ranges[mid].upperBound <= lower { lo = mid + 1 } else { hi = mid }
+    }
+    return lo == ranges.count || ranges[lo].lowerBound > lower + 1e-9
+      || ranges[lo].upperBound < upper - 1e-9
+  }
+
   private func handles(into next: Clip) -> (before: Int, after: Int) {
     // Both sources must cover the same complete ramp, sample for sample.
     let left = availableAudio(wholeFrames: true)

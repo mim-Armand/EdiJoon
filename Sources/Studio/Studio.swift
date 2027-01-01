@@ -158,7 +158,7 @@ struct TimelineIndex {
       if row.kind == .video {
         if clips[i].hasVideo && !clips[i].trackHidden { return i }
       } else if clips[i].hasAudio {
-        if clips[i].mixGain > 0 { return i }
+        if clips[i].audible(at: frame) { return i }
         if muted == nil { muted = i }
       }
     }
@@ -255,6 +255,7 @@ final class Studio: ObservableObject {
   var sources: [Int: MediaSource] = [:]
   var nextSourceID = Studio.reel.count
   private(set) var lookup: TimelineIndex
+  private var moveGroup: GroupPlacement?
   /// Includes media only reachable through history or the clipboard.
   var retainedMediaURLs: [URL] {
     if linkHistory.isEmpty { return sources.values.map(\.url) }
@@ -268,6 +269,7 @@ final class Studio: ObservableObject {
   private(set) var program: [ProgramSpan]
   @Published var clips: [Clip] {
     didSet {
+      moveGroup = nil
       let previousRate = rate
       format = VideoFormat.read(timeline)
       if previousRate != rate {
@@ -608,8 +610,10 @@ final class Studio: ObservableObject {
       position <= rate.frameLimit - item.frames,
       item.position != position || item.layer != layer
     else { return false }
-    if editing.items[id]?.group != nil {
-      return translatedGroup(item, layer: layer, position: position) != nil
+    if let group = editing.items[id]?.group {
+      if moveGroup?.id != group { moveGroup = GroupPlacement(group, in: self) }
+      return moveGroup?.fits(
+        in: self, layers: layer - item.layer, frames: position - item.position) == true
     }
     return lookup.canMove(item, to: layer, at: position, in: clips)
   }
@@ -617,11 +621,18 @@ final class Studio: ObservableObject {
   @discardableResult
   func place(id: Int, layer: Int, at position: Int) -> Bool {
     guard canPlace(id: id, layer: layer, at: position) else { return false }
-    if editing.items[id]?.group != nil {
-      guard let item = clips.first(where: { $0.id == id }),
-        let result = translatedGroup(item, layer: layer, position: position),
-        applyScene(result, state: editing)
-      else { return false }
+    if let group = editing.items[id]?.group {
+      guard let moveGroup, moveGroup.id == group, let index = lookup.index(of: id) else {
+        return false
+      }
+      var result = clips
+      let delta = position - clips[index].position
+      let rows = layer - clips[index].layer
+      for i in moveGroup.members {
+        result[i].layer += rows
+        result[i].position += delta
+      }
+      guard applyScene(result, state: editing) else { return false }
     } else {
       guard EJCutPlace(timeline, revision, UInt64(id), Int32(layer), Int64(position)) else {
         return false

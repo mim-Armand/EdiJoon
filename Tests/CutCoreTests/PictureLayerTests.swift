@@ -139,6 +139,7 @@ private func graphicURL() throws -> URL {
   let art = try #require(studio.library.keys.first)
   try #require(
     studio.placeSource(art: art, range: 30..<90, content: .linked, mode: .append, layer: 0))
+  studio.jump(0)
   try await ProjectFile.encode(studio.snapshotForSaving()).write(to: file)
   let before = try await ProjectThumbnail.load(file)
   var picture = PictureSettings()
@@ -149,6 +150,7 @@ private func graphicURL() throws -> URL {
   try manifest.write(to: file)
   let gallery = try await ProjectThumbnail.load(file)
   let session = try await ProjectFile.thumbnailSession(file, manifest: manifest)
+  #expect(session.initialFrame == 0)
   let after = try await session.preview(at: 30)
   func edgeAlpha(_ thumbnail: ProjectThumbnail) throws -> UInt8 {
     let image = try #require(thumbnail.image)

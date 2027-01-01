@@ -78,3 +78,25 @@ private func audioShot(
       return hit == audible.contains(i) && hit == (audio.levels[i] > 0)
     })
 }
+
+@Test @MainActor func waveformFollowsSampleSyncTrimsAndPrivacyThroughZoom() async throws {
+  let source = try await MediaFixtures.audio()
+  let work = try #require(source.waveform.start(source))
+  await work.value
+  var clip = Clip(
+    id: 1, art: 99, title: source.name, duration: 0.8, gain: 1, sourceStart: 0.1,
+    position: 6, sourceFrames: source.frames, media: source)
+  clip.audio.precision = SampleTiming(delay: 4800, lower: 0.2, upper: 0.7)
+  clip.audio.redact([0.3..<0.4, 0.5..<0.6])
+  // Timeline starts at 0.2 s, source at 0.1 s, plus a 0.1 s delay.
+  // Audible bars start at 0.4, 0.6 and 0.8 seconds.
+  func visible(_ map: TimelineMap) -> [Int] {
+    let bars = AudioDrawing(map: map, shots: map.spans([clip]), mixed: false).levels
+    return bars.indices.filter { bars[$0] > 0.1 }
+  }
+  #expect(visible(audioMap(frames: 30, width: 20)) == [4, 6, 8])
+  #expect(visible(audioMap(frames: 30, width: 10, zoom: 2, offset: 0.5)) == [1, 3])
+  #expect(visible(audioMap(frames: 30, width: 2)) == [0])
+  clip.audio.precision?.delay = -4800
+  #expect(visible(audioMap(frames: 30, width: 20)) == [2, 4, 6])
+}

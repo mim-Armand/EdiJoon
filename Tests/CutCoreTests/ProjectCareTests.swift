@@ -149,6 +149,29 @@ private func careFolder() throws -> URL {
   #expect(try await ProjectFile.read(file).clips.count == 2)
 }
 
+@Test func alternateCutsRequireRealMediaEvenWhenTheActiveCutIsIllustrated() async throws {
+  let root = try careFolder()
+  defer { try? FileManager.default.removeItem(at: root) }
+  let file = root.appendingPathComponent("Illustrated.edijoon")
+  let sample = Studio(motion: true, independent: true)
+  try #require(sample.comment("Review", by: "", version: "A", ink: [], at: 1))
+  let saved = try await ProjectFile.encode(sample.snapshotForSaving())
+  try saved.write(to: file)
+  let loaded = try await ProjectFile.read(file)
+  #expect(loaded.allMedia.isEmpty && loaded.clips.count == sample.clips.count)
+  var doc = try #require(JSONSerialization.jsonObject(with: saved) as? [String: Any])
+  var edit = loaded.editing
+  var cut = AlternateCut(studio: sample, name: "Invalid source")
+  cut.clips = Array(cut.clips.prefix(1))
+  for art in [0, Studio.reel.count, Int.max] {
+    cut.clips[0].art = art
+    edit.sequences = [cut]
+    doc["editing"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(edit))
+    try JSONSerialization.data(withJSONObject: doc).write(to: file)
+    await #expect(throws: (any Error).self) { try await ProjectFile.read(file) }
+  }
+}
+
 @Test func replacementCannotTruncateAnInactiveSequenceOnAFasterClock() async throws {
   let root = try careFolder()
   defer { try? FileManager.default.removeItem(at: root) }

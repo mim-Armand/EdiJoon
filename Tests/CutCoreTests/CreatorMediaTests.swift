@@ -183,6 +183,9 @@ private func mediaWorkArea() throws -> URL {
   var parts = studio.clips
   try #require(parts.count == 2)
   parts[1].picture.specialist = SpecialistPicture(input: .hlg)
+  let plan = try await PreviewPlan.make(
+    clips: parts, format: studio.format, stalled: true, cache: cache)
+  #expect(plan.leases.isEmpty)
   let graded = try await composer.build(parts, format: studio.format, previews: selection)
   #expect(try await url(graded.asset, .video) == source.url)
   let restored = try await composer.build(studio.clips, format: studio.format, previews: selection)

@@ -642,6 +642,8 @@
 "No matching projects" = "پروژهٔ منطبقی نیست";
 "No matching text." = "متن منطبقی پیدا نشد.";
 "No matching tools" = "ابزار منطبقی نیست";
+"Matching tools: %lld" = "تعداد ابزارهای یافت‌شده: %lld";
+"Add a clip to the timeline to use these tools." = "برای استفاده از این ابزارها کلیپی به خط زمان اضافه کنید.";
 "No measurable audio. Check mutes and try again." = "صدای قابل اندازه‌گیری نیست. قطع‌بودن صدا را بررسی و دوباره تلاش کنید.";
 "No media yet" = "هنوز رسانه‌ای نیست";
 "No picture" = "بدون تصویر";
@@ -1300,6 +1302,15 @@
 "Advanced picture" = "تصویر پیشرفته";
 "Masks, tracking, speed ramps, scopes and LUTs" = "ماسک، ردیابی، منحنی سرعت، اسکوپ و LUT";
 "Advanced sound" = "صدای پیشرفته";
+"Precision audio" = "تنظیم دقیق صدا";
+"Audio stems" = "ترک‌های صوتی مجزا";
+"Queue WAV stems" = "افزودن ترک‌های مجزای WAV به صف";
+"Preparing stems…" = "آماده‌سازی ترک‌های مجزا…";
+"Direct to main" = "مستقیم به خروجی اصلی";
+"Buses" = "گذرگاه‌های صدا";
+"Timing and routing" = "زمان‌بندی و مسیریابی";
+"Route to" = "ارسال به";
+"Each bus with audio gets a full-length 24-bit WAV. Stems keep track levels, solos and mutes." = "برای هر گذرگاه دارای صدا، یک فایل WAV با عمق ۲۴ بیت به طول کل پروژه ساخته می‌شود. بلندی صدا و تنظیمات پخش تکی و بی‌صدا برای هر ترک حفظ می‌شوند.";
 "Subframe sync, buses and stem exports" = "همگام‌سازی دقیق و خروجی گروه‌های صدا";
 "Transcript edit" = "ویرایش متن گفتار";
 "Move or remove spoken passages" = "جابه‌جایی یا حذف بخش‌هایی از گفتار";
