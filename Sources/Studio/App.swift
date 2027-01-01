@@ -280,7 +280,7 @@ struct StudioScene: App {
       }
     #endif
     #if os(macOS) && SWIFT_PACKAGE
-      // Interactive editing needs the signed Mac app and its recorder.
+      // Interactive editing needs the signed Mac app and its entitlements.
       print("Use Scripts/build.sh bundle to build the Mac app with audio and recording support.")
     #else
       StudioScene.main()

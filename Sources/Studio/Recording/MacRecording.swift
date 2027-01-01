@@ -1,27 +1,47 @@
 #if os(macOS)
-  import Foundation
+  import AVFoundation
 
-  // Each connection owns one camera, screen or voice session. Only the
-  // explicit authorization message may ask macOS for microphone access.
   enum MacRecording {
-    // Only time the camera while it is free to deliver the next preview.
-    // A busy editor may hold a frame for longer than the entire timeout.
+    typealias Completion = @MainActor (Result<URL, Error>) -> Void
+
+    @MainActor protocol Camera: AnyObject {
+      var previewLayer: AVCaptureVideoPreviewLayer { get }
+      var progress: PreviewProgress { get }
+      func prepare(camera: String) async throws
+      func start(
+        to url: URL, microphone: String?, started: @escaping @MainActor () -> Void,
+        completion: @escaping Completion)
+      func stop(close: Bool)
+      func abort()
+    }
+
+    @MainActor protocol Screen: AnyObject {
+      func start(
+        to url: URL, display: UInt32, microphone: String?, completion: @escaping Completion
+      ) async throws
+      func stop()
+    }
+
+    @MainActor protocol Voice: AnyObject {
+      func start(
+        to url: URL, monitor: Bool, limit: Double,
+        level: @escaping @MainActor (Double, Float) -> Void, completion: @escaping Completion
+      ) throws
+      func stop()
+    }
+
+    // The capture queue tracks frames independently of the editor's UI.
     struct PreviewProgress {
-      private(set) var receivedFrame = false
-      private var waitingSince: ContinuousClock.Instant?
+      private var lastFrame: ContinuousClock.Instant?
+      var receivedFrame: Bool { lastFrame != nil }
 
-      mutating func sent() {
-        receivedFrame = true
-        waitingSince = nil
-      }
-
-      mutating func acknowledged(at time: ContinuousClock.Instant = .now) {
-        waitingSince = time
+      mutating func received(at time: ContinuousClock.Instant = .now) {
+        lastFrame = time
       }
 
       func isStalled(at time: ContinuousClock.Instant = .now) -> Bool {
-        guard let waitingSince else { return false }
-        return waitingSince.duration(to: time) >= .seconds(6)
+        guard let lastFrame else { return false }
+        return lastFrame.duration(to: time) >= .seconds(6)
       }
     }
 
@@ -72,4 +92,8 @@
       return file
     }
   }
+
+  // Declare conformance here so the main-actor interface doesn't infer
+  // isolation for the camera's capture and preview delegate queues.
+  extension RecordingCamera: MacRecording.Camera {}
 #endif

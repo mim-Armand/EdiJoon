@@ -1,24 +1,42 @@
 #if os(macOS)
   import AVFoundation
+  @preconcurrency import ScreenCaptureKit
   import SwiftUI
 
-  /// macOS checks the responsible app's entitlements. Launch the signed
-  /// recorder independently, so playback never needs microphone capability.
+  /// One editor session owns either a camera preview with successive takes,
+  /// a display recording, or a voiceover. Inputs are created only on demand.
   @MainActor final class MacRecorder {
-    private var channel: RecorderChannel?
-    private var pending: RecorderMessage?
-    private var reply: CheckedContinuation<RecorderMessage, Error>?
     private static let sessions = NSHashTable<MacRecorder>(options: [
       .weakMemory, .objectPointerPersonality,
     ])
     static var isCapturing: Bool { sessions.allObjects.contains { $0.take != nil } }
-    private var take: (url: URL, completion: @MainActor (Result<URL, Error>) -> Void)?
-    private var closing = false
-    private var startingScreen = false
+
+    private let media: URL
+    private let makeCamera: @MainActor () -> any MacRecording.Camera
+    private let makeScreen: @MainActor () -> any MacRecording.Screen
+    private let makeVoice: @MainActor () -> any MacRecording.Voice
+    private var camera: (any MacRecording.Camera)?
+    private var screenCapture: (any MacRecording.Screen)?
+    private var voiceCapture: (any MacRecording.Voice)?
+    private var activity: NSObjectProtocol?
+    private var previewWatch: Task<Void, Never>?
     private var timeout: Task<Void, Never>?
+    private var preparing = false
+    private var closed = false
+    private var take: Take?
     var level: ((Double, Float) -> Void)?
     var previewLost: (() -> Void)?
-    weak var preview: CALayer?
+    fileprivate var previewLayer: AVCaptureVideoPreviewLayer? { camera?.previewLayer }
+
+    private final class Take {
+      let file: URL
+      let completion: MacRecording.Completion
+
+      init(_ file: URL, completion: @escaping MacRecording.Completion) {
+        self.file = file
+        self.completion = completion
+      }
+    }
 
     private struct Failure: LocalizedError {
       let message: String
@@ -31,74 +49,30 @@
       }
     }
 
-    init(channel: RecorderChannel? = nil) {
+    init(
+      media: URL = CreatorFiles.root.appendingPathComponent("Media", isDirectory: true),
+      makeCamera: @escaping @MainActor () -> any MacRecording.Camera = { RecordingCamera() },
+      makeScreen: @escaping @MainActor () -> any MacRecording.Screen = { RecordingScreen() },
+      makeVoice: @escaping @MainActor () -> any MacRecording.Voice = { RecordingVoice() }
+    ) {
+      self.media = media
+      self.makeCamera = makeCamera
+      self.makeScreen = makeScreen
+      self.makeVoice = makeVoice
       Self.sessions.add(self)
-      if let channel { attach(channel) }
     }
 
     deinit {
+      previewWatch?.cancel()
       timeout?.cancel()
-      channel?.close()
-    }
-
-    private func connect() async throws {
-      guard channel == nil else { return }
-      let helper: (url: URL, hash: Data)
-      do {
-        helper = try await Task.detached(priority: .userInitiated) {
-          try RecorderRuntime.prepare()
-        }.value
-      } catch {
-        throw Failure(
-          message: String(
-            localized:
-              "EdiJoon couldn’t prepare its built-in recorder. Reopen EdiJoon and check available storage."
-          ))
-      }
-      try Task.checkCancellation()
-      guard !closing, timeout == nil else { throw CancellationError() }
-      let id = UUID()
-      let listener = try RecorderSocket.listen(id: id)
-      defer {
-        Darwin.close(listener)
-        RecorderSocket.remove(id: id)
-      }
-      let config = NSWorkspace.OpenConfiguration()
-      config.activates = false
-      config.addsToRecentItems = false
-      config.createsNewApplicationInstance = true
-      config.allowsRunningApplicationSubstitution = false
-      config.arguments = [id.uuidString, String(getpid())]
-      let app = try await NSWorkspace.shared.openApplication(at: helper.url, configuration: config)
-      let pid = app.processIdentifier
-      do {
-        let socket = try await Task.detached(priority: .userInitiated) {
-          try RecorderSocket.accept(listener, from: helper.hash, pid: pid)
-        }.value
-        let link = RecorderChannel(fd: socket)
-        guard !Task.isCancelled, !closing else {
-          link.close()
-          throw CancellationError()
+      if let activity { ProcessInfo.processInfo.endActivity(activity) }
+      if !closed {
+        Task { @MainActor [camera, screenCapture, voiceCapture] in
+          camera?.stop(close: true)
+          screenCapture?.stop()
+          voiceCapture?.stop()
         }
-        attach(link)
-      } catch {
-        // This instance was launched for this request only. It has received
-        // no recording commands and may still be waiting for authentication.
-        if !app.isTerminated { app.terminate() }
-        guard !Task.isCancelled, !closing else { throw CancellationError() }
-        throw Failure(
-          message: String(
-            localized:
-              "EdiJoon couldn’t connect to its recorder. If you moved or updated EdiJoon, quit and reopen it."
-          ))
       }
-    }
-
-    private func attach(_ channel: RecorderChannel) {
-      self.channel = channel
-      channel.start(
-        receive: { [weak self] in self?.receive($0) },
-        disconnected: { [weak self] in self?.interrupted() })
     }
 
     static func hasData(_ file: URL) -> Bool {
@@ -110,109 +84,159 @@
       return info.isRegularFile == true && info.isSymbolicLink == false && (info.fileSize ?? 0) > 0
     }
 
-    private func interrupted() {
-      if !closing { previewLost?() }
-      closing = true
-      reply?.resume(throwing: Interrupted())
-      reply = nil
-      guard !startingScreen, let take else { return }
-      timeout?.cancel()
-      self.take = nil
-      take.completion(.failure(Interrupted()))
-    }
-
     func inputs() async throws -> (status: AVAuthorizationStatus, devices: [String: String]) {
-      guard case .devices(let status, let devices) = try await request(.inputs) else {
-        throw Interrupted()
-      }
-      return (AVAuthorizationStatus(rawValue: status) ?? .restricted, devices)
+      try Task.checkCancellation()
+      guard !closed else { throw Interrupted() }
+      let status = AVCaptureDevice.authorizationStatus(for: .audio)
+      guard status == .authorized else { return (status, [:]) }
+      let names = await Task.detached(priority: .userInitiated) {
+        let devices = AVCaptureDevice.DiscoverySession(
+          deviceTypes: [.microphone, .external], mediaType: .audio, position: .unspecified)
+        var names: [String: String] = [:]
+        for device in devices.devices where !device.hasMediaType(.video) {
+          names[device.uniqueID] = device.localizedName
+        }
+        return names
+      }.value
+      try Task.checkCancellation()
+      guard !closed else { throw CancellationError() }
+      return (status, names)
     }
 
     func requestMicrophone() async throws -> Bool {
-      guard case .allowed(let granted) = try await request(.access) else { throw Interrupted() }
-      return granted
+      try Task.checkCancellation()
+      guard !closed else { throw Interrupted() }
+      switch AVCaptureDevice.authorizationStatus(for: .audio) {
+      case .authorized: return true
+      case .notDetermined:
+        let allowed = await AVCaptureDevice.requestAccess(for: .audio)
+        try Task.checkCancellation()
+        guard !closed else { throw CancellationError() }
+        return allowed
+      default: return false
+      }
     }
 
     func screenPreview(display: UInt32) async throws -> CGImage {
-      guard case .image(let data) = try await request(.screenPreview(display)), let data,
-        let image = NSBitmapImageRep(data: data)?.cgImage
-      else {
+      try Task.checkCancellation()
+      guard !closed else { throw Interrupted() }
+      do {
+        let content = try await SCShareableContent.excludingDesktopWindows(
+          false, onScreenWindowsOnly: true)
+        try Task.checkCancellation()
+        guard !closed else { throw CancellationError() }
+        guard let target = content.displays.first(where: { $0.displayID == display }) else {
+          throw CocoaError(.fileReadUnknown)
+        }
+        let config = SCStreamConfiguration()
+        config.capturesAudio = false
+        config.captureMicrophone = false
+        config.width = 720
+        config.height = max(1, min(2160, 720 * target.height / max(1, target.width)))
+        let image = try await SCScreenshotManager.captureImage(
+          contentFilter: SCContentFilter(display: target, excludingWindows: []), configuration: config)
+        try Task.checkCancellation()
+        guard !closed else { throw CancellationError() }
+        return image
+      } catch let error as SCStreamError where error.code == .userDeclined {
         throw Failure(
           message: String(
             localized:
-              "Allow EdiJoon Recorder in Privacy & Security → Screen & System Audio Recording to preview your display."
+                "Allow EdiJoon in Privacy & Security → Screen & System Audio Recording, then reopen EdiJoon to preview your display."
           ))
       }
-      return image
     }
 
-    private func request(_ message: RecorderMessage) async throws -> RecorderMessage {
+    func prepare(camera id: String) async throws {
       try Task.checkCancellation()
-      guard !closing, pending == nil, started == nil else { throw Interrupted() }
-      pending = message
-      defer { pending = nil }
-      try await connect()
-      try Task.checkCancellation()
-      guard let channel, !closing, timeout == nil else { throw CancellationError() }
-      return try await withTaskCancellationHandler {
-        try await withCheckedThrowingContinuation { continuation in
-          reply = continuation
-          channel.send(message)
+      guard !closed, camera == nil, take == nil else { throw Interrupted() }
+      let capture = makeCamera()
+      camera = capture
+      preparing = true
+      defer { preparing = false }
+      beginActivity("Camera preview")
+      do {
+        try await capture.prepare(camera: id)
+        // Require a real camera frame before offering Record.
+        let deadline = ContinuousClock.now + .seconds(6)
+        while !capture.progress.receivedFrame {
+          guard !closed else { throw CancellationError() }
+          guard .now < deadline else { throw Interrupted() }
+          try await Task.sleep(for: .milliseconds(40))
         }
-      } onCancel: {
-        Task { @MainActor in self.stop(close: true) }
-      }
-    }
-
-    func prepare(camera: String) async throws {
-      guard case .prepared(let issue) = try await request(.prepare(camera)) else {
-        throw Interrupted()
-      }
-      if let issue {
-        if issue == "cameraAccess" {
+        try Task.checkCancellation()
+        guard !closed else { throw CancellationError() }
+        previewWatch = Task { [weak self] in
+          while !Task.isCancelled {
+            do { try await Task.sleep(for: .seconds(1)) } catch { return }
+            guard let self, !self.closed else { return }
+            if capture.progress.isStalled() {
+              self.previewLost?()
+              self.stop(close: true)
+              return
+            }
+          }
+        }
+      } catch {
+        stop(close: true)
+        if (error as? CocoaError)?.code == .fileReadNoPermission {
           throw Failure(
             message: String(
-              localized: "Allow EdiJoon Recorder in Privacy & Security → Camera to use this input.")
-          )
+              localized: "Allow EdiJoon in Privacy & Security → Camera to use this input."))
         }
-        throw Failure(message: issue)
+        throw error
       }
     }
 
     func start(
       to url: URL, microphone: RecordingMicrophone?,
       started: @escaping @MainActor () -> Void = {},
-      completion: @escaping @MainActor (Result<URL, Error>) -> Void
+      completion: @escaping MacRecording.Completion
     ) {
-      begin(url, .camera(url.path, microphone?.deviceID), started: started, completion: completion)
+      do {
+        guard let camera else { throw Interrupted() }
+        let take = try begin(url, ext: "mov", completion: completion)
+        camera.start(
+          to: take.file, microphone: microphone?.deviceID,
+          started: { [weak self] in
+            guard let self, self.take === take, self.timeout == nil else { return }
+            started()
+          },
+          completion: { [weak self] in self?.finish(take, result: $0) })
+      } catch { completion(.failure(error)) }
     }
 
     func screen(
       to url: URL, display: UInt32, microphone: RecordingMicrophone?,
-      completion: @escaping @MainActor (Result<URL, Error>) -> Void
+      completion: @escaping MacRecording.Completion
     ) async throws {
-      guard !closing, take == nil else { throw Interrupted() }
-      startingScreen = true
-      defer { startingScreen = false }
-      take = (url, completion)
+      try Task.checkCancellation()
+      guard camera == nil else { throw Interrupted() }
+      let take = try begin(url, ext: "mp4", completion: completion)
+      let capture = makeScreen()
+      screenCapture = capture
       do {
-        guard
-          case .started(let issue) = try await request(
-            .screen(url.path, display, microphone?.deviceID))
-        else { throw Interrupted() }
-        if let issue {
-          if issue == "screenAccess" {
-            throw Failure(
-              message: String(
-                localized:
-                  "Allow EdiJoon Recorder in Privacy & Security → Screen & System Audio Recording, then try again."
-              ))
+        try await withTaskCancellationHandler {
+          try await capture.start(to: take.file, display: display, microphone: microphone?.deviceID) {
+            [weak self] in self?.finish(take, result: $0)
           }
-          throw Failure(message: issue)
+        } onCancel: {
+          Task { @MainActor [weak self] in
+            guard let self, self.take === take else { return }
+            self.stop(close: true)
+          }
         }
-        if closing && !Task.isCancelled { throw Interrupted() }
       } catch {
-        take = nil
+        // Startup failures are thrown to the caller. Only an actual take
+        // can deliver a file completion, even if it ended during startup.
+        if self.take === take { clearTake() }
+        if (error as? SCStreamError)?.code == .userDeclined {
+          throw Failure(
+            message: String(
+              localized:
+                "Allow EdiJoon in Privacy & Security → Screen & System Audio Recording, then reopen EdiJoon and try again."
+            ))
+        }
         throw error
       }
     }
@@ -220,84 +244,85 @@
     func voice(
       to url: URL, monitor: Bool, limit: Double,
       started: @escaping @MainActor () -> Void = {},
-      completion: @escaping @MainActor (Result<URL, Error>) -> Void
+      completion: @escaping MacRecording.Completion
     ) {
-      begin(url, .voice(url.path, monitor, limit), started: started, completion: completion)
+      do {
+        guard camera == nil else { throw Interrupted() }
+        let take = try begin(url, ext: "caf", completion: completion)
+        let capture = makeVoice()
+        voiceCapture = capture
+        do {
+          try capture.start(
+            to: take.file, monitor: monitor, limit: limit,
+            level: { [weak self] elapsed, peak in
+              guard let self, self.take === take else { return }
+              self.level?(elapsed, peak)
+            },
+            completion: { [weak self] in self?.finish(take, result: $0) })
+          if self.take === take { started() }
+        } catch { finish(take, result: .failure(error)) }
+      } catch { completion(.failure(error)) }
     }
 
-    private func begin(
-      _ url: URL, _ message: RecorderMessage, started: @escaping @MainActor () -> Void,
-      completion: @escaping @MainActor (Result<URL, Error>) -> Void
-    ) {
-      // Camera preview and voiceover authorization already established
-      // the session. Never spawn another helper while starting a take.
-      guard !closing, pending == nil, take == nil, let channel else {
-        completion(.failure(Interrupted()))
-        return
-      }
-      take = (url, completion)
-      self.started = started
-      channel.send(message)
-    }
-
-    private var started: (@MainActor () -> Void)?
-    private func receive(_ event: RecorderMessage) {
-      switch event {
-      case .frame(let width, let height, let data):
-        defer { channel?.send(.ack) }
-        guard let preview,
-          let surface = RecorderFrame.unpack(width: width, height: height, data: data)
-        else { return }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        preview.contents = surface
-        CATransaction.commit()
-      case .meter(let elapsed, let peak): level?(elapsed, peak)
-      case .finished(let path, let issue): complete(path, problem: issue)
-      case .previewLost:
-        previewLost?()
-        stop(close: true)
-      case .started(let issue) where started != nil:
-        let ready = started
-        started = nil
-        guard let take else { return }
-        if let issue { complete(take.url.path, problem: issue) } else if timeout == nil { ready?() }
-      default:
-        switch (pending, event) {
-        case (.inputs, .devices), (.access, .allowed), (.prepare, .prepared),
-          (.screenPreview, .image), (.screen, .started):
-          reply?.resume(returning: event)
-        default: return
-        }
-        reply = nil
+    private func beginActivity(_ reason: String) {
+      if activity == nil {
+        activity = ProcessInfo.processInfo.beginActivity(options: .userInitiated, reason: reason)
       }
     }
 
-    private func complete(_ path: String, problem: String?) {
-      guard let take, path == take.url.path else { return }
+    private func begin(_ url: URL, ext: String, completion: @escaping MacRecording.Completion)
+      throws -> Take
+    {
+      try Task.checkCancellation()
+      guard !closed, !preparing, take == nil, url.isFileURL else { throw Interrupted() }
+      let file = try MacRecording.validateDestination(url.path, media: media, ext: ext)
+      let take = Take(file, completion: completion)
+      self.take = take
+      beginActivity("Recording")
+      return take
+    }
+
+    private func finish(_ take: Take, result: Result<URL, Error>) {
+      guard self.take === take else { return }
+      clearTake()
+      take.completion(result.map { _ in take.file })
+    }
+
+    private func clearTake() {
       timeout?.cancel()
       timeout = nil
-      started = nil
-      self.take = nil
-      if closing { channel?.close() }
-      if let problem {
-        take.completion(.failure(Failure(message: problem)))
-      } else {
-        take.completion(.success(take.url))
+      take = nil
+      voiceCapture = nil
+      screenCapture = nil
+      if closed { camera = nil }
+      if camera == nil, let activity {
+        ProcessInfo.processInfo.endActivity(activity)
+        self.activity = nil
       }
     }
 
     func stop(close: Bool = false) {
-      guard !closing else { return }
-      closing = close
-      channel?.send(.stop(close))
-      if close && take == nil { channel?.close() }
-      guard let url = take?.url, timeout == nil else { return }
+      guard !closed else { return }
+      closed = close
+      if closed { previewWatch?.cancel() }
+      camera?.stop(close: close)
+      screenCapture?.stop()
+      voiceCapture?.stop()
+      guard let take else {
+        if closed { clearTake() }
+        return
+      }
+      // ScreenCaptureKit handles its own finalization deadline. A missing
+      // movie delegate callback must also release the camera and the editor.
+      guard camera != nil, timeout == nil else { return }
       timeout = Task { [weak self] in
         do { try await Task.sleep(for: .seconds(30)) } catch { return }
-        guard let self, self.take?.url == url else { return }
-        self.channel?.close()
-        self.interrupted()
+        guard let self, self.take === take else { return }
+        if !self.closed { self.previewLost?() }
+        self.closed = true
+        self.previewWatch?.cancel()
+        self.camera?.abort()
+        self.finish(take, result: .failure(Interrupted()))
       }
     }
   }
@@ -306,13 +331,12 @@
     let recorder: MacRecorder
     func makeNSView(context: Context) -> NSView {
       let view = NSView()
-      let layer = CALayer()
-      layer.contentsGravity = .resizeAspect
-      view.layer = layer
+      view.layer = recorder.previewLayer
       view.wantsLayer = true
-      recorder.preview = layer
       return view
     }
-    func updateNSView(_ view: NSView, context: Context) { recorder.preview = view.layer }
+    func updateNSView(_ view: NSView, context: Context) {
+      if view.layer !== recorder.previewLayer { view.layer = recorder.previewLayer }
+    }
   }
 #endif

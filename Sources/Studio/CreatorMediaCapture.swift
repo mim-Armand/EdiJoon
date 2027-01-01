@@ -43,7 +43,7 @@ private enum CaptureFailure: LocalizedError {
     case .microphone:
       String(
         localized:
-          "Allow microphone access for EdiJoon Recorder in Privacy & Security to record a take.")
+          "Allow microphone access for EdiJoon in Privacy & Security to record a take.")
     case .combinedCamera:
       String(
         localized:
@@ -219,7 +219,7 @@ struct PendingTakeManifest {
   func discardFailed(_ url: URL) {
     guard !files.contains(url), !importing.contains(url) else { return }
     #if os(macOS)
-      // File output may have finished even if the stream or connection failed.
+      // File output may have finished even if the stream failed.
       if MacRecorder.hasData(url) {
         preserve(url)
         return
@@ -863,7 +863,7 @@ struct MediaCapturePanel: View {
       let project = studio.projectID
       recording = true
       message = ""
-      // Keep the connection alive while a dismissed panel finishes its file.
+      // Keep the recording session alive while a dismissed panel finishes its file.
       #if os(macOS)
         startingCamera = true
       #endif

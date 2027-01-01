@@ -1,9 +1,12 @@
 #!/bin/zsh
-# Seal the nested recorder before the editor. Only the recorder needs input.
+# Use a stable app identity for sandbox storage and recording permissions.
 set -eu
 app=${1:?Pass the built EdiJoon.app path}
-recorder="$app/Contents/Helpers/EdiJoon Recorder.app"
 resources="${0:A:h:h}/Resources"
+if [[ -e "$app/Contents/Helpers/EdiJoon Recorder.app" ]]; then
+    echo "Old recorder found. Rebuild EdiJoon with a fresh EDIJOON_SCRATCH directory." >&2
+    exit 1
+fi
 identity=${EDIJOON_MAC_SIGN_IDENTITY:-}
 if [[ -z "$identity" ]]; then
     available=$(security find-identity -v -p codesigning)
@@ -15,30 +18,21 @@ if [[ -z "$identity" ]]; then
     identity=${identities[1]:--}
 fi
 if [[ "$identity" == - ]]; then
-    echo "Ad hoc build. Recording requires a matching Apple Development identity." >&2
+    echo "Ad hoc build. Use an Apple Development identity for testing persistent permissions." >&2
 fi
-codesign --force --sign "$identity" --timestamp=none --options runtime --entitlements "$resources/Recorder.entitlements" "$recorder"
 codesign --force --sign "$identity" --timestamp=none --options runtime --entitlements "$resources/EdiJoon-macOS.entitlements" "$app"
-team=""
-version=$(plutil -extract CFBundleVersion raw "$app/Contents/Info.plist")
-for bundle in "$app" "$recorder"; do
-    test "$(plutil -extract CFBundleVersion raw "$bundle/Contents/Info.plist")" = "$version"
-    codesign --verify --deep --strict "$bundle"
-    codesign -dv "$bundle" 2>&1 | grep -q 'flags=.*runtime'
-    if [[ "$identity" != - ]]; then
-        current=$(codesign -dv "$bundle" 2>&1 | sed -n 's/^TeamIdentifier=//p')
-        [[ -n "$current" && "$current" != "not set" && ( -z "$team" || "$team" == "$current" ) ]] || exit 1
-        team=$current
-        codesign -dr - "$bundle" 2>&1 | grep -q '^designated => identifier .*anchor apple'
+codesign --verify --deep --strict "$app"
+codesign -dv "$app" 2>&1 | grep -q 'flags=.*runtime'
+if [[ "$identity" != - ]]; then
+    team=$(codesign -dv "$app" 2>&1 | sed -n 's/^TeamIdentifier=//p')
+    [[ -n "$team" && "$team" != "not set" ]] || exit 1
+    codesign -dr - "$app" 2>&1 | grep -q '^designated => identifier .*anchor apple'
+fi
+for key in app-sandbox device.audio-input device.microphone device.camera files.user-selected.read-write files.bookmarks.app-scope; do
+    value=$(codesign -d --entitlements - --xml "$app" 2>/dev/null |
+        xmllint --xpath "name(/plist/dict/key[text()='com.apple.security.$key']/following-sibling::*[1])" -)
+    if [[ "$value" != true ]]; then
+        echo "Missing Mac entitlement com.apple.security.$key." >&2
+        exit 1
     fi
 done
-audio_input_entitlement() {
-    codesign -d --entitlements - --xml "$1" 2>/dev/null |
-        xmllint --xpath 'name(/plist/dict/key[text()="com.apple.security.device.audio-input"]/following-sibling::*[1])' -
-}
-editor_input=$(audio_input_entitlement "$app")
-recorder_input=$(audio_input_entitlement "$recorder")
-if [[ -n "$editor_input" || "$recorder_input" != true ]]; then
-    echo "Audio input must be limited to EdiJoon Recorder." >&2
-    exit 1
-fi

@@ -92,6 +92,7 @@ struct ReferencePanel: View {
   }
   @State private var speed = 0.0
   @State private var player: AVPlayer?
+  @State private var pendingItem: AVPlayerItem?
   @State private var saving = false
   @State private var file: FrameDocument?
   @State private var presenting = false
@@ -231,10 +232,15 @@ struct ReferencePanel: View {
         speed = 0
         player?.pause()
         player = nil
+        pendingItem = nil
         if studio.imported, !studio.clips.isEmpty {
           do {
             let item = try await CreatorRender.item(for: studio.clips, format: studio.format)
-            if !Task.isCancelled { player = AVPlayer(playerItem: item) }
+            guard !Task.isCancelled else { return }
+            // A paused comparison and reverse stepping need only the still
+            // renderer. Attaching the mix can open a combined audio device.
+            pendingItem = item
+            player = AVPlayer()
           } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
         }
       }
@@ -265,6 +271,10 @@ struct ReferencePanel: View {
           return
         }
       #endif
+      if let pendingItem {
+        playback.replaceCurrentItem(with: pendingItem)
+        self.pendingItem = nil
+      }
       await playback.seek(
         to: studio.rate.time(initial), toleranceBefore: .zero, toleranceAfter: .zero)
       guard !Task.isCancelled else { return }

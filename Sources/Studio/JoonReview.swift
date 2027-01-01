@@ -392,6 +392,7 @@ struct ReviewPlayer: View {
   @State private var issue = ""
   @State private var frame = 0
   @State private var running = false
+  @State private var playRequested = false
   var body: some View {
     Group {
       if studio.clips.isEmpty {
@@ -401,7 +402,23 @@ struct ReviewPlayer: View {
       } else if let player {
         VideoPlayer(player: player)
       } else if studio.imported {
-        ProgressView()
+        #if os(macOS)
+          if playRequested {
+            ProgressView()
+          } else {
+            ZStack {
+              if studio.needsCompositing {
+                CompositePreview(studio: studio, frame: frame)
+              } else {
+                MediaPicture(frame: ReelFrame(frame, in: studio.clips, lookup: studio.lookup))
+              }
+              Button("Play", systemImage: "play.fill") { playRequested = true }
+                .buttonStyle(.borderedProminent)
+            }
+          }
+        #else
+          ProgressView()
+        #endif
       } else {
         VStack {
           MediaPicture(frame: ReelFrame(frame, in: studio.clips, lookup: studio.lookup))
@@ -409,14 +426,19 @@ struct ReviewPlayer: View {
         }
       }
     }.frame(height: 185).background(.black)
-      .task {
+      .task(id: playRequested) {
         frame = min(start, max(0, studio.lookup.end - 1))
         guard studio.imported, !studio.clips.isEmpty else { return }
+        #if os(macOS)
+          guard playRequested else { return }
+        #endif
         do {
           let item = try await CreatorRender.item(for: studio.clips, format: studio.format)
           let p = AVPlayer(playerItem: item)
           await p.seek(to: studio.rate.time(frame), toleranceBefore: .zero, toleranceAfter: .zero)
-          if !Task.isCancelled { player = p }
+          guard !Task.isCancelled else { return }
+          player = p
+          if playRequested { p.play() }
         } catch { if !Task.isCancelled { issue = error.localizedDescription } }
       }
       .task(id: running) {
@@ -426,6 +448,8 @@ struct ReviewPlayer: View {
         }
       }.onDisappear {
         player?.pause()
+        player = nil
+        playRequested = false
         running = false
       }
   }
@@ -467,8 +491,16 @@ private struct SharingPanel: View {
               )
               if busy {
                 ProgressView()
-              } else if let file, let preview {
-                VideoPlayer(player: preview).frame(height: 168)
+              } else if let file {
+                if let preview {
+                  VideoPlayer(player: preview).frame(height: 168)
+                } else {
+                  Button("Play excerpt", systemImage: "play.fill") {
+                    let player = AVPlayer(url: file)
+                    preview = player
+                    player.play()
+                  }
+                }
                 ShareLink(item: file) { Label("Share this excerpt", systemImage: "film") }
               } else {
                 Button("Render for preview") { render(selection) }
@@ -514,7 +546,9 @@ private struct SharingPanel: View {
           return
         }
         file = url
-        preview = AVPlayer(url: url)
+        #if os(iOS)
+          preview = AVPlayer(url: url)
+        #endif
       } catch { if !Task.isCancelled { issue = error.localizedDescription } }
       if !Task.isCancelled { busy = false }
     }
