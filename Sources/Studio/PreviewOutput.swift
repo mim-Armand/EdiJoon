@@ -3,29 +3,44 @@ import AVFoundation
 /// Attach the item only after choosing the output. Even a paused player can
 /// open the default audio device as soon as it receives a soundtrack.
 @MainActor enum PreviewOutput {
-  static func player(for item: AVPlayerItem) throws -> AVPlayer {
+  static func player(for item: AVPlayerItem, hasAudio: Bool? = nil) throws -> AVPlayer {
     #if os(macOS)
       let player = AVPlayer()
-      try attach(item, to: player)
+      try attach(item, to: player, hasAudio: hasAudio)
       return player
     #else
       return AVPlayer(playerItem: item)
     #endif
   }
 
-  static func attach(_ item: AVPlayerItem, to player: AVPlayer) throws {
+  static func attach(_ item: AVPlayerItem, to player: AVPlayer, hasAudio: Bool? = nil) throws {
     #if os(macOS)
       let output = MacPreviewOutput.shared
-      try output.connect(player)
-      // Keep the editor's stereo mix intact on spatial-capable devices.
-      item.allowedAudioSpatializationFormats = []
+      if needsOutput(item, hasAudio: hasAudio) {
+        try output.connect(player)
+        item.allowedAudioSpatializationFormats = []
+      } else {
+        player.replaceCurrentItem(with: nil)
+        output.disconnect(player)
+      }
     #endif
     player.replaceCurrentItem(with: item)
   }
+
+  #if os(macOS)
+    static func needsOutput(_ item: AVPlayerItem, hasAudio: Bool? = nil) -> Bool {
+      // Compositions are in memory. Never load a URL's tracks synchronously.
+      if let composition = item.asset as? AVComposition {
+        return composition.tracks.contains { $0.mediaType == .audio }
+      }
+      return hasAudio ?? true
+    }
+  #endif
 }
 
 #if os(macOS)
   import CoreAudio
+  import Combine
   import SwiftUI
 
   /// Some USB interfaces expose recording and playback on one Core Audio
@@ -35,6 +50,7 @@ import AVFoundation
     struct Device: Identifiable, Equatable {
       let id: String
       let name: String
+      var objectID: AudioObjectID = kAudioObjectUnknown
     }
 
     let devices: [Device]
@@ -77,18 +93,36 @@ import AVFoundation
   @MainActor final class MacPreviewOutput: ObservableObject {
     static let shared = MacPreviewOutput()
     @Published private(set) var route: PreviewRoute
+    let interrupted = PassthroughSubject<[AVPlayer], Never>()
     private let players = NSHashTable<AVPlayer>.weakObjects()
     private let silenced = NSHashTable<AVPlayer>.weakObjects()
+    private lazy var listener: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+      Task { @MainActor in self?.refresh() }
+    }
 
     private init() {
       route = Self.read(choice: nil)
-      let listener: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
-        Task { @MainActor in self?.refresh() }
-      }
+      observeStreams(from: [], to: route.devices)
       for selector in [kAudioHardwarePropertyDefaultOutputDevice, kAudioHardwarePropertyDevices] {
         var address = Self.property(selector)
         AudioObjectAddPropertyListenerBlock(
           AudioObjectID(kAudioObjectSystemObject), &address, .main, listener)
+      }
+    }
+
+    // A virtual device can gain an input without changing its identifier or
+    // the system's device list. Track topology while permission is undecided.
+    private func observeStreams(from old: [PreviewRoute.Device], to new: [PreviewRoute.Device]) {
+      let previous = Set(old.map(\.objectID))
+      let current = Set(new.map(\.objectID))
+      for scope in [kAudioObjectPropertyScopeInput, kAudioObjectPropertyScopeOutput] {
+        var address = Self.property(kAudioDevicePropertyStreams, scope)
+        for id in previous.subtracting(current) {
+          AudioObjectRemovePropertyListenerBlock(id, &address, .main, listener)
+        }
+        for id in current.subtracting(previous) {
+          AudioObjectAddPropertyListenerBlock(id, &address, .main, listener)
+        }
       }
     }
 
@@ -121,6 +155,14 @@ import AVFoundation
       return size
     }
 
+    nonisolated private static func isBuiltIn(_ id: AudioObjectID) -> Bool {
+      var address = property(kAudioDevicePropertyTransportType)
+      var type: UInt32 = 0
+      var size = UInt32(MemoryLayout.size(ofValue: type))
+      return AudioObjectGetPropertyData(id, &address, 0, nil, &size, &type) == noErr
+        && type == kAudioDeviceTransportTypeBuiltIn
+    }
+
     nonisolated static func checkProcessing() throws {
       // Check on the worker immediately before starting a decoder. A preview
       // selection does not change the device the system will use here.
@@ -150,7 +192,8 @@ import AVFoundation
               let key = text(id, kAudioDevicePropertyDeviceUID), !key.isEmpty,
               let name = text(id, kAudioObjectPropertyName)
             else { continue }
-            devices.append(.init(id: key, name: name))
+            let device = PreviewRoute.Device(id: key, name: name, objectID: id)
+            if isBuiltIn(id) { devices.insert(device, at: 0) } else { devices.append(device) }
           }
         }
       }
@@ -167,15 +210,20 @@ import AVFoundation
 
     private func update(_ next: PreviewRoute) {
       guard next != route else { return }
+      observeStreams(from: route.devices, to: next.devices)
       route = next
+      var stopped: [AVPlayer] = []
       for player in players.allObjects {
         if next.uid == nil && !next.followsSystem {
+          guard player.currentItem != nil else { continue }
           player.pause()
           player.replaceCurrentItem(with: nil)
+          stopped.append(player)
         } else {
           apply(to: player)
         }
       }
+      if !stopped.isEmpty { interrupted.send(stopped) }
     }
 
     private func apply(to player: AVPlayer) {
@@ -202,7 +250,16 @@ import AVFoundation
       apply(to: player)
     }
 
-    private struct OutputUnavailable: LocalizedError {
+    func disconnect(_ player: AVPlayer) {
+      players.remove(player)
+      if silenced.contains(player) {
+        silenced.remove(player)
+        player.isMuted = false
+      }
+      player.audioOutputDeviceUniqueID = nil
+    }
+
+    struct OutputUnavailable: LocalizedError {
       var errorDescription: String? {
         String(
           localized:

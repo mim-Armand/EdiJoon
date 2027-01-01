@@ -70,7 +70,11 @@ struct RecordingMicrophone: Sendable {
     @MainActor static func authorize(
       _ selection: String?,
       status: () -> AVAuthorizationStatus = { AVCaptureDevice.authorizationStatus(for: .audio) },
-      request: @MainActor () async -> Bool = { await AVCaptureDevice.requestAccess(for: .audio) }
+      request: @MainActor () async -> Bool = {
+        let allowed = await AVCaptureDevice.requestAccess(for: .audio)
+        MacPreviewOutput.shared.refresh()
+        return allowed
+      }
     ) async throws -> Self? {
       try Task.checkCancellation()
       guard let selection else { return nil }
@@ -444,6 +448,7 @@ private final class CameraFeed: NSObject, AVCaptureFileOutputRecordingDelegate, 
     // and preview layer running across takes, even if microphone setup fails.
     private var audioInput: AVCaptureDeviceInput?
     private var stopRequested = false
+    private var closeAfterTake = false
 
     private func attach(_ microphone: RecordingMicrophone) throws {
       let id = microphone.deviceID
@@ -565,6 +570,13 @@ private final class CameraFeed: NSObject, AVCaptureFileOutputRecordingDelegate, 
       #endif
       if output.isRecording { output.stopRecording() }
       if close {
+        #if os(macOS)
+          // The file output still owns its connections until didFinish.
+          if completion != nil {
+            closeAfterTake = true
+            return
+          }
+        #endif
         session.stopRunning()
         #if os(iOS)
           MediaInputs.releaseMic()
@@ -594,6 +606,7 @@ private final class CameraFeed: NSObject, AVCaptureFileOutputRecordingDelegate, 
     queue.async { [self] in
       #if os(macOS)
         detachMicrophone()
+        if closeAfterTake { session.stopRunning() }
       #endif
       let done = completion
       completion = nil
@@ -710,11 +723,18 @@ struct MediaCapturePanel: View {
     }.formStyle(.grouped).navigationTitle("Record to library")
       .interactiveDismissDisabled(recording || saving)
       .onAppear {
-        for c in MediaInputs.cameras { cameras[c.uniqueID] = c.localizedName }
+        cameras.removeAll()
+        for c in MediaInputs.cameras {
+          #if os(macOS)
+            if c.hasMediaType(.audio) { continue }
+          #endif
+          cameras[c.uniqueID] = c.localizedName
+        }
         let current = AVCaptureDevice.default(for: .video)?.uniqueID
         camera =
           current.flatMap { cameras[$0] == nil ? nil : $0 } ?? cameras.keys.sorted().first ?? ""
         #if os(macOS)
+          updateMicrophoneOptions()
           for device in NSScreen.screens {
             if let id = device.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")]
               as? UInt32
@@ -764,6 +784,15 @@ struct MediaCapturePanel: View {
         Text("System default").tag("")
         ForEach(microphones.keys.sorted(), id: \.self) { Text(microphones[$0] ?? "").tag($0) }
       }
+      #if os(macOS)
+        if microphones.isEmpty && AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined
+        {
+          Text(
+            "The first take uses the system microphone. You can choose another after allowing access when you record."
+          )
+          .font(.caption).foregroundStyle(.secondary)
+        }
+      #endif
     }
   }
 

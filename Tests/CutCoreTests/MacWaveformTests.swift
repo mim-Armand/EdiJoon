@@ -24,6 +24,27 @@
     try file.write(from: buffer)
   }
 
+  @Test func macWaveformIncludesTheLastOf64Channels() async throws {
+    let url = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+      .appendingPathExtension("caf")
+    defer { try? FileManager.default.removeItem(at: url) }
+    let layout = try #require(
+      AVAudioChannelLayout(layoutTag: kAudioChannelLayoutTag_DiscreteInOrder | 64))
+    let format = AVAudioFormat(standardFormatWithSampleRate: 48_000, channelLayout: layout)
+    let file = try AVAudioFile(forWriting: url, settings: format.settings)
+    let buffer = try #require(
+      AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 4800))
+    let channels = try #require(buffer.floatChannelData)
+    buffer.frameLength = buffer.frameCapacity
+    for i in 0..<64 {
+      channels[i].update(repeating: i == 63 ? 0.625 : 0, count: 4800)
+    }
+    try file.write(from: buffer)
+    file.close()
+    let wave = try await WaveformReader.shared.read(url: url, duration: 0.1)
+    #expect(abs(wave.peak(from: 0, to: 0.1) - 0.625) < 0.001)
+  }
+
   @Test func macWaveformPreservesAACClockAndMovieOffsets() async throws {
     let root = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     let aac = root.appendingPathExtension("m4a")

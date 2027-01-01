@@ -118,6 +118,15 @@ import SwiftUI
     guard studio.playing, studio.imported, !active, !preparing,
       studio.revision == revision
     else { return }
+    #if os(macOS)
+      if pendingItem == nil && !repeating {
+        MacPreviewOutput.shared.refresh()
+        guard player.currentItem != nil else {
+          fail(studio, MacPreviewOutput.OutputUnavailable().localizedDescription)
+          return
+        }
+      }
+    #endif
     if let pendingItem {
       do {
         try PreviewOutput.attach(pendingItem, to: player)

@@ -439,8 +439,22 @@ struct TimelineRoom: View {
       .onChange(of: projects.busy) {
         if !projects.busy { projects.edited(studio, skim: skim) }
       }
+      #if os(macOS)
+        .onReceive(MacPreviewOutput.shared.interrupted) { stopped in
+          if stopped.contains(where: { $0 === playback.player }) {
+            studio.playing = false
+            playback.reset()
+          }
+          playback.problem = MacPreviewOutput.OutputUnavailable().localizedDescription
+        }
+      #endif
       .onChange(of: phase) {
-        if phase == .active { projects.edited(studio, skim: skim) }
+        if phase == .active {
+          #if os(macOS)
+            MacPreviewOutput.shared.refresh()
+          #endif
+          projects.edited(studio, skim: skim)
+        }
         if phase == .background {
           resumeLoop = false
           studio.playing = false

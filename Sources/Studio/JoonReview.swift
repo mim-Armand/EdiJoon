@@ -514,7 +514,14 @@ private struct SharingPanel: View {
           return
         }
         file = url
-        preview = try PreviewOutput.player(for: AVPlayerItem(url: url))
+        let item = AVPlayerItem(url: url)
+        #if os(macOS)
+          let tracks = try await item.asset.loadTracks(withMediaType: .audio)
+          try Task.checkCancellation()
+          preview = try PreviewOutput.player(for: item, hasAudio: !tracks.isEmpty)
+        #else
+          preview = try PreviewOutput.player(for: item)
+        #endif
       } catch { if !Task.isCancelled { issue = error.localizedDescription } }
       if !Task.isCancelled { busy = false }
     }

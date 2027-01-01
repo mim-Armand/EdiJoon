@@ -1311,3 +1311,4 @@
 "Connect an output-only device or select one in Sound settings to preview audio." = "Para escuchar la vista previa, conecta un dispositivo solo de salida o elige uno en los ajustes de Sonido.";
 "This camera cannot preview video separately from its microphone. Choose a different camera." = "Esta cámara no permite ver una vista previa sin activar su micrófono. Elige otra cámara.";
 "To process audio without microphone access, select an output-only device such as Mac speakers in System Settings → Sound, then try again." = "Para procesar el audio sin acceder al micrófono, selecciona un dispositivo solo de salida, como los altavoces del Mac, en Ajustes del Sistema → Sonido y vuelve a intentarlo.";
+"The first take uses the system microphone. You can choose another after allowing access when you record." = "La primera toma usa el micrófono del sistema. Podrás elegir otro tras permitir el acceso al grabar.";

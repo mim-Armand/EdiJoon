@@ -40,6 +40,30 @@
       }
     }
 
+    @Test @MainActor func silentCutsDoNotRequirePlaybackHardware() async throws {
+      let route = PreviewRoute(
+        devices: [], system: "duplex", choice: nil, permission: .notDetermined)
+      #expect(route.muted && route.uid == nil)
+      let movie = try await MediaFixtures.movie()
+      let cut = AVMutableComposition()
+      try await cut.insertTimeRange(
+        CMTimeRange(start: .zero, duration: try await movie.asset.load(.duration)), of: movie.asset,
+        at: .zero)
+      for track in cut.tracks where track.mediaType == .audio { cut.removeTrack(track) }
+      let item = AVPlayerItem(asset: cut)
+      #expect(!PreviewOutput.needsOutput(item))
+      let player = try PreviewOutput.player(for: item)
+      #expect(player.currentItem === item && player.audioOutputDeviceUniqueID == nil)
+      let source = AVPlayerItem(asset: movie.asset)
+      #expect(!PreviewOutput.needsOutput(source, hasAudio: false))
+      #expect(PreviewOutput.needsOutput(source))
+      let sound = try await MediaFixtures.audio()
+      try await cut.insertTimeRange(
+        CMTimeRange(start: .zero, duration: try await sound.asset.load(.duration)), of: sound.asset,
+        at: .zero)
+      #expect(PreviewOutput.needsOutput(AVPlayerItem(asset: cut)))
+    }
+
     @Test func previewSelectionDoesNotAuthorizeTheSystemMixer() throws {
       let preview = PreviewRoute(
         devices: [speakers], system: "duplex", choice: speakers.id, permission: .notDetermined)

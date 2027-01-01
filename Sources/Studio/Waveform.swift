@@ -112,7 +112,16 @@ actor WaveformReader {
     let rate = min(120, Double(count) / duration)
     var peaks = [Float](repeating: 0, count: count)
     #if os(macOS)
-      try await readFile(url, track: track, rate: rate, peaks: &peaks)
+      do {
+        try await readFile(url, track: track, rate: rate, peaks: &peaks)
+      } catch {
+        try Task.checkCancellation()
+        // Some movie codecs are only supported by the asset reader.
+        // Retry only on a safe system output and discard partial peaks.
+        try MacPreviewOutput.checkProcessing()
+        peaks = [Float](repeating: 0, count: count)
+        try readTrack(asset, track: track, rate: rate, peaks: &peaks)
+      }
     #else
       try readTrack(asset, track: track, rate: rate, peaks: &peaks)
     #endif
@@ -144,7 +153,7 @@ actor WaveformReader {
       let hz = format.sampleRate
       let channels = Int(format.channelCount)
       let length = file.length
-      guard (1...768_000).contains(hz), (1...32).contains(channels), length > 0,
+      guard (1...768_000).contains(hz), (1...64).contains(channels), length > 0,
         let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 8192)
       else { throw Failure.unsupportedPCM }
 
@@ -180,6 +189,8 @@ actor WaveformReader {
           let request = min(Int64(buffer.frameCapacity), limit - position)
           try file.read(into: buffer, frameCount: AVAudioFrameCount(request))
           let frames = Int(buffer.frameLength)
+          // Variable bit rate files can end before their estimated length.
+          if frames == 0 && hasSamples { break }
           guard frames > 0, let samples = buffer.floatChannelData?[0] else {
             throw Failure.unreadable
           }
@@ -192,59 +203,58 @@ actor WaveformReader {
       }
       guard hasSamples else { throw Failure.unreadable }
     }
-  #else
-    private func readTrack(
-      _ asset: AVURLAsset, track: AVAssetTrack, rate: Double, peaks: inout [Float]
-    ) throws {
-      let count = peaks.count
-      let reader = try AVAssetReader(asset: asset)
-      let output = AVAssetReaderTrackOutput(
-        track: track,
-        outputSettings: [
-          AVFormatIDKey: kAudioFormatLinearPCM,
-          AVLinearPCMBitDepthKey: 32,
-          AVLinearPCMIsFloatKey: true,
-          AVLinearPCMIsNonInterleaved: false,
-          AVLinearPCMIsBigEndianKey: false,
-        ])
-      output.alwaysCopiesSampleData = false
-      guard reader.canAdd(output) else { throw Failure.unsupportedPCM }
-      reader.add(output)
-      guard reader.startReading() else { throw reader.error ?? Failure.unreadable }
-      defer { if reader.status == .reading { reader.cancelReading() } }
-
-      var hasSamples = false
-      while true {
-        try Task.checkCancellation()
-        let more = try autoreleasepool {
-          guard let sample = output.copyNextSampleBuffer() else { return false }
-          let time = sample.presentationTimeStamp.seconds
-          let frames = sample.numSamples
-          guard frames > 0 else { return true }
-          guard time.isFinite, let format = sample.formatDescription,
-            let stream = CMAudioFormatDescriptionGetStreamBasicDescription(format)?.pointee,
-            stream.mSampleRate > 0
-          else { throw Failure.unsupportedPCM }
-          try sample.withAudioBufferList(flags: .audioBufferListAssure16ByteAlignment) {
-            buffers, _ in
-            guard buffers.count == 1, let data = buffers[0].mData else {
-              throw Failure.unsupportedPCM
-            }
-            let channels = Int(buffers[0].mNumberChannels)
-            guard channels > 0, frames <= Int(buffers[0].mDataByteSize) / 4 / channels
-            else { throw Failure.unsupportedPCM }
-            EJAccumulateAudioPeaks(
-              data.assumingMemoryBound(to: Float.self), frames, channels, time, stream.mSampleRate,
-              rate, &peaks, count)
-          }
-          hasSamples = true
-          return true
-        }
-        if !more { break }
-      }
-      guard reader.status == .completed, hasSamples else {
-        throw reader.error ?? Failure.unreadable
-      }
-    }
   #endif
+  private func readTrack(
+    _ asset: AVURLAsset, track: AVAssetTrack, rate: Double, peaks: inout [Float]
+  ) throws {
+    let count = peaks.count
+    let reader = try AVAssetReader(asset: asset)
+    let output = AVAssetReaderTrackOutput(
+      track: track,
+      outputSettings: [
+        AVFormatIDKey: kAudioFormatLinearPCM,
+        AVLinearPCMBitDepthKey: 32,
+        AVLinearPCMIsFloatKey: true,
+        AVLinearPCMIsNonInterleaved: false,
+        AVLinearPCMIsBigEndianKey: false,
+      ])
+    output.alwaysCopiesSampleData = false
+    guard reader.canAdd(output) else { throw Failure.unsupportedPCM }
+    reader.add(output)
+    guard reader.startReading() else { throw reader.error ?? Failure.unreadable }
+    defer { if reader.status == .reading { reader.cancelReading() } }
+
+    var hasSamples = false
+    while true {
+      try Task.checkCancellation()
+      let more = try autoreleasepool {
+        guard let sample = output.copyNextSampleBuffer() else { return false }
+        let time = sample.presentationTimeStamp.seconds
+        let frames = sample.numSamples
+        guard frames > 0 else { return true }
+        guard time.isFinite, let format = sample.formatDescription,
+          let stream = CMAudioFormatDescriptionGetStreamBasicDescription(format)?.pointee,
+          stream.mSampleRate > 0
+        else { throw Failure.unsupportedPCM }
+        try sample.withAudioBufferList(flags: .audioBufferListAssure16ByteAlignment) {
+          buffers, _ in
+          guard buffers.count == 1, let data = buffers[0].mData else {
+            throw Failure.unsupportedPCM
+          }
+          let channels = Int(buffers[0].mNumberChannels)
+          guard channels > 0, frames <= Int(buffers[0].mDataByteSize) / 4 / channels
+          else { throw Failure.unsupportedPCM }
+          EJAccumulateAudioPeaks(
+            data.assumingMemoryBound(to: Float.self), frames, channels, time, stream.mSampleRate,
+            rate, &peaks, count)
+        }
+        hasSamples = true
+        return true
+      }
+      if !more { break }
+    }
+    guard reader.status == .completed, hasSamples else {
+      throw reader.error ?? Failure.unreadable
+    }
+  }
 }

@@ -38,6 +38,7 @@ struct MixerPanel: View {
           Text("Import a recording to monitor audio. The sample reel is silent.")
         } else if let measurementIssue {
           Label(measurementIssue, systemImage: "exclamationmark.triangle")
+            .accessibilityIdentifier("meterMeasurementIssue")
           Button("Retry") { retry &+= 1 }
         } else if window?.key != studio.playbackKey {
           ProgressView("Measuring levels")
