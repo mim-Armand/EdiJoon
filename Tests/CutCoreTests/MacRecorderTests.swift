@@ -4,105 +4,79 @@
   import Testing
   @testable import StudioApp
 
-  // Exercise the real NSXPCInterface and state changes without accessing any
-  // recording device. Each test gets an anonymous, in-process listener.
-  private final class RecorderDouble: NSObject, NSXPCListenerDelegate, RecorderCommands {
-    private weak var connection: NSXPCConnection?
+  // Use the same ordered, bidirectional channel as the signed companion,
+  // with no device access or system prompts.
+  @MainActor private final class RecorderDouble {
     private var path: String?
-    private var delayedStart: ((String?) -> Void)?
+    private var delayed = false
     let waiting = AsyncStream<Void>.makeStream()
-    private var events: RecorderEvents? { connection?.remoteObjectProxy as? RecorderEvents }
+    private var channel: RecorderChannel!
 
-    func listener(_ listener: NSXPCListener, shouldAcceptNewConnection client: NSXPCConnection)
-      -> Bool
-    {
-      connection = client
-      client.exportedInterface = NSXPCInterface(with: RecorderCommands.self)
-      client.remoteObjectInterface = NSXPCInterface(with: RecorderEvents.self)
-      client.exportedObject = self
-      client.resume()
-      return true
+    func connect(_ peer: RecorderChannel) {
+      channel = peer
+      peer.start(receive: { [weak self] in self?.receive($0) }, disconnected: {})
     }
 
-    func inputs(reply: @escaping (Int, [String: String]) -> Void) {
-      reply(AVAuthorizationStatus.authorized.rawValue, ["selected": "USB"])
-    }
-    func microphoneAccess(reply: @escaping (Bool) -> Void) {
-      Issue.record("The preview or transport requested a microphone")
-      reply(false)
-    }
-
-    func prepare(camera: String, reply: @escaping (String?) -> Void) {
-      reply(camera == "preview" ? nil : "unavailable")
-    }
-
-    func recordCamera(to path: String, microphone: String?, reply: @escaping (String?) -> Void) {
-      guard microphone == nil else {
-        reply("Unexpected microphone")
-        return
-      }
-      self.path = path
-      reply(nil)
-    }
-
-    func recordScreen(
-      to path: String, display: UInt32, microphone: String?, reply: @escaping (String?) -> Void
-    ) {
-      if display == 43 {
-        delayedStart = reply
-        waiting.continuation.yield()
-        return
-      }
-      guard display == 42, microphone == "selected" else {
-        reply("Wrong input")
-        return
-      }
-      self.path = path
-      reply(nil)
-    }
-
-    func recordVoice(
-      to path: String, monitor: Bool, limit: Double, reply: @escaping (String?) -> Void
-    ) {
-      guard monitor, limit == 10 else {
-        reply("Wrong recording settings")
-        return
-      }
-      reply(nil)
-      events?.meter(0.5, peak: 0.75)
-      events?.finished("unrelated", problem: "Wrong take")
-      events?.finished(path, problem: nil)
-      events?.finished(path, problem: "Late callback")
-    }
-
-    func stop(close: Bool) {
-      if let delayedStart {
-        #expect(close)
-        self.delayedStart = nil
-        delayedStart("Cancelled before capture")
-        return
-      }
-      guard let path else { return }
-      if path.hasSuffix("interrupted.mov") {
-        connection?.invalidate()
-      } else {
-        events?.finished(path, problem: nil)
+    private func receive(_ request: RecorderMessage) {
+      switch request {
+      case .inputs:
+        channel.send(.devices(AVAuthorizationStatus.authorized.rawValue, ["selected": "USB"]))
+      case .prepare(let camera):
+        channel.send(.prepared(camera == "preview" ? nil : "unavailable"))
+      case .camera(let path, let microphone):
+        #expect(microphone == nil)
+        self.path = path
+        channel.send(.started(nil))
+      case .screen(let path, let display, let microphone):
+        if display == 43 {
+          delayed = true
+          waiting.continuation.yield()
+          return
+        }
+        #expect(display == 42 && microphone == "selected")
+        self.path = path
+        channel.send(.started(nil))
+      case .voice(let path, let monitor, let limit):
+        #expect(monitor && limit == 10)
+        channel.send(.started(nil))
+        channel.send(.meter(0.5, 0.75))
+        channel.send(.finished("unrelated", "Wrong take"))
+        channel.send(.finished(path, nil))
+        channel.send(.finished(path, "Late callback"))
+      case .stop(let close):
+        if delayed {
+          #expect(close)
+          delayed = false
+          channel.send(.started("Cancelled before capture"))
+          return
+        }
+        guard let path else { return }
+        if path.hasSuffix("interrupted.mov") {
+          channel.close()
+        } else {
+          channel.send(.finished(path, nil))
+        }
+      default: Issue.record("Unexpected request from the recorder client")
       }
     }
   }
 
   @MainActor private func withRecorder(
-    service: RecorderDouble = RecorderDouble(), _ body: (MacRecorder) async throws -> Void
+    service: RecorderDouble? = nil, _ body: (MacRecorder) async throws -> Void
   ) async rethrows {
-    let listener = NSXPCListener.anonymous()
-    listener.delegate = service
-    listener.resume()
+    let service = service ?? RecorderDouble()
+    var sockets: [Int32] = [-1, -1]
+    guard socketpair(AF_UNIX, SOCK_STREAM, 0, &sockets) == 0 else {
+      Issue.record("Failed to open local test sockets")
+      return
+    }
+    let peer = RecorderChannel(fd: sockets[0])
+    service.connect(peer)
     defer {
-      listener.invalidate()
+      peer.close()
       withExtendedLifetime(service) {}
     }
-    let recorder = MacRecorder(connection: NSXPCConnection(listenerEndpoint: listener.endpoint))
-    try await body(recorder)
+    try await body(MacRecorder(channel: RecorderChannel(fd: sockets[1])))
   }
 
   @Suite(.timeLimit(.minutes(1))) @MainActor struct MacRecorderTests {
@@ -131,6 +105,15 @@
         #expect(inputs.status == .authorized && inputs.devices == ["selected": "USB"])
       }
     }
+    @Test func authorizedSessionsNeverSendAnAccessRequest() async throws {
+      for selection in ["", "selected", "selected"] {
+        try await withRecorder { recorder in
+          let input = try await RecordingMicrophone.authorize(selection, using: recorder)
+          #expect(input?.deviceID == selection)
+        }
+      }
+    }
+
     @Test func previewAndSilentTakeDoNotRequestAccess() async throws {
       try await withRecorder { recorder in
         try await recorder.prepare(camera: "preview")
@@ -158,7 +141,7 @@
 
     @Test func screenRecordingPreservesTheOptedInDevice() async throws {
       try await withRecorder { recorder in
-        let mic = try await RecordingMicrophone.authorize("selected", status: { .authorized })
+        let mic = try await RecordingMicrophone.authorize("selected", using: recorder)
         let url = URL(fileURLWithPath: "/test/screen.mp4")
         let (stream, continuation) = AsyncStream<Result<URL, Error>>.makeStream()
         try await recorder.screen(to: url, display: 42, microphone: mic) {

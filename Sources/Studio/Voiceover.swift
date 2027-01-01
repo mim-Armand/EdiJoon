@@ -134,7 +134,8 @@ private enum VoiceoverFailure: LocalizedError {
     work = Task { [self] in
       do {
         #if os(macOS)
-          _ = try await RecordingMicrophone.authorize("")
+          let session = MacRecorder()
+          _ = try await RecordingMicrophone.authorize("", using: session)
         #else
           guard await AVCaptureDevice.requestAccess(for: .audio) else {
             countdown = nil
@@ -200,7 +201,6 @@ private enum VoiceoverFailure: LocalizedError {
           }
         #else
           let file = try CreatorFiles.newFile(ext: "caf", stem: "Voiceover")
-          let session = MacRecorder()
           recorder = session
           discardPending = false
           session.level = { [weak self] elapsed, level in
@@ -223,7 +223,7 @@ private enum VoiceoverFailure: LocalizedError {
               try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
             } else {
               do { url = try result.get() } catch {
-                if MacRecorder.hasData(file) {
+                if MacRecorder.hasData(file), (try? AVAudioFile(forReading: file).length) != 0 {
                   url = file
                   problem = VoiceoverFailure.write.localizedDescription
                 } else {

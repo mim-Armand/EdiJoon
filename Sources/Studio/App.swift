@@ -215,6 +215,11 @@ extension FocusedValues {
       }
 
       func canLeave(quitting: Bool) -> Bool {
+        guard !MacRecorder.isCapturing else {
+          studio.announce("Stop recording and wait for your take to save before closing.")
+          NSSound.beep()
+          return false
+        }
         if authorized { return true }
         guard !workspace.busy else {
           studio.announce("Finish or cancel the current operation before closing.")
@@ -275,8 +280,7 @@ struct StudioScene: App {
       }
     #endif
     #if os(macOS) && SWIFT_PACKAGE
-      // Bare SwiftPM products have no signed capability boundary or XPC
-      // services. Interactive editing needs the complete Mac application.
+      // Interactive editing needs the signed Mac app and its recorder.
       print("Use Scripts/build.sh bundle to build the Mac app with audio and recording support.")
     #else
       StudioScene.main()

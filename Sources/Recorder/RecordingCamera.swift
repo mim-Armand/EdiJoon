@@ -11,6 +11,7 @@ final class RecordingCamera: NSObject, @unchecked Sendable {
   private let preview = AVCaptureVideoDataOutput()
   private var coordinator: AVCaptureDevice.RotationCoordinator?
   private var audioInput: AVCaptureDeviceInput?
+  private var started: (() -> Void)?
   private var completion: ((Result<URL, Error>) -> Void)?
   private var stopRequested = false
   private var closed = false
@@ -110,7 +111,8 @@ final class RecordingCamera: NSObject, @unchecked Sendable {
   }
 
   func start(
-    to url: URL, microphone: String?, completion: @escaping (Result<URL, Error>) -> Void
+    to url: URL, microphone: String?, started: @escaping () -> Void,
+    completion: @escaping (Result<URL, Error>) -> Void
   ) {
     queue.async { [self] in
       guard !closed, session.isRunning, self.completion == nil, !movie.isRecording,
@@ -130,6 +132,7 @@ final class RecordingCamera: NSObject, @unchecked Sendable {
           video.videoRotationAngle = angle
         }
         stopRequested = false
+        self.started = started
         self.completion = completion
         movie.startRecording(to: url, recordingDelegate: self)
       } catch {
@@ -160,7 +163,12 @@ extension RecordingCamera: AVCaptureFileOutputRecordingDelegate {
   ) {
     // Stop can arrive before the movie output first reports isRecording.
     queue.async { [self] in
-      if stopRequested && movie.isRecording { movie.stopRecording() }
+      if stopRequested {
+        if movie.isRecording { movie.stopRecording() }
+      } else {
+        started?()
+      }
+      started = nil
     }
   }
 
@@ -171,6 +179,7 @@ extension RecordingCamera: AVCaptureFileOutputRecordingDelegate {
     queue.async { [self] in
       detachMicrophone()
       if closed { session.stopRunning() }
+      started = nil
       let done = completion
       completion = nil
       let saved = (error as NSError?)?.userInfo[AVErrorRecordingSuccessfullyFinishedKey] as? Bool

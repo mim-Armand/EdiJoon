@@ -30,8 +30,10 @@ case "$mode" in
             app="$job/macOS/Build/Products/Release/EdiJoon.app"
             Scripts/sign-mac.sh "$app"
             if [[ $mode == bundle ]]; then
-                ditto "$app" "$PWD/EdiJoon.app"
-                codesign --verify --deep --strict "$PWD/EdiJoon.app"
+                for name in "EdiJoon Recorder.app" "EdiJoon.app"; do
+                    ditto "${app:h}/$name" "$PWD/$name"
+                    codesign --verify --deep --strict "$PWD/$name"
+                done
             else
                 echo "$app/Contents/MacOS/EdiJoon"
             fi

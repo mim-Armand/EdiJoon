@@ -1,11 +1,34 @@
 #if os(macOS)
   import Foundation
-  import IOSurface
 
   // Each connection owns one camera, screen or voice session. Only the
   // explicit authorization message may ask macOS for microphone access.
   enum MacRecording {
-    static let service = "com.github.mim-Armand.EdiJoon.Recorder"
+    /// Request 100 ms of frames per channel. A disabled input can report
+    /// zero channels or a zero sample rate even when the output looks valid.
+    static func voiceBufferSize(sampleRate: Double, channels: UInt32) -> UInt32? {
+      guard channels > 0, sampleRate.isFinite, sampleRate > 0,
+        let frames = UInt32(exactly: (sampleRate * 0.1).rounded()), frames > 0
+      else { return nil }
+      return frames
+    }
+
+    /// A running engine can stop delivering buffers. Count written frames
+    /// so a silent microphone still counts as progress.
+    struct VoiceProgress {
+      private var frames: Int64 = 0
+      private var lastProgress: ContinuousClock.Instant
+
+      init(start: ContinuousClock.Instant = .now) { lastProgress = start }
+
+      mutating func isStalled(frames: Int64, at now: ContinuousClock.Instant = .now) -> Bool {
+        if frames > self.frames {
+          self.frames = frames
+          lastProgress = now
+        }
+        return lastProgress.duration(to: now) >= .seconds(3)
+      }
+    }
 
     /// CreatorFiles allocates an empty UUID directory for each recording.
     /// Rebuild the exact path from the trusted media root before inspecting
@@ -26,23 +49,5 @@
       else { throw CocoaError(.fileWriteNoPermission) }
       return file
     }
-  }
-
-  @objc(EJRecorder) protocol RecorderCommands {
-    func inputs(reply: @escaping (Int, [String: String]) -> Void)
-    func microphoneAccess(reply: @escaping (Bool) -> Void)
-    func prepare(camera: String, reply: @escaping (String?) -> Void)
-    func recordCamera(to path: String, microphone: String?, reply: @escaping (String?) -> Void)
-    func recordScreen(
-      to path: String, display: UInt32, microphone: String?, reply: @escaping (String?) -> Void)
-    func recordVoice(
-      to path: String, monitor: Bool, limit: Double, reply: @escaping (String?) -> Void)
-    func stop(close: Bool)
-  }
-
-  @objc(EJRecorderEvents) protocol RecorderEvents {
-    func frame(_ surface: IOSurface, reply: @escaping () -> Void)
-    func meter(_ seconds: Double, peak: Float)
-    func finished(_ path: String, problem: String?)
   }
 #endif
